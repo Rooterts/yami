@@ -41,6 +41,12 @@ if ((WITH_MODULES)); then
     (cd "$MODS/$m" && cargo build --release --locked)
     "$MODS/$m/target/release/$m" install --yes --all
   done
+  # the phone: its own .desktop only (the shell starts the service; no systemd unit here)
+  if [[ -f $MODS/yami-connect/Cargo.toml ]]; then
+    (cd "$MODS/yami-connect" && cargo build --release --locked)
+    "$HOME/.local/bin/yami-connect" quit >/dev/null 2>&1 || true
+    "$MODS/yami-connect/target/release/yami-connect" install --yes
+  fi
   # a running file dialog keeps its binary until it closes; D-Bus learns about new service files
   "$HOME/.local/bin/yami-files" --portal-reload || true
   busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus ReloadConfig >/dev/null 2>&1 || true

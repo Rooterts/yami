@@ -18,7 +18,7 @@ printf '{"preset":"plain"}\n' >"$TMP/plain.json"
 printf '{"preset":"yami","palette":"ash"}\n' >"$TMP/yami.json"
 list=("$@")
 # yami-px and yami-agents are checked with the shell (tools/check.sh): they live in shell/px and shell/agents
-((${#list[@]})) || list=(yami-files yami-view yami-play yami-shot yami-greet)
+((${#list[@]})) || list=(yami-files yami-view yami-play yami-shot yami-connect yami-greet)
 for m in "${list[@]}"; do
   d="$MODS/$m"
   [[ -d $d ]] || { bad "$m: no $d"; continue; }
@@ -39,7 +39,8 @@ for m in "${list[@]}"; do
   for f in "$d"/*.sh; do [[ -f $f ]] && { bash -n "$f" || bad "syntax: $f"; }; done
   "$DEV" check-i18n "$d/src" >/dev/null && ok "i18n" || { "$DEV" check-i18n "$d/src" | head; bad "i18n"; }
   exe="$d/target/release/$m"
-  for look in plain yami; do
+  # yami-connect рисует только уведомлениями: снимков у него нет, его вид — вкладка шелла
+  [[ $m == yami-connect ]] || for look in plain yami; do
     for lang in en ru pt-BR es de fr uk pl; do
       # --fit: a text cut by an ellipsis or running into another fails too
       if YAMI_STYLE="$TMP/$look.json" "$exe" shot --fit --lang "$lang" -o "$TMP/$m-$look-$lang" >"$TMP/shot.log" 2>&1; then :; else
@@ -48,7 +49,7 @@ for m in "${list[@]}"; do
       fi
     done
   done
-  ok "renders: plain and yami, every language, every text fits"
+  [[ $m == yami-connect ]] || ok "renders: plain and yami, every language, every text fits"
   if [[ $m != yami-greet ]]; then
     h="$TMP/home-$m"
     mkdir -p "$h"

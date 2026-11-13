@@ -148,7 +148,7 @@ EOF
 assets() { # ver: the files attached to the release
   local v=$1 f
   for f in "yami-$v-x86_64-linux.tar.gz" yami-shell_"$v"_amd64.deb yami-files_"$v"_amd64.deb yami-view_"$v"_amd64.deb \
-    yami-play_"$v"_amd64.deb yami-shot_"$v"_amd64.deb yami-greet_"$v"_amd64.deb yami-files yami-view yami-play yami-shot SHA256SUMS SHA256SUMS.sig; do
+    yami-play_"$v"_amd64.deb yami-shot_"$v"_amd64.deb yami-connect_"$v"_amd64.deb yami-greet_"$v"_amd64.deb yami-files yami-view yami-play yami-shot yami-connect SHA256SUMS SHA256SUMS.sig; do
     printf '%s\n' "dist/$f"
   done
 }

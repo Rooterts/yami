@@ -8,6 +8,8 @@
 plan_apps() {
   if on shot; then :
   elif may_drop && app_here yami-shot; then add "$(t "скриншоты: убрать yami-shot (не выбран)" "screenshots: remove yami-shot (not chosen)" "capturas: remover o yami-shot (não escolhido)")" drop_app yami-shot; fi
+  if on connect; then add "$(t "телефон: yami-connect" "phone: yami-connect" "celular: yami-connect")" do_connect
+  elif may_drop && app_here yami-connect; then add "$(t "телефон: убрать yami-connect (не выбран)" "phone: remove yami-connect (not chosen)" "celular: remover o yami-connect (não escolhido)")" drop_connect; fi
   # the services (yami-agents) are part of the shell: their portal and D-Bus files go with it
   on core && add "$(t "службы шелла: пароли, показ экрана, флешки" "the shell's services: passwords, screen sharing, drives" "serviços do shell: senhas, compartilhar a tela, pendrives")" do_agents
   if on files; then add "$(t "файлы: yami-files и диалог выбора файлов" "files: yami-files and the file dialog" "arquivos: yami-files e diálogo de arquivos")" do_files
@@ -37,6 +39,15 @@ app_desktop() {
 do_view() { app_desktop yami-view; }
 do_play() { app_desktop yami-play; }
 # an app that is no longer chosen: its binary, .desktop and the defaults pointing at it
+# yami-connect ставит свои файлы сам (.desktop внутри бинаря); шелл запускает службу при входе
+do_connect() {
+  [[ -x $BIN/yami-connect ]] || return 99
+  "$BIN/yami-connect" install --yes >/dev/null 2>&1
+}
+drop_connect() {
+  [[ -x $BIN/yami-connect ]] && "$BIN/yami-connect" quit >/dev/null 2>&1
+  drop_app yami-connect
+}
 drop_app() {
   local data="${XDG_DATA_HOME:-$HOME/.local/share}"
   rm -f -- "$BIN/$1" "$data/applications/$1.desktop" "$data/icons/hicolor/scalable/apps/$1.svg"

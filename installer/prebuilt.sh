@@ -114,7 +114,7 @@ do_prebuilt_bins() {
   local id repo
   # the services come with the shell
   ((APPLY)) || { prebuilt_take yami-shell && prebuilt_take yami-agents; } || return 1
-  for id in files view play shot; do
+  for id in files view play shot connect; do
     on "$id" || continue
     repo="$(m_repo "$id")" && prebuilt_take "$repo" || return 1
   done

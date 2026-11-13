@@ -41,7 +41,7 @@ if want yami-shell; then
   install -Dm644 "$M/yami-agents/config/yami-agents.portal" "$D/share/xdg-desktop-portal/portals/yami-agents.portal"
   service "$M/yami-agents/config/org.freedesktop.impl.portal.desktop.yamiagents.service" yami-agents
 fi
-for m in yami-files yami-view yami-play yami-shot; do
+for m in yami-files yami-view yami-play yami-shot yami-connect; do
   want "$m" || continue
   install -Dm755 "$HERE/bin/$m" "$D/bin/$m"
   licence "$m"

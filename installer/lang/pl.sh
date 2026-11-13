@@ -190,4 +190,8 @@ TR=(
   ["palette «{}»: the shell, wallpaper and the chosen programs"]="paleta „{}”: powłoka, tapeta i wybrane programy"
   ["xwayland-satellite from source if missing (X11 apps: Steam, games)"]="xwayland-satellite ze źródeł, jeśli go brak (aplikacje X11: Steam, gry)"
   ["without xwayland-satellite, X11 apps (Steam, many games) do not open: install it once your distribution has it"]="bez xwayland-satellite aplikacje X11 (Steam, wiele gier) się nie otworzą: zainstaluj go, gdy twoja dystrybucja go dostanie"
+  ["phone: yami-connect"]="telefon: yami-connect"
+  ["phone: remove yami-connect (not chosen)"]="telefon: usuń yami-connect (nie wybrano)"
+  ["phone (yami-connect)"]="telefon (yami-connect)"
+  ["files, notifications, clipboard and music with the phone (on the phone: the KDE Connect app)"]="pliki, powiadomienia, schowek i muzyka z telefonem (na telefonie: aplikacja KDE Connect)"
 )

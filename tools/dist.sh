@@ -41,7 +41,7 @@ NAME="yami-$VER-$ARCH-linux"
 CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/yami"
 TARGET="$CACHE/dist-target"
 # the modules, each from its own repository; the shell and its services (yami-agents) come from this tree
-PROGS=(yami-files yami-view yami-play yami-shot yami-greet)
+PROGS=(yami-files yami-view yami-play yami-shot yami-connect yami-greet)
 say() { printf '\e[1m── %s\e[0m\n' "$*"; }
 ver_gt() { [[ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -n1)" == "$1" && $1 != "$2" ]]; }
 
@@ -206,13 +206,14 @@ if ((DEB)); then
   make_deb yami-view "$base"
   make_deb yami-play "$base, libmpv2"
   make_deb yami-shot "$base, grim" "tesseract-ocr, tesseract-ocr-eng, zbar-tools"
+  make_deb yami-connect "$base, libssl3 | libssl3t64" "wl-clipboard, playerctl, pulseaudio-utils, sshfs"
   make_deb yami-greet "$base, greetd"
 fi
 
 # ── checksums and the signature ─────────────────────────────────────────────
 LOOSE_FILES=()
 if ((LOOSE)); then
-  for m in yami-files yami-view yami-play yami-shot; do install -m755 "$T/bin/$m" "$OUT/$m"; LOOSE_FILES+=("$m"); done
+  for m in yami-files yami-view yami-play yami-shot yami-connect; do install -m755 "$T/bin/$m" "$OUT/$m"; LOOSE_FILES+=("$m"); done
 fi
 (cd "$OUT" && rm -f SHA256SUMS SHA256SUMS.sig && sha256sum "$ARCHIVE" $( ((DEB)) && printf '%s ' ./*.deb) ${LOOSE_FILES[@]+"${LOOSE_FILES[@]}"} >SHA256SUMS)
 if [[ -n $KEY ]]; then

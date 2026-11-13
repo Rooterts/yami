@@ -8,7 +8,7 @@
 # sources and their signatures); build — to compile the shell; apps — the terminal and the everyday
 # tools, with the base; drives — udisks2 and gvfs (drives, phones, network shares), with yami-files or
 # the shell (its automount, yami-agents); files — yami-files' thumbnails and archives; play — libmpv for yami-play; shot — text
-# and QR from screenshots; look — the Qt/GTK theme; games — GameMode, MangoHud; login — greetd for
+# and QR from screenshots; connect — sshfs for the phone's files; look — the Qt/GTK theme; games — GameMode, MangoHud; login — greetd for
 # yami-greet (agreety: the text fallback); nirisrc — to build niri itself (and xwayland-satellite with it:
 # a distribution without a recent niri usually lacks it too; families whose names are not checked yet leave it out:
 # checked on Arch, Fedora and Debian)
@@ -27,6 +27,7 @@ case "$FAM" in
     P_look=(qt6ct adw-gtk-theme)
     P_games=(gamemode mangohud)
     P_shot=(tesseract tesseract-data-eng tesseract-data-rus zbar)
+    P_connect=(sshfs)
     P_login=(greetd greetd-agreety)
     P_nirisrc=(git clang pkgconf libinput libxkbcommon mesa libdisplay-info seatd pango cairo pipewire systemd-libs
       libxcb xcb-util-cursor xorg-xwayland) ;;
@@ -43,6 +44,7 @@ case "$FAM" in
     P_look=(qt6ct adw-gtk3-theme)
     P_games=(gamemode mangohud)
     P_shot=(tesseract tesseract-langpack-eng tesseract-langpack-rus zbar)
+    P_connect=(fuse-sshfs)
     P_login=(greetd)
     P_nirisrc=(git clang libudev-devel libgbm-devel libxkbcommon-devel wayland-devel libinput-devel dbus-devel systemd-devel
       libseat-devel pipewire-devel pango-devel cairo-gobject-devel libdisplay-info-devel libxcb-devel xcb-util-cursor-devel
@@ -60,6 +62,7 @@ case "$FAM" in
     P_look=(qt6ct adw-gtk3)
     P_games=(gamemode mangohud)
     P_shot=(tesseract-ocr tesseract-ocr-eng tesseract-ocr-rus zbar-tools)
+    P_connect=(sshfs)
     P_login=(greetd)
     P_nirisrc=(git clang libudev-dev libgbm-dev libxkbcommon-dev libegl1-mesa-dev libwayland-dev libinput-dev libdbus-1-dev
       libsystemd-dev libseat-dev libpipewire-0.3-dev libpango1.0-dev libdisplay-info-dev libxcb1-dev libxcb-cursor-dev xwayland) ;;
@@ -76,6 +79,7 @@ case "$FAM" in
     P_look=(qt6ct gtk3-metatheme-adwaita)
     P_games=(gamemode mangohud)
     P_shot=(tesseract-ocr tesseract-ocr-traineddata-eng tesseract-ocr-traineddata-rus zbar)
+    P_connect=(sshfs)
     P_login=(greetd)
     P_nirisrc=(git clang libudev-devel libgbm-devel libxkbcommon-devel wayland-devel libinput-devel dbus-1-devel systemd-devel
       libseat-devel pipewire-devel pango-devel cairo-devel libdisplay-info-devel) ;;
@@ -92,6 +96,7 @@ case "$FAM" in
     P_look=(qt6ct adw-gtk3)
     P_games=(gamemode MangoHud)
     P_shot=(tesseract-ocr tesseract-ocr-eng tesseract-ocr-rus zbar)
+    P_connect=(fuse-sshfs)
     P_login=(greetd)
     P_nirisrc=(git clang eudev-libudev-devel libgbm-devel libxkbcommon-devel wayland-devel libinput-devel dbus-devel
       libseat-devel pipewire-devel pango-devel libdisplay-info-devel) ;;
@@ -108,6 +113,7 @@ case "$FAM" in
     P_look=(qt6ct adw-gtk3)
     P_games=(gamemode mangohud)
     P_shot=(tesseract-ocr tesseract-ocr-data-rus zbar)
+    P_connect=(sshfs)
     P_login=(greetd greetd-agreety)
     P_nirisrc=(git clang eudev-dev mesa-dev libxkbcommon-dev wayland-dev libinput-dev dbus-dev libseat-dev pipewire-dev
       pango-dev libdisplay-info-dev) ;;
@@ -125,17 +131,18 @@ case "$FAM" in
     P_look=(gui-apps/qt6ct x11-themes/adw-gtk3)
     P_games=(games-util/gamemode games-util/mangohud)
     P_shot=(app-text/tesseract media-gfx/zbar)
+    P_connect=(net-fs/sshfs)
     P_login=(gui-libs/greetd)
     P_nirisrc=(dev-vcs/git llvm-core/clang dev-libs/libinput sys-auth/seatd media-libs/mesa x11-libs/pango media-libs/libdisplay-info) ;;
   *)
-    P_niri=() P_base=() P_build=() P_apps=() P_drives=() P_files=() P_play=() P_look=() P_games=() P_shot=() P_login=() P_nirisrc=() ;;
+    P_niri=() P_base=() P_build=() P_apps=() P_drives=() P_files=() P_play=() P_look=() P_games=() P_shot=() P_connect=() P_login=() P_nirisrc=() ;;
 esac
 }
 # name: packages, one list per line: tools/ci-distro.sh checks that each exists in the repositories
 print_packages() {
   local a
   printf 'family: %s\n' "$FAM"
-  for a in P_niri P_base P_build P_apps P_drives P_files P_play P_shot P_look P_games P_login P_nirisrc; do
+  for a in P_niri P_base P_build P_apps P_drives P_files P_play P_shot P_connect P_look P_games P_login P_nirisrc; do
     declare -n arr=$a
     printf '%s: %s\n' "$a" "${arr[*]}"
   done
@@ -157,6 +164,7 @@ wanted_packages() {
   on files && printf '%s\n' "${P_files[@]}"
   on play && printf '%s\n' "${P_play[@]}"
   on shot && printf '%s\n' "${P_shot[@]}"
+  on connect && printf '%s\n' "${P_connect[@]}"
   on look && printf '%s\n' "${P_look[@]}"
   on games && printf '%s\n' "${P_games[@]}"
   on login && printf '%s\n' "${P_login[@]}"
@@ -270,6 +278,7 @@ do_need_pkgs() {
   wants files && want+=("${P_files[@]}")
   wants play && want+=("${P_play[@]}")
   wants shot && want+=("${P_shot[@]}")
+  wants connect && want+=("${P_connect[@]}")
   wants games && want+=("${P_games[@]}")
   wants look && want+=("${P_look[@]}")
   [[ -n $PM && $PM != nix && $PM != emerge ]] || { rm -f "$f"; return 99; }

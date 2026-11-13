@@ -19,8 +19,8 @@ LOGS="$WORK/logs"
 H="$WORK/home"
 REAL_HOME="$HOME"
 # the modules, each its own repository; the shell's services (yami-agents) come from the shell's tree
-MODULES=(yami-files yami-view yami-play yami-shot yami-greet yami-niri)
-BINS=(yami-shell yami-files yami-view yami-play yami-shot yami-agents)
+MODULES=(yami-files yami-view yami-play yami-shot yami-connect yami-greet yami-niri)
+BINS=(yami-shell yami-files yami-view yami-play yami-shot yami-connect yami-agents)
 PASS=0 FAIL=0 FAILED_NAMES=()
 
 say() { printf '\e[1m── %s\e[0m\n' "$*"; }
@@ -599,8 +599,8 @@ v=$(cat VERSION) key=
 while (($#)); do [[ $1 == --sign ]] && key=$2; shift; done
 mkdir -p dist
 printf 'yami %s archive\n' "$v" >"dist/yami-$v-x86_64-linux.tar.gz"
-for p in shell files view play shot greet; do printf 'deb %s\n' "$p" >"dist/yami-${p}_${v}_amd64.deb"; done
-for m in files view play shot; do printf 'bin %s\n' "$m" >"dist/yami-$m"; done
+for p in shell files view play shot connect greet; do printf 'deb %s\n' "$p" >"dist/yami-${p}_${v}_amd64.deb"; done
+for m in files view play shot connect; do printf 'bin %s\n' "$m" >"dist/yami-$m"; done
 cd dist
 sha256sum "yami-$v-x86_64-linux.tar.gz" ./*.deb yami-files yami-view yami-play yami-shot >SHA256SUMS
 ssh-keygen -q -Y sign -f "$key" -n yami-release SHA256SUMS </dev/null
