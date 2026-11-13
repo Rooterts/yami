@@ -68,11 +68,14 @@ pub const GROUPS: &[(&str, &[Tab])] = &[
     (
         "система",
         &[
+            tab("store", "магазин", "bag", "магазин каталог плагины расширения модули скрипты темы шаблоны скачать поставить store catalogue plugins extensions modules scripts themes templates download install loja catálogo plugins extensões módulos scripts temas modelos baixar instalar", crate::storetab::tab), // i18n-ok
             tab("system", "система", "gear", "система язык сон блокировка ожидание ночной свет system language idle sleep lock night light sistema idioma língua português brasileiro brasil suspender bloqueio inatividade luz noturna", tab_system), // i18n-ok
             tab("login", "экран входа", "lock", "экран входа вход логин greetd пользователи пароль numlock вуаль менеджер входа login screen greeter display manager users password numlock veil tela de login entrada greetd usuários senha numlock véu gerenciador de login", crate::login::tab), // i18n-ok
+            tab("phone", "телефон", "phone", "телефон kde connect kdeconnect смартфон сопряжение уведомления буфер файлы найти пульт phone smartphone pair notifications clipboard files find remote celular telefone parear notificações área de transferência arquivos encontrar controle", crate::phonetab::tab), // i18n-ok
             tab("bt", "bluetooth", "bt", "bluetooth блютуз наушники колонки мышь клавиатура сопряжение подключить забыть заряд bluetooth headphones speaker mouse keyboard pair connect forget battery fones caixa de som mouse teclado parear conectar esquecer bateria", crate::bttab::tab), // i18n-ok
             tab("notif", "уведомления", "bell", "уведомления не беспокоить место история osd громкость яркость notifications do not disturb position history osd volume brightness notificações notificação perturbe posição histórico volume brilho", tab_notif), // i18n-ok
             tab("agents", "службы", "bolt", "службы трей polkit порталы флешки телефоны автоподключение обложки тексты погода services tray portals automount drives phones covers lyrics weather serviços serviço bandeja portais discos telefones montagem capas letras clima", crate::agents::tab), // i18n-ok
+            tab("backups", "копии", "save", "копии резервные бэкап сохранить вернуть восстановить экспорт импорт файл настройки backups backup save restore export import file settings cópias backup salvar restaurar exportar importar arquivo configurações", crate::backups::tab), // i18n-ok
             tab("updates", "обновления", "down", "обновления версия откат updates version rollback atualizações atualizar versão reverter", crate::update::tab), // i18n-ok
             tab("about", "о шелле", "about", "о шелле версия память about version memory sobre versão memória", tab_about), // i18n-ok
         ],
@@ -269,6 +272,9 @@ impl App {
             "wall" => self.st.skwd_here = crate::skwd::installed(),
             "login" => self.st.login_probe = crate::login::probe(),
             "look" if self.st.sets.is_none() => self.sets_load(),
+            "phone" => self.phone_tab_open(),
+            "store" => self.store_open(false),
+            "backups" => self.bak_open(),
             _ => {}
         }
     }
@@ -301,8 +307,20 @@ impl App {
                         self.settings_click(&Act::KeyAdd);
                     } else if f == "w_pass" {
                         self.settings_click(&Act::WInstall);
+                    } else if f.starts_with("ph_") {
+                        self.phone_field_apply(f);
+                    } else if f == "store_q" {
+                        self.st.field_focus = None;
+                    } else if f == "bak_label" {
+                        self.bak_click(Act::BakSave);
                     } else {
                         self.settings_click(&Act::SCycle("wall_apply"));
+                    }
+                }
+                _ if f.starts_with("ph_") => {
+                    let mods = self.mods;
+                    if let Some(fl) = crate::phonetab::field(&mut self.st, f) {
+                        App::edit_field(fl, e, &mods);
                     }
                 }
                 _ => {
@@ -316,6 +334,8 @@ impl App {
                         "game_apps" => &mut self.st.game_field,
                         "night_geo" => &mut self.st.geo_field,
                         "weather_city" => &mut self.st.weather_field,
+                        "store_q" => &mut self.st.store.q,
+                        "bak_label" => &mut self.st.bak.label,
                         "kb_layout" => &mut self.st.keys.lay,
                         "w_pass" => match self.st.welcome.as_mut() {
                             Some(w) => &mut w.pass,

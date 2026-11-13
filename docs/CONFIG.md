@@ -47,6 +47,8 @@ yami ocr FILE                             # text from an image, the same recogni
 yami theme export FILE | import FILE|URL  # the look as one file: palette, effects, fonts, bar, widgets, wallpaper (never commands); an imported theme is kept in your themes, a URL must be https
 yami theme save [NAME] | list | apply NAME | remove NAME   # your themes in ~/.config/yami/themes (settings → color → themes); save with no name names it after the palette
 yami templates [force NAME]                # render your templates and print what came out of each (force overwrites one changed by hand)
+yami store [info|install|remove ID | update]  # the store: themes, templates, bar scripts and programs from the signed catalogue (settings → store)
+yami backup [save [LABEL] | restore FILE] # backups of every setting in ~/.local/share/yami/backups (one a day by itself; settings → backups)
 yami icons [NAME | auto | add PATH]        # icon sets: list them, switch (auto: the system's), install your own from an archive or a folder into ~/.local/share/icons
 yami cursor [NAME | yami | system | size N | add PATH]   # cursors: the yami pixel one, any installed set, system (leave alone); the size; your own set
 yami export FILE | import FILE [--yes]    # every setting as one file; niri/user.kdl, custom keys and bar scripts only with --yes; before an import the current state goes to ~/.local/state/yami/before-import-*.json (undo: yami import that file --yes)
@@ -303,6 +305,7 @@ the screen-share picker and automount belong to [yami-agents](#yami-agents).
 | `mediaArtNet` | `true` | album covers from the player's web links (`curl`, https after redirects, ≤ 16 MB); off: only local files |
 | `lyricsNet` | `true` | lyrics from lrclib.net (artist, title and length are sent) when the player has none and there is no `.lrc` or `.txt` file next to the track; asked only while the music popup shows lyrics, answers cached in `~/.cache/yami/lyrics` |
 | `btReconnect` | `true` | when Bluetooth turns on (and once per login), connect the paired and trusted headphones, speakers, keyboards and mice that are not connected yet; phones and computers connect by themselves. Settings → bluetooth |
+| `backupDaily`, `backupKeep` | `true`, `7` | a backup of every setting once a day while the shell runs, and how many daily ones to keep (manual ones stay until you remove them). Settings → backups |
 | `weatherCity`, `weatherUnits` | `""`, `"c"` | the `weather` bar module and widget: a city (`Berlin`) or `latitude, longitude`, asked from open-meteo.com every 20 minutes while one of them is shown; `f` gives °F and mph. Settings → services → network |
 | `portalFiles` | `true` | file dialogs from yami-files (else GTK) |
 
@@ -447,3 +450,47 @@ passes extra mpv options. The look (palette, language, font) is the viewer's (`f
 | `screencast` | `true` | the screen-share picker and portal backend (niri); off: GNOME's window |
 | `automount` | `true` | drives, memory cards, discs, phones (Android file transfer), cameras and iPhones mount by themselves when plugged in |
 | `automountOpen` | `false` | open what was mounted at once; off: a notification with «open» |
+
+## yami-connect
+
+The phone and this computer on one network, through the protocol of KDE Connect: on the phone the
+KDE Connect app (F-Droid, Google Play), here the `yami-connect` service (the shell starts it when it
+is installed; the bar module `phone`, the popup, the `phone` widget and settings → phone show it).
+Pairing shows the same code on both screens. Files go to Downloads, the phone's notifications show
+here with a reply field and their buttons, the clipboard follows, the music works both ways, the
+battery and the signal show, calls show who is calling, «find the phone» rings it, the phone's files
+open through `sshfs`. The phone reaches UDP 1716 and TCP 1716–1764: a firewall must let them in
+(settings → phone shows the command for ufw and firewalld). `yami-connect help` lists the commands.
+
+`~/.config/yami/connect.json`, also edited by settings → phone (`yami-connect reload` applies it):
+
+| Key | Default | Meaning |
+|---|---|---|
+| `enabled` | `true` | the service runs; off: it stops and does not start |
+| `name` | `""` | how this computer shows on the phone; empty: the host name |
+| `downloadDir` | `""` | where received files go; empty: Downloads |
+| `openReceived` | `false` | open a received file when the phone asks to |
+| `notifications`, `muteApps` | `true`, `[]` | the phone's notifications here, except these apps |
+| `clipIn`, `clipOut` | `true`, `false` | the clipboard from the phone; to the phone on every copy (`wl-paste --watch`, only while a paired phone is online) |
+| `calls`, `pauseOnCall` | `true`, `true` | who is calling; the music pauses and resumes |
+| `mediaRemote`, `volumeRemote` | `true`, `true` | the phone controls this computer's players (`playerctl`) and volume (`pactl`) |
+| `findMe` | `true` | «find my device» on the phone plays a loud sound here until you press «found it» |
+| `sendBattery`, `lowBattery` | `true`, `15` | this laptop's battery to the phone; a warning when the phone's battery falls to this (0: never) |
+| `commands` | lock, suspend | commands the phone may run: `{"name": …, "command": …}` (`sh -c`) |
+
+The keys and the paired devices are data, not settings: `~/.local/share/yami/connect` (0700),
+never in backups or themes.
+
+## The store
+
+Settings → store (and `yami store`) shows the catalogue of
+[yami-store](https://github.com/Trendorin/yami-store): themes, templates, bar modules and widgets from
+scripts, programs. People send works there as pull requests; the owner reviews them and signs
+`index.json` with the release key (`ssh-keygen -Y sign`, namespace `yami-store`). The shell checks that
+signature with the keys built into it (`keys/allowed_signers`), downloads every file from the commit the
+catalogue names and checks its sha256; an unsigned or changed catalogue opens nothing. Themes go into
+your themes, templates into `~/.config/yami/templates`, scripts into `~/.config/yami/scripts`, yami's own
+modules install through the first-run setup, other programs build from their pinned commit and install
+themselves (`BIN install --yes`). What is installed: `~/.local/state/yami/store.json`; a file you changed
+stays when you remove the work. `YAMI_STORE=DIR YAMI_STORE_UNSIGNED=1 yami-shell shot settings:store`
+shows a local checkout of the catalogue, as an author checks a work before sending it.

@@ -78,6 +78,7 @@ fn modules() -> Vec<Module> {
         m("view", "yami-view", "картинки с быстрыми правками"),
         m("play", "yami-play", "видео и музыка (libmpv)"),
         m("shot", "yami-shot", "скриншоты, текст и QR"),
+        m("connect", "yami-connect", "телефон: файлы, уведомления, буфер"),
         m("login", "yami-greet", "свой экран входа"),
         m("games", "games", "GameMode и MangoHud"),
         m("fork", "yami-niri", "наш niri, сборка 5–25 минут"),
@@ -94,17 +95,19 @@ pub struct Here {
     pub shot: bool,
     pub agents: bool,
     pub greet: bool,
+    /// yami-connect: телефон
+    pub connect: bool,
 }
 
 impl Here {
     pub fn probe() -> Here {
         let h = crate::proc::have;
-        Here { files: h("yami-files"), view: h("yami-view"), play: h("yami-play"), shot: h("yami-shot"), agents: h("yami-agents"), greet: crate::login::installed() }
+        Here { files: h("yami-files"), view: h("yami-view"), play: h("yami-play"), shot: h("yami-shot"), agents: h("yami-agents"), greet: crate::login::installed(), connect: h("yami-connect") }
     }
 
     /// всё стоит: снимки панелей (`shot`) одинаковы на любой машине
     pub fn all() -> Here {
-        Here { files: true, view: true, play: true, shot: true, agents: true, greet: true }
+        Here { files: true, view: true, play: true, shot: true, agents: true, greet: true, connect: true }
     }
 
     /// вкладку настроек (или шаг) показывать: её модуль стоит
@@ -112,6 +115,7 @@ impl Here {
         match id {
             "shots" => self.shot,
             "login" => self.greet,
+            "phone" => self.connect,
             _ => true,
         }
     }
@@ -190,6 +194,7 @@ fn probe_mods(mods: &mut [Module]) {
             "view" => here.view,
             "play" => here.play,
             "shot" => here.shot,
+            "connect" => here.connect,
             "login" => here.greet,
             "games" => comps.split_whitespace().any(|c| c == "games"),
             "fork" => yami_px::paths::home().join(".local/lib/yami-niri/current/niri").exists(),
@@ -642,6 +647,7 @@ impl App {
                 w.inst.failed = r.err();
                 probe_mods(&mut w.mods);
                 self.st.mods_here = Here::probe();
+                self.phone_start();
             }
         }
         self.dirty(&SKind::Modal);
@@ -695,7 +701,7 @@ pub fn mock(st: &mut State, arg: &str) {
     st.niri_note = String::new();
     st.stab = ALL[steps[step]].id;
     st.sscroll = (0, st.stab);
-    st.mods_here = Here { files: true, view: false, play: false, shot: true, agents: true, greet: false };
+    st.mods_here = Here { files: true, view: false, play: false, shot: true, agents: true, greet: false, connect: false };
     let more = (state == "more").then_some(0);
     st.welcome = Some(Welcome { step, seen: step, steps, mods, inst, pass: Field::default(), others, more, since: Instant::now().checked_sub(Duration::from_secs(9)).unwrap_or_else(Instant::now), ask: state == "leave", finished: false });
     if state == "more" {

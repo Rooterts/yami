@@ -463,7 +463,7 @@ fn save_pins(p: &[Pin]) {
     let _ = config::write_atomic(&clip_dir_private().join("index.json"), &serde_json::to_string_pretty(p).unwrap_or_default());
 }
 
-fn wl_copy(data: Vec<u8>, mime: &str) {
+pub(crate) fn wl_copy(data: Vec<u8>, mime: &str) {
     use std::io::Write;
     if let Ok(mut c) = std::process::Command::new("setsid").args(["-f", "wl-copy", "--type", mime]).stdin(std::process::Stdio::piped()).spawn() {
         if let Some(mut i) = c.stdin.take() {

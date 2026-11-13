@@ -71,6 +71,7 @@ impl App {
             Modal::Reply | Modal::Walls => {}
             Modal::Settings => {
                 self.st.mods_here = crate::welcome::Here::probe();
+                self.phone_start();
                 self.tab_probe();
                 self.st.hex.set(&self.st.set.accent.clone());
                 if self.st.sel_widget == 0 {
@@ -137,6 +138,7 @@ impl App {
         }
         if self.st.modal == Some(Modal::Settings) {
             self.sets_free();
+            self.store_free();
             self.welcome_park();
         }
         if self.st.modal == Some(Modal::Launcher) {

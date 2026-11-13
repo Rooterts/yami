@@ -140,6 +140,15 @@ Everything it does and its flags: [Installation](#installation).
 - **Your own bar modules.** Any script in `~/.config/yami/scripts/` that prints text or JSON
   becomes a module or a desktop widget (crypto, GitHub, anything); weather is built in (Open-Meteo,
   bar module and widget); see [docs/CONFIG.md](docs/CONFIG.md).
+- **Your phone, no KDE needed.** yami-connect speaks the protocol of KDE Connect: put the KDE
+  Connect app on the phone, pair once with a code, and files go both ways, the phone's notifications
+  show here with a reply field, the clipboard follows, the music works both ways, the battery sits in
+  the bar and «find the phone» makes it ring; a pixel popup, a widget and settings → phone.
+- **A store.** Settings → store: themes, templates, bar modules and programs made by others, from the
+  signed catalogue [yami-store](https://github.com/Trendorin/yami-store) (send your own as a pull
+  request); `yami store` does the same in a terminal.
+- **Backups.** Settings → backups: every setting in one click and once a day by itself, any copy back
+  (the current one is kept too), a copy saved as a file or brought back from one (`yami backup`).
 - **Small comforts.** Reply to a message right from its notification, a night light (wlsunset),
   the programs of your last session reopened at login (opt-in), your themes one click away
   (settings → color → themes), shared as one file or a link (`yami theme export | import`) and the
@@ -290,6 +299,7 @@ this repository; they run as their own process, so restarting the shell never st
 | [yami-view](https://github.com/Trendorin/yami-view) | image viewer and quick editor | any Wayland compositor |
 | [yami-play](https://github.com/Trendorin/yami-play) | video and music player | libmpv |
 | [yami-shot](https://github.com/Trendorin/yami-shot) | screenshots: freeze, select, mark up, read text and QR | layer-shell, grim |
+| [yami-connect](https://github.com/Trendorin/yami-connect) | the phone: files, notifications, clipboard, music (the KDE Connect protocol) | OpenSSL 3, the KDE Connect app on the phone |
 | [yami-greet](https://github.com/Trendorin/yami-greet) | the login screen | greetd, niri |
 | [yami-niri](https://github.com/Trendorin/yami-niri) | niri with tearing for games and a realtime thread | a build from source |
 
@@ -375,6 +385,8 @@ yami theme save night         # keep the current look in your themes (list | app
 yami templates                # render your templates, show what came out (force NAME overwrites one)
 yami icons add ~/Downloads/set.tar.xz   # install an icon or cursor set (yami icons NAME, yami cursor NAME)
 yami export ~/all.yami        # every setting as one file for a new system (yami import FILE)
+yami backup save              # a backup of every setting (list without an argument, restore FILE)
+yami store install pomodoro   # a work from the store (list, info ID, remove ID, update)
 yami version                  # every part, the installed commit, the update channel
 yami update                   # what is new; apply | list | to X.Y.Z | rollback | status | log | need
 ```
@@ -426,8 +438,8 @@ yami-shell binds list                  # keybindings: id, keys, action
 - **Settings tabs**: color, wallpaper, look, animations, fonts, bar (the screen edge on a map, drag module
   chips and separators; spacing at the edges, between modules and around the windows with arrows), widgets,
   dock, windows (gaps between windows and from the screen edges, floating rules, cursor), screens, keys,
-  screenshots, games, system, login screen, Bluetooth, notifications (where the cards and the OSD go, on a
-  map), services (tray, polkit, portals, covers: each can be handed to another program), updates.
+  screenshots, games, store, system, login screen, phone, Bluetooth, notifications (where the cards and the OSD go, on a
+  map), services (tray, polkit, portals, covers: each can be handed to another program), backups, updates.
 - **niri**: your `~/.config/niri/config.kdl` stays yours: yami adds one include line at its top
   (`yami niri connect`, `yami niri disconnect` takes it out), and what you write below it wins. The
   line brings `~/.config/yami/niri/yami.kdl`: the shell's keys (`binds.kdl`), window rules, blur and
@@ -435,7 +447,7 @@ yami-shell binds list                  # keybindings: id, keys, action
   each switched in settings → system → niri.
 - **IPC**: `yami-shell msg <command>`, where the command is one of `launcher`, `launcher TEXT` (with TEXT typed in; `?`, `/` and `>` too), `clipboard`,
   `power`, `settings`, `lock`, `bar`, `stacking`, `minimize`, `restore`, `edit`, `reload`,
-  `restart`, `quit`, `settings TAB`, `profile` (next power profile), `popup cal|sound|media|net|bt|sys|profile|tray`, `screenshot [area|window|screen]`,
+  `restart`, `quit`, `settings TAB`, `profile` (next power profile), `popup cal|sound|media|net|bt|sys|profile|tray|phone`, `screenshot [area|window|screen]`,
   `walls` (the wallpaper picker), `wallpaper [PATH]` (no path: the generated pixel wallpaper), `curtain [on|off]` (privacy curtain), `cast-hide` (click a window: its app turns black in screen sharing, or visible again), `night` (night light on/off),
   `media play-pause|next|previous|player` (to the player the bar shows; `player` switches to the next one, as a click on its name in the music popup does).
 - **yami-files**: `~/.config/yami/files.json` (also from its ≡ menu → settings). `yami-files

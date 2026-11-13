@@ -367,7 +367,7 @@ fn theme_path(name: &str) -> Option<PathBuf> {
 
 /// файл темы из библиотеки: карточка зовёт его по имени файла, а файл, положенный руками, может
 /// зваться иначе, чем дал бы theme_name («Nord (dark).json»): сначала как есть, потом очищенное
-fn theme_file(name: &str) -> Option<PathBuf> {
+pub fn theme_file(name: &str) -> Option<PathBuf> {
     let raw = (!name.is_empty() && !name.contains('/') && !name.starts_with('.')).then(|| themes_dir().join(format!("{name}.json")));
     raw.filter(|p| p.is_file()).or_else(|| theme_path(name).filter(|p| p.is_file()))
 }
@@ -466,6 +466,15 @@ pub fn remove(name: &str) -> Result<(), String> {
     std::fs::remove_file(p).map_err(|e| e.to_string())
 }
 
+/// тема из магазина (store.rs) — в библиотеку под свободным именем; файл только темой, без команд
+pub fn add_theme(file: &Path, name: &str) -> Result<String, String> {
+    let mut b = load(file)?;
+    if b["kind"] != "theme" {
+        return Err(crate::tf!("это не тема (theme export)", "this is not a theme (theme export)", "isto não é um tema (theme export)"));
+    }
+    put(name, &mut b, false)
+}
+
 /// применить тему из библиотеки (шелл: молча, ответ — ошибкой)
 pub fn apply(name: &str) -> Result<(), String> {
     let p = theme_file(name).ok_or_else(|| crate::tf!("нет такой темы: {}", "no such theme: {}", "tema inexistente: {}", name))?;
@@ -552,6 +561,35 @@ fn wall_file(name: &str, data: &[u8]) -> Option<PathBuf> {
         std::fs::write(&p, data).ok()?;
     }
     Some(p)
+}
+
+/// резервная копия всех настроек в файл (backups.rs): тот же полный формат, что у export, плюс
+/// подпись и путь обоев «как было»; картинка обоев внутри — по with_wall
+pub fn snapshot(file: &Path, label: &str, with_wall: bool) -> Result<(), String> {
+    let mut b = bundle(false, with_wall);
+    b["label"] = Value::String(label.chars().take(60).collect());
+    b["restore"] = json!({ "wallpaper": settings_value().get("wallpaper").and_then(|w| w.as_str()).unwrap_or("") });
+    write_atomic(file, &(serde_json::to_string_pretty(&b).unwrap_or_default() + "\n")).map_err(|e| e.to_string())
+}
+
+/// вернуть всё из своей копии (с командами: свои клавиши, user.kdl, скрипты — копия своя); текущее
+/// перед этим уходит в before-import-*.json, так что и возврат можно отменить
+pub fn restore(file: &Path) -> Result<PathBuf, String> {
+    let b = load(file)?;
+    if b["kind"] == "theme" {
+        let p = plan(&b, true, false);
+        return commit(&b, p, false, None);
+    }
+    let p = plan(&b, false, true);
+    commit(&b, p, true, None)
+}
+
+/// копии перед импортом (state dir), новые первыми
+pub fn before_imports() -> Vec<PathBuf> {
+    let Ok(rd) = std::fs::read_dir(state_dir()) else { return vec![] };
+    let mut v: Vec<(PathBuf, (u64, u32))> = rd.flatten().map(|e| e.path()).filter_map(|p| backup_key(&p).map(|k| (p, k))).collect();
+    v.sort_by_key(|o| std::cmp::Reverse(o.1));
+    v.into_iter().map(|o| o.0).collect()
 }
 
 /// номер копии из имени before-import-<секунды>[-<n>].json: по нему, а не по времени файла

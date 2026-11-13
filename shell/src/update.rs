@@ -21,6 +21,11 @@ pub const KEYS: &str = "keys/allowed_signers";
 /// зависит: его история приходит с сервера, а ключи должны быть теми, с которыми программа поставлена
 const BUILT_KEYS: &str = include_str!("../../keys/allowed_signers");
 
+/// ключи, вшитые в этот бинарь: ими же проверяется подпись каталога магазина (store.rs)
+pub fn built_keys() -> &'static str {
+    BUILT_KEYS
+}
+
 /// в файле есть хоть один ключ (не пусто и не одни комментарии)
 fn has_keys(t: &str) -> bool {
     t.lines().any(|l| !l.trim().is_empty() && !l.trim_start().starts_with('#'))

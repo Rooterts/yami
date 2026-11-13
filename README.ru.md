@@ -145,6 +145,15 @@ bash <(curl -fsSL https://raw.githubusercontent.com/Trendorin/yami/main/install.
 - **Свои модули бара.** Любой скрипт в `~/.config/yami/scripts/`, что печатает текст или JSON,
   становится модулем или виджетом на столе (курсы, GitHub — что угодно); погода встроена
   (Open-Meteo, модуль бара и виджет); см. [docs/CONFIG.ru.md](docs/CONFIG.ru.md).
+- **Твой телефон без KDE.** yami-connect говорит на протоколе KDE Connect: поставь на телефон
+  приложение KDE Connect, один раз сопряги по коду — и файлы ходят в обе стороны, уведомления
+  телефона видны здесь с полем ответа, буфер обмена переходит, музыка работает в обе стороны, заряд
+  — в баре, а «найти телефон» заставляет его звонить; пиксельная всплывашка, виджет и настройки → телефон.
+- **Магазин.** Настройки → магазин: темы, шаблоны, модули бара и программы от других людей из
+  подписанного каталога [yami-store](https://github.com/Trendorin/yami-store) (своё — pull request'ом);
+  `yami store` делает то же в терминале.
+- **Резервные копии.** Настройки → копии: все настройки одним щелчком и сами раз в сутки, любую копию
+  назад (нынешние тоже сохраняются), копия файлом и возврат из файла (`yami backup`).
 - **Мелкие удобства.** Ответ на сообщение прямо из уведомления, ночной свет (wlsunset), программы
   прошлого сеанса снова открываются при входе (по желанию), свои темы в один щелчок
   (настройки → цвет → темы), темы одним файлом или ссылкой (`yami theme export | import`) и
@@ -296,6 +305,7 @@ install -Dm755 target/release/yami-shell ~/.local/bin/yami-shell
 | [yami-view](https://github.com/Trendorin/yami-view) | просмотр и быстрая правка картинок | любой композитор Wayland |
 | [yami-play](https://github.com/Trendorin/yami-play) | плеер видео и музыки | libmpv |
 | [yami-shot](https://github.com/Trendorin/yami-shot) | скриншоты: заморозить, выделить, разметить, прочитать текст и QR | layer-shell, grim |
+| [yami-connect](https://github.com/Trendorin/yami-connect) | телефон: файлы, уведомления, буфер, музыка (протокол KDE Connect) | OpenSSL 3, приложение KDE Connect на телефоне |
 | [yami-greet](https://github.com/Trendorin/yami-greet) | экран входа | greetd, niri |
 | [yami-niri](https://github.com/Trendorin/yami-niri) | niri с tearing для игр и realtime-потоком | сборка из исходников |
 
@@ -383,6 +393,8 @@ yami theme save night         # текущий вид — в свои темы (
 yami templates                # собрать свои шаблоны и показать, что вышло (force ИМЯ перезаписывает один)
 yami icons add ~/Downloads/set.tar.xz   # поставить набор значков или курсоров (yami icons ИМЯ, yami cursor ИМЯ)
 yami export ~/all.yami        # все настройки одним файлом для новой системы (yami import ФАЙЛ)
+yami backup save              # резервная копия всех настроек (без аргумента — список, restore ФАЙЛ)
+yami store install pomodoro   # работа из магазина (list, info ID, remove ID, update)
 yami version                  # все части, установленный коммит, канал обновлений
 yami update                   # что нового; apply | list | to X.Y.Z | rollback | status | log | need
 ```
@@ -434,8 +446,8 @@ yami-shell binds list                  # клавиши: id, сочетание,
 - **Вкладки настроек**: цвет, обои, вид, анимации, шрифты, бар (край экрана — на схеме, фишки модулей и
   разделители перетаскиваются; отступы у краёв, между модулями и у окон — стрелками), виджеты,
   док, окна (отступы между окнами и от краёв экрана, правила плавающих, курсор), экраны, клавиши,
-  скриншоты, игры, система, экран входа, Bluetooth, уведомления (где карточки и OSD — на схеме),
-  службы (трей, polkit, порталы, обложки — каждую можно отдать другой программе), обновления.
+  скриншоты, игры, магазин, система, экран входа, телефон, Bluetooth, уведомления (где карточки и OSD — на схеме),
+  службы (трей, polkit, порталы, обложки — каждую можно отдать другой программе), копии, обновления.
 - **niri**: твой `~/.config/niri/config.kdl` остаётся твоим: yami добавляет одну строку include в
   его начало (`yami niri connect`, `yami niri disconnect` убирает её), и написанное ниже побеждает.
   Строка приносит `~/.config/yami/niri/yami.kdl`: клавиши шелла (`binds.kdl`), правила окон,
@@ -443,7 +455,7 @@ yami-shell binds list                  # клавиши: id, сочетание,
   (`base.kdl`); каждая часть включается в настройках → система → niri.
 - **IPC**: `yami-shell msg <команда>`, где команда — `launcher`, `launcher ТЕКСТ` (с уже набранным текстом; `?`, `/` и `>` тоже), `clipboard`, `power`, `settings`,
   `lock`, `bar`, `stacking`, `minimize`, `restore`, `edit`, `reload`, `restart`, `quit`, `settings ВКЛАДКА`, `profile`
-  (следующий профиль питания), `popup cal|sound|media|net|bt|sys|profile|tray`, `screenshot [area|window|screen]`,
+  (следующий профиль питания), `popup cal|sound|media|net|bt|sys|profile|tray|phone`, `screenshot [area|window|screen]`,
   `walls` (выбор обоев), `wallpaper [ПУТЬ]` (без пути — пиксельные обои из палитры), `curtain [on|off]` (шторка для трансляций), `cast-hide` (щелчок по окну: его программа чёрная в трансляциях или снова видна), `night` (ночной свет вкл/выкл),
   `media play-pause|next|previous|player` (плееру, что показан в баре; `player` переключает на следующий, как клик по его имени в окне музыки).
 - **yami-files**: `~/.config/yami/files.json` (или ≡ → настройки). `yami-files --pick open|save|dir …`

@@ -176,6 +176,22 @@ pub enum Msg {
     Lyrics(crate::lyrics::Lyrics),
     /// ответ Open-Meteo (weather.rs)
     Weather(crate::weather::Weather),
+    /// состояние yami-connect (phone.rs); None — служба пропала
+    Phone(Option<Box<crate::phone::PState>>),
+    /// команда службе телефона не вышла: почему
+    PhoneErr(String),
+    /// папка для присланного с телефона выбрана (yami-files --pick dir)
+    PhoneDir(String),
+    /// каталог магазина: разобранный и подписанный (кто подписал) или почему нет
+    Store(Result<(crate::store::Index, String), String>),
+    /// превью карточки магазина
+    StoreThumb(String, Option<crate::gfx::Img>),
+    /// ход установки из магазина: работа и строка
+    StoreStep(String, String),
+    /// установка закончилась: работа и итог
+    StoreDone(String, Result<String, String>),
+    /// резервные копии: список и итог последнего дела
+    Backups(Vec<crate::backups::Entry>, Result<String, String>),
     /// свои темы (themetab.rs): список, что сделано, применена ли тема (перечитать настройки)
     Themes(Vec<crate::bundle::Card>, String, bool),
     /// yami подключён к конфигу niri или убран из него (нить кнопки во вкладке «система»)
@@ -276,6 +292,12 @@ pub struct State {
     pub weather_busy: bool,
     pub weather_try: Option<Instant>,
     pub weather_field: Field,
+    /// телефон: состояние службы yami-connect и поля вкладки (phone.rs, phonetab.rs)
+    pub phone: crate::phone::Phone,
+    /// магазин: каталог, что поставлено, фильтры (store.rs, storetab.rs)
+    pub store: crate::store::Store,
+    /// вкладка резервных копий (backups.rs)
+    pub bak: crate::backups::Bak,
     /// вкладка «цвет»: страница «темы», свои темы и последнее действие с ними (themetab.rs)
     /// раздел вкладки «цвет»: 0 — палитра, 1 — свои темы, 2 — программы (#17)
     pub color_page: u8,
@@ -505,6 +527,9 @@ impl State {
             weather_busy: false,
             weather_try: None,
             weather_field: Field::default(),
+            phone: Default::default(),
+            store: Default::default(),
+            bak: Default::default(),
             color_page: 0,
             restyle: crate::restyle::load(),
             tpl_stamp: None,
@@ -710,6 +735,9 @@ pub fn run() {
     if crate::proc::have("yami-agents") {
         App::spawn(&["yami-agents".to_string()]);
     }
+    // телефон (yami-connect): служба и подписка на её состояние, если модуль стоит
+    app.st.mods_here = crate::welcome::Here::probe();
+    app.phone_start();
     crate::profile::refresh(None, tx.clone());
     audio::spawn(tx.clone());
     media::spawn(tx.clone());

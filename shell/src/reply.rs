@@ -19,6 +19,8 @@ pub struct Reply {
     pub app: String,
     pub summary: String,
     pub field: Field,
+    /// ответ на уведомление телефона (yami-connect): устройство и ключ уведомления
+    pub phone: Option<(String, String)>,
 }
 
 pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
@@ -40,13 +42,25 @@ impl App {
     /// «ответить» на карточке: окно ответа на это уведомление
     pub fn reply_open(&mut self, id: u32) {
         let (app, summary) = self.st.notifs.get(id).map(|n| (n.app.clone(), n.summary.clone())).unwrap_or_default();
-        self.st.reply = Reply { id, app, summary, field: Field::default() };
+        self.st.reply = Reply { id, app, summary, field: Field::default(), phone: None };
+        self.toggle_modal(Modal::Reply, false);
+    }
+
+    /// «ответить» на уведомление телефона из всплывашки: то же окно, ответ уходит службе телефона
+    pub fn reply_phone(&mut self, dev: String, key: String, app: String, summary: String) {
+        self.st.reply = Reply { id: 0, app, summary, field: Field::default(), phone: Some((dev, key)) };
         self.toggle_modal(Modal::Reply, false);
     }
 
     pub fn reply_send(&mut self) {
         let text = self.st.reply.field.text.trim().to_string();
         if text.is_empty() {
+            return;
+        }
+        if let Some((dev, key)) = self.st.reply.phone.take() {
+            self.phone_cmd(serde_json::json!({"cmd": "note-reply", "dev": dev, "key": key, "text": text}));
+            self.st.reply.field.wipe();
+            self.close_modal();
             return;
         }
         let id = self.st.reply.id;

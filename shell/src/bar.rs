@@ -555,6 +555,7 @@ fn module(ui: &mut Ui, st: &State, out: &str, m: &str, x: i32, measure: bool) ->
             }
             14
         }
+        "phone" => crate::phone::bar(ui, st, x, H, measure),
         "weather" => {
             // погода (weather.rs): значок и температура; города нет или ответа ещё нет — «?»
             let wt = crate::weather::ready(st);
@@ -1058,6 +1059,12 @@ fn vmodule(ui: &mut Ui, st: &State, out: &str, m: &str, y: i32, measure: bool) -
             let hov = !measure && ui.hover(R::new(x0, y - 2, W, 18));
             let c = if hov { t.text_hi } else if st.night.on { t.warn } else { t.text_faint };
             vstack(ui, st, y, "moon", c, "", c, Act::NightToggle, measure)
+        }
+        "phone" => {
+            let Some((icon, pct, lit)) = crate::phone::bar_narrow(st) else { return 0 };
+            let hov = !measure && ui.hover(R::new(x0, y - 2, W, 34));
+            let c = if hov { t.text_hi } else if lit { t.text } else { t.text_faint };
+            vstack(ui, st, y, icon, c, &pct, c, Act::Popup("phone"), measure)
         }
         "weather" => {
             let wt = crate::weather::ready(st);

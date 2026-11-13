@@ -407,6 +407,9 @@ pub struct Settings {
     pub lyrics_net: bool,
     /// когда bluetooth включается, переподключать сопряжённые доверенные устройства (наушники, мыши…; #36)
     pub bt_reconnect: bool,
+    /// резервная копия настроек сама раз в сутки (backups.rs) и сколько ежедневных хранить
+    pub backup_daily: bool,
+    pub backup_keep: u32,
     /// эквалайзер всплывашки музыки и модуля `media`: стиль виджета (bars, line…) или "off" (#13)
     pub media_viz: String,
     /// что показывает всплывашка музыки: cover | lyrics | both | minimal (#13)
@@ -436,7 +439,7 @@ fn group(m: &str) -> i32 {
         "workspaces" => 1,
         "mode" => 2,
         "tray" => 3,
-        "net" | "netspeed" | "bt" | "kb" | "cpu" | "ram" | "temp" | "bat" | "profile" | "night" | "privacy" => 4,
+        "net" | "netspeed" | "bt" | "phone" | "kb" | "cpu" | "ram" | "temp" | "bat" | "profile" | "night" | "privacy" => 4,
         "vol" | "media" => 5,
         "clock" | "notif" | "settings" | "power" => 6,
         _ => 7,
@@ -453,6 +456,7 @@ pub const ALL_MODULES: &[(&str, &str)] = &[
     ("net", "сеть"),
     ("netspeed", "скорость сети"),
     ("bt", "bluetooth"),
+    ("phone", "телефон"),
     ("kb", "раскладка"),
     ("cpu", "процессор"),
     ("ram", "память"),
@@ -690,6 +694,8 @@ impl Default for Settings {
             media_art_net: true,
             lyrics_net: true,
             bt_reconnect: true,
+            backup_daily: true,
+            backup_keep: 7,
             media_viz: "bars".into(),
             media_view: "cover".into(),
             audio_names: Default::default(),

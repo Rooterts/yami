@@ -16,7 +16,7 @@ use smithay_client_toolkit::seat::keyboard::{KeyEvent, Keysym};
 use smithay_client_toolkit::shell::wlr_layer::{Anchor, KeyboardInteractivity, Layer};
 use smithay_client_toolkit::shell::WaylandSurface;
 
-pub const KINDS: &[(&str, &str)] = &[("clock", "часы"), ("graph", "график"), ("net", "сеть"), ("media", "музыка"), ("cal", "календарь"), ("weather", "погода"), ("bt", "bluetooth"), ("script", "скрипт")];
+pub const KINDS: &[(&str, &str)] = &[("clock", "часы"), ("graph", "график"), ("net", "сеть"), ("media", "музыка"), ("cal", "календарь"), ("weather", "погода"), ("bt", "bluetooth"), ("phone", "телефон"), ("script", "скрипт")];
 pub const SOURCES: &[(&str, &str)] = &[("cpu", "процессор"), ("ram", "память"), ("temp", "температура"), ("gpu", "видеокарта")];
 pub const STYLES: &[(&str, &str)] = &[("bars", "столбики"), ("line", "линия"), ("blocks", "клетки"), ("wave", "волна"), ("dots", "точки")];
 pub const ANIMS: &[(&str, &str)] = &[("scroll", "бегущий"), ("rise", "рост"), ("flicker", "мерцание"), ("none", "без анимации")];
@@ -50,6 +50,7 @@ pub fn size_of(w: &Widget) -> (i32, i32) {
         "cal" => ((236, 220), (280, 252), (350, 316)),
         "weather" => ((230, 96), (300, 150), (390, 176)),
         "bt" => ((230, 76), (300, 120), (380, 164)),
+        "phone" => ((230, 64), (300, 112), (380, 150)),
         "script" => ((220, 64), (300, 110), (400, 160)),
         _ => ((200, 100), (300, 140), (400, 200)),
     };
@@ -516,6 +517,11 @@ fn draw_widget(ui: &mut Ui, st: &State, w: &Widget, sw: i32, sh: i32) {
             panel(ui, w, r);
             let pad = if w.frame { 12 } else { 2 };
             calendar(ui, st, R::new(pad, pad, r.w - 2 * pad, r.h - 2 * pad), 0, c, false);
+        }
+        "phone" => {
+            panel(ui, w, r);
+            let pad = if w.frame { 12 } else { 4 };
+            crate::phone::widget(ui, st, &w.size, R::new(pad, pad, r.w - 2 * pad, r.h - 2 * pad), c);
         }
         "weather" | "script" | "bt" => {
             panel(ui, w, r);

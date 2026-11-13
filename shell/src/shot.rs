@@ -77,6 +77,10 @@ const TARGETS: &[&str] = &[
     "popup:sys",
     "popup:profile",
     "popup:tray",
+    "popup:phone",
+    "popup:phone-pair",
+    "popup:phone-new",
+    "popup:phone-off",
     "walls",
     "menu:widget",
     "widget:clock",
@@ -90,6 +94,9 @@ const TARGETS: &[&str] = &[
     "widget:weather-none",
     "widget:bt",
     "widget:bt-l",
+    "widget:phone",
+    "widget:phone-s",
+    "widget:phone-l",
     "widget:script",
     "widget:script-none",
     "popup:weather",
@@ -115,6 +122,10 @@ const TARGETS: &[&str] = &[
     "settings:keys-custom",
     "settings:keys-layout",
     "settings:agents",
+    "settings:phone",
+    "settings:store",
+    "settings:backups",
+    "settings:store-item",
     "settings:login",
     "settings:login-fail",
     "settings:login-none",
@@ -350,6 +361,21 @@ fn shoot(st: &mut State, res: &mut Res, target: &str, path: &Path) {
         "settings" => {
             st.modal = Some(Modal::Settings);
             st.stab = crate::settings::find(arg).map(|t| t.id).unwrap_or("color");
+            if arg == "backups" {
+                crate::backups::mock(st);
+            }
+            if arg.starts_with("store") {
+                crate::store::mock(st, arg == "store-item");
+                let open = st.store.open.clone();
+                if crate::store::shot_local(st) {
+                    st.store.open = open.filter(|_| arg == "store-item");
+                }
+                st.stab = "store";
+            }
+            if arg == "phone" {
+                crate::phone::mock(st, "pair");
+                st.phone.s.devices.push(crate::phone::PDev { id: "c".repeat(32), name: "Galaxy Tab".into(), kind: "tablet".into(), paired: true, ..Default::default() });
+            }
             if arg == "bt" {
                 // образец, а не адаптер этой машины: подключённые с зарядом, сопряжённое, новое рядом
                 mock_bt(st);
@@ -520,7 +546,7 @@ fn shoot(st: &mut State, res: &mut Res, target: &str, path: &Path) {
         }
         "reply" => {
             st.modal = Some(Modal::Reply);
-            st.reply = crate::reply::Reply { id: 1, app: "Telegram".into(), summary: "Ann: are we still on for tonight?".into(), field: Default::default() };
+            st.reply = crate::reply::Reply { id: 1, app: "Telegram".into(), summary: "Ann: are we still on for tonight?".into(), field: Default::default(), phone: None };
             st.reply.field.set("yes, at 8");
             crate::reply::SIZE
         }
@@ -545,6 +571,9 @@ fn shoot(st: &mut State, res: &mut Res, target: &str, path: &Path) {
             }
             if arg == "privacy" {
                 mock_privacy(st);
+            }
+            if let Some(v) = arg.strip_prefix("phone") {
+                crate::phone::mock(st, v.trim_start_matches('-'));
             }
             if arg.starts_with("control") {
                 mock_net(st, true);
@@ -600,7 +629,7 @@ fn shoot(st: &mut State, res: &mut Res, target: &str, path: &Path) {
                 let (lines, synced) = crate::lyrics::parse(if v == "none" { "" } else { &text });
                 st.lyrics = crate::lyrics::Lyrics { key: crate::lyrics::key(&st.media), lines, synced, done: true, shown: None };
             }
-            let arg = if arg.starts_with("media") { "media" } else if arg.starts_with("control") { "control" } else { arg };
+            let arg = if arg.starts_with("media") { "media" } else if arg.starts_with("control") { "control" } else if arg.starts_with("phone") { "phone" } else { arg };
             let k = crate::popups::KINDS.iter().copied().find(|k| *k == arg).unwrap_or(if arg == "wifi" { "net" } else { "cal" });
             st.popup = Some(Popup { kind: k, at: (String::new(), 0, 0) });
             crate::popups::size(k, st)
@@ -617,6 +646,9 @@ fn shoot(st: &mut State, res: &mut Res, target: &str, path: &Path) {
             mock_weather(st, var != "none");
             if k == "bt" {
                 mock_bt(st);
+            }
+            if k == "phone" {
+                crate::phone::mock(st, "");
             }
             let mut w = Widget { on: true, ..Widget::new(900, k) };
             if matches!(var, "s" | "l") {

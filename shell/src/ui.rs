@@ -146,6 +146,43 @@ pub enum Act {
     BtForget(String),
     /// настройки → bluetooth: все устройства (#36)
     BtSettings,
+    /// телефон (phone.rs): кнопка с командой (ring, clip, send, accept…)
+    Phone(&'static str),
+    /// сопрячь устройство из списка «рядом» (id)
+    PhonePair(String),
+    /// уведомление телефона: ключ и что сделать (reply, dismiss)
+    PhoneNote(String, &'static str),
+    /// отменить передачу (id)
+    PhoneCancel(u64),
+    /// забыть сопряжённое устройство (id)
+    PhoneForget(String),
+    /// переключить ключ connect.json (вкладка «телефон»)
+    PhoneCfg(&'static str),
+    /// команда с телефона: удалить n-ю / добавить из полей
+    PhoneCmdDel(usize),
+    PhoneCmdAdd,
+    /// магазин (storetab.rs): открыть карточку, назад, вид, страница, поставить, убрать, в бар,
+    /// применить тему, перечитать каталог, открыть ссылку
+    StoreOpen(String),
+    StoreBack,
+    StoreKind(&'static str),
+    StorePage(&'static str),
+    StoreInstall(String),
+    StoreRemove(String),
+    StoreBar(String),
+    StoreApply(String),
+    StoreRefresh,
+    StoreLink(String),
+    /// резервные копии (backups.rs): сохранить, сама каждый день, сколько хранить, «вернуть» (спросить
+    /// и вернуть), сохранить в файл (пусто — снять сейчас), удалить, вернуть из файла
+    BakSave,
+    BakAuto,
+    BakKeep,
+    BakSure(String),
+    BakRestore(String),
+    BakExport(String),
+    BakDelete(String),
+    BakImport,
     /// закрыть всплывашку и открыть вкладку настроек (панель управления → «настроить бар»)
     OpenTab(&'static str),
     /// остановить трансляцию PipeWire (сеанс niri)

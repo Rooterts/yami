@@ -113,6 +113,10 @@ impl App {
             if self.st.started.elapsed().as_secs() % 60 == 0 {
                 self.update_tick();
             }
+            // ежедневная резервная копия: проверка раз в час (первая — через две минуты после старта)
+            if self.st.started.elapsed().as_secs() % 3600 == 120 {
+                self.bak_tick();
+            }
             if self.st.started.elapsed().as_secs() % 5 == 0 {
                 self.session_tick();
                 self.templates_tick();

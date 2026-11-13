@@ -479,6 +479,8 @@ impl App {
                     self.st.field_focus = None;
                     self.weather_reset();
                 }
+                "ph_addr_apply" => self.phone_field_apply("ph_addr_apply"),
+                "ph_dir_pick" => self.phone_dir_pick(),
                 "weather_units" => {
                     self.st.set.weather_units = if self.st.set.weather_units == "f" { "c" } else { "f" }.into();
                     self.weather_reset();
@@ -640,6 +642,18 @@ impl App {
                 if *k == "kb_layout" && self.st.keys.lay.text.is_empty() {
                     let p = self.st.set.kb_layout.clone();
                     self.st.keys.lay.set(&p);
+                }
+                if k.starts_with("ph_") {
+                    let c = &self.st.phone.cfg;
+                    let cur = match *k {
+                        "ph_name" => c["name"].as_str().unwrap_or("").to_string(),
+                        "ph_dir" => c["downloadDir"].as_str().unwrap_or("").to_string(),
+                        "ph_mute" => c["muteApps"].as_array().map(|a| a.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(", ")).unwrap_or_default(),
+                        _ => String::new(),
+                    };
+                    if let Some(f) = crate::phonetab::field(&mut self.st, k).filter(|f| f.text.is_empty()) {
+                        f.set(&cur);
+                    }
                 }
                 if *k == "weather_city" && self.st.weather_field.text.is_empty() {
                     let p = self.st.set.weather_city.clone();
