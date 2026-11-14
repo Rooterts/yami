@@ -102,7 +102,9 @@ pub fn exec(cmd: &str) -> bool {
 struct Due {
     state: bool,
     kb: bool,
-    cast: Option<bool>,
+    /// показ экрана начался (true) или кончился: старое событие (screencast) и новое с целью (screencastv2)
+    cast1: Vec<bool>,
+    cast2: Vec<(bool, String)>,
     /// сменились только заголовки (терминал, браузер, плеер — чаще всего): без запросов, по прошлому списку
     titles: Vec<(u64, String)>,
     /// программа просит свернуть (1) или вернуть (0) окно: кнопка «свернуть» в её заголовке, чужая панель задач.
@@ -114,7 +116,14 @@ fn classify(line: &str, due: &mut Due, urgent: &mut HashSet<u64>) {
     let (ev, data) = line.split_once(">>").unwrap_or((line, ""));
     match ev {
         "activelayout" => due.kb = true,
-        "screencast" => due.cast = Some(data.starts_with('1')),
+        "screencast" => due.cast1.push(data.starts_with('1')),
+        // «1,monitor,DP-1» / «0,window,55aa…»
+        "screencastv2" => {
+            let mut p = data.splitn(3, ',');
+            let on = p.next() == Some("1");
+            let target = format!("{},{}", p.next().unwrap_or(""), p.next().unwrap_or(""));
+            due.cast2.push((on, target));
+        }
         "urgent" => {
             if let Some(a) = addr(data) {
                 urgent.insert(a);
@@ -184,7 +193,17 @@ pub fn spawn_stream(send: impl Fn(Value) + Send + 'static) {
                 let fd = std::os::fd::AsRawFd::as_raw_fd(&s);
                 let mut r = BufReader::new(s);
                 let mut line = String::new();
+                let mut casts = Casts::default();
                 loop {
+                    // новый показ экрана ждёт, не кончится ли он сам (снимок экрана); не кончился — виден
+                    if let Some(ms) = casts.wait_ms() {
+                        if ms <= 0 || (r.buffer().is_empty() && !readable(fd, ms)) {
+                            if let Some(list) = casts.settle() {
+                                cast(&send, &list);
+                            }
+                            continue;
+                        }
+                    }
                     line.clear();
                     match r.read_line(&mut line) {
                         Ok(0) | Err(_) => break,
@@ -216,8 +235,9 @@ pub fn spawn_stream(send: impl Fn(Value) + Send + 'static) {
                     if due.kb {
                         keyboard(&send, true);
                     }
-                    if let Some(on) = due.cast {
-                        cast(&send, on);
+                    let evs = if due.cast2.is_empty() { due.cast1.into_iter().map(|on| (on, String::new())).collect() } else { due.cast2 };
+                    if let Some(list) = casts.note(evs) {
+                        cast(&send, &list);
                     }
                 }
             }
@@ -362,9 +382,83 @@ fn layout_name(code: &str) -> String {
     .into()
 }
 
-fn cast(send: &dyn Fn(Value), on: bool) {
-    let out = json("monitors").and_then(|m| m.as_array()?.iter().find(|m| m["focused"].as_bool() == Some(true))?["name"].as_str().map(str::to_string)).unwrap_or_default();
-    let casts = if on { json!([{"stream_id": 1, "session_id": 1, "kind": "Hyprland", "is_active": true, "target": {"Output": {"name": out}}}]) } else { json!([]) };
+/// показ экрана: Hyprland шлёт начало и конец каждого — и трансляции (портал), и снимка экрана (grim:
+/// снимают и шелл, и yami-shot). Чей он, не сказано, поэтому считаем: сколько идёт сейчас и что
+/// показывают. Новый показ виден, только если не кончился за SETTLE (снимок длится доли секунды); конец
+/// снимка посреди трансляции её не гасит — счётчик не дошёл до нуля
+#[derive(Default)]
+struct Casts {
+    /// цель («monitor,DP-1», «window,55aa», у старого Hyprland пусто) → сколько показов идёт
+    live: std::collections::BTreeMap<String, u32>,
+    /// что шелл сейчас показывает
+    shown: Vec<String>,
+    /// с какого мгновения ждём, не кончится ли новый показ
+    since: Option<std::time::Instant>,
+}
+
+const SETTLE: Duration = Duration::from_millis(600);
+
+impl Casts {
+    /// события пачки; Some — новый список для шелла
+    fn note(&mut self, evs: Vec<(bool, String)>) -> Option<Vec<String>> {
+        if evs.is_empty() {
+            return None;
+        }
+        for (on, t) in evs {
+            let n = self.live.entry(t).or_insert(0);
+            *n = if on { *n + 1 } else { n.saturating_sub(1) };
+        }
+        self.live.retain(|_, n| *n > 0);
+        let now: Vec<String> = self.live.keys().cloned().collect();
+        if now.is_empty() {
+            self.since = None;
+            if self.shown.is_empty() {
+                return None;
+            }
+            self.shown.clear();
+            return Some(vec![]);
+        }
+        if self.shown.is_empty() {
+            self.since.get_or_insert_with(std::time::Instant::now);
+            return None;
+        }
+        (now != self.shown).then(|| {
+            self.shown = now.clone();
+            now
+        })
+    }
+
+    /// сколько ещё ждать (мс), пока новый показ не станет видным; None — не ждём
+    fn wait_ms(&self) -> Option<i32> {
+        self.since.map(|t| SETTLE.saturating_sub(t.elapsed()).as_millis() as i32)
+    }
+
+    /// дождались: что идёт до сих пор — видно
+    fn settle(&mut self) -> Option<Vec<String>> {
+        self.since = None;
+        let now: Vec<String> = self.live.keys().cloned().collect();
+        (now != self.shown).then(|| {
+            self.shown = now.clone();
+            now
+        })
+    }
+}
+
+fn cast(send: &dyn Fn(Value), list: &[String]) {
+    // у старого Hyprland цели нет: монитор с фокусом
+    let focused = || json("monitors").and_then(|m| m.as_array()?.iter().find(|m| m["focused"].as_bool() == Some(true))?["name"].as_str().map(str::to_string)).unwrap_or_default();
+    let casts: Vec<Value> = list
+        .iter()
+        .enumerate()
+        .map(|(i, t)| {
+            let (kind, name) = t.split_once(',').unwrap_or(("", ""));
+            let target = match (kind, addr(name)) {
+                ("window", Some(a)) => json!({"Window": {"id": a}}),
+                _ => json!({"Output": {"name": if name.is_empty() { focused() } else { name.to_string() }}}),
+            };
+            json!({"stream_id": i + 1, "session_id": i + 1, "kind": "Hyprland", "is_active": true, "target": target})
+        })
+        .collect();
     send(json!({"CastsChanged": {"casts": casts}}));
 }
 
@@ -519,8 +613,9 @@ mod tests {
         let mut u = HashSet::new();
         classify("activelayout>>at-translated-set-2-keyboard,Russian", &mut due, &mut u);
         classify("screencast>>1,0", &mut due, &mut u);
+        classify("screencastv2>>1,monitor,DP-2", &mut due, &mut u);
         classify("windowtitlev2>>55aa,vim: a, b", &mut due, &mut u);
-        assert!(due.kb && due.cast == Some(true) && !due.state);
+        assert!(due.kb && due.cast1 == [true] && due.cast2 == [(true, "monitor,DP-2".to_string())] && !due.state);
         assert_eq!(due.titles, vec![(0x55aa, "vim: a, b".to_string())]);
         // кнопка «свернуть» программы: последнее слово за окно — последнее событие
         classify("minimized>>55aa,1", &mut due, &mut u);
@@ -528,5 +623,24 @@ mod tests {
         classify("minimized>>55aa,0", &mut due, &mut u);
         assert!(due.state);
         assert_eq!(due.min, vec![(0x77bb, true), (0x55aa, false)]);
+    }
+
+    #[test]
+    fn a_screenshot_is_not_a_stream() {
+        let on = |t: &str| (true, t.to_string());
+        let off = |t: &str| (false, t.to_string());
+        let mut c = Casts::default();
+        // снимок: начался и кончился, пока ждали, — шелл ничего не видел
+        assert_eq!(c.note(vec![on("monitor,DP-2")]), None);
+        assert!(c.wait_ms().is_some());
+        assert_eq!(c.note(vec![off("monitor,DP-2")]), None);
+        assert_eq!(c.wait_ms(), None);
+        // трансляция: дождалась — видна
+        assert_eq!(c.note(vec![on("monitor,DP-2")]), None);
+        assert_eq!(c.settle(), Some(vec!["monitor,DP-2".to_string()]));
+        // снимок посреди трансляции её не гасит
+        assert_eq!(c.note(vec![on("monitor,DP-2")]), None);
+        assert_eq!(c.note(vec![off("monitor,DP-2")]), None);
+        assert_eq!(c.note(vec![off("monitor,DP-2")]), Some(vec![]));
     }
 }
