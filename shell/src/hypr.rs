@@ -153,6 +153,18 @@ pub fn addr(s: &str) -> Option<u64> {
     u64::from_str_radix(a.strip_prefix("0x").unwrap_or(a), 16).ok()
 }
 
+/// ключ стола: номер; у именованного Hyprland ≥ 0.57 номера нет (только address и name) — ключ из имени,
+/// всегда один и тот же и далеко от номеров. Пустое имя (нет спрятанного стола у монитора) — None
+fn ws_id(w: &Value) -> Option<i64> {
+    if let Some(id) = w["id"].as_i64() {
+        return Some(id);
+    }
+    let name = w["name"].as_str().filter(|s| !s.is_empty()).or(w["address"].as_str().filter(|s| !s.is_empty()))?;
+    // FNV-1a: стабильно между запусками (DefaultHasher — нет)
+    let h = name.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3));
+    Some((1i64 << 40) + (h & ((1 << 40) - 1)) as i64)
+}
+
 pub fn selector(id: u64) -> String {
     format!("address:0x{id:x}")
 }
@@ -252,7 +264,7 @@ fn model(clients: &Value, wss: &Value, mons: &Value, active: u64, urgent: &HashS
     let mut ws = vec![];
     let mut named = 0u32;
     for w in wss.as_array().into_iter().flatten() {
-        let (Some(id), Some(name)) = (w["id"].as_i64(), w["name"].as_str()) else { continue };
+        let (Some(id), Some(name)) = (ws_id(w), w["name"].as_str()) else { continue };
         if name.starts_with("special:") || id == 0 {
             continue;
         }
@@ -264,8 +276,8 @@ fn model(clients: &Value, wss: &Value, mons: &Value, active: u64, urgent: &HashS
             named += 1;
             1000 + named
         };
-        let is_active = mon_of(out).and_then(|m| m["activeWorkspace"]["id"].as_i64()) == Some(id);
-        let urg = cl.iter().any(|c| c["workspace"]["id"].as_i64() == Some(id) && c["address"].as_str().and_then(addr).is_some_and(|a| urgent.contains(&a)));
+        let is_active = mon_of(out).and_then(|m| ws_id(&m["activeWorkspace"])) == Some(id);
+        let urg = cl.iter().any(|c| ws_id(&c["workspace"]) == Some(id) && c["address"].as_str().and_then(addr).is_some_and(|a| urgent.contains(&a)));
         ws.push(json!({
             "id": id as u64, "idx": idx, "name": if numbered { Value::Null } else { json!(name) }, "output": out,
             "is_active": is_active, "is_focused": is_active && out == focused_mon, "is_urgent": urg,
@@ -279,7 +291,7 @@ fn model(clients: &Value, wss: &Value, mons: &Value, active: u64, urgent: &HashS
             continue;
         }
         let wsname = c["workspace"]["name"].as_str().unwrap_or("");
-        let wsid = c["workspace"]["id"].as_i64().unwrap_or(0);
+        let wsid = ws_id(&c["workspace"]).unwrap_or(0);
         let special = wsname.starts_with("special:");
         let mon = mons.iter().find(|m| m["id"].as_i64() == c["monitor"].as_i64()).copied();
         let (mx, my) = origin(mon);
@@ -495,6 +507,14 @@ mod tests {
         assert_eq!(wins[1]["app_id"], "foot");
         assert_eq!(wins[1]["workspace_id"], Value::Null);
         assert_eq!(wins[1]["is_minimized"], true);
+        // Hyprland 0.57: у именованного стола нет id — только address и name (у окна на нём и у монитора тоже)
+        let clients = json!([{"address": "0x30", "mapped": true, "hidden": false, "at": [0, 0], "size": [10, 10], "workspace": {"address": "web", "type": "normal", "name": "web"}, "floating": false, "monitor": 0, "class": "firefox", "title": "w", "pid": 44, "focusHistoryID": 0}]);
+        let wss = json!([{"address": "1", "id": 1, "type": "normal", "name": "1", "monitor": "DP-2"}, {"address": "web", "type": "normal", "name": "web", "monitor": "DP-2"}]);
+        let mons = json!([{"id": 0, "name": "DP-2", "x": 0, "y": 0, "focused": true, "activeWorkspace": {"address": "web", "type": "normal", "name": "web"}, "specialWorkspace": {"address": "", "type": "", "name": ""}}]);
+        let (ws, wins) = model(&clients, &wss, &mons, 0x30, &HashSet::new());
+        assert_eq!(ws.len(), 2);
+        assert_eq!((ws[1]["name"].as_str(), ws[1]["is_active"].as_bool(), ws[0]["is_active"].as_bool()), (Some("web"), Some(true), Some(false)));
+        assert_eq!(wins[0]["workspace_id"], ws[1]["id"]);
         let mut due = Due::default();
         let mut u = HashSet::new();
         classify("activelayout>>at-translated-set-2-keyboard,Russian", &mut due, &mut u);
