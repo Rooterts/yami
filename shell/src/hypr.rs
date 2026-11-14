@@ -21,8 +21,12 @@ pub const MIN_WS: &str = "special:yami";
 pub fn dir() -> Option<PathBuf> {
     let sig = std::env::var("HYPRLAND_INSTANCE_SIGNATURE").ok().filter(|s| !s.is_empty() && !s.contains('/'))?;
     let run = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).map(|r| r.join("hypr").join(&sig));
-    // до 0.40 сокеты лежали в /tmp/hypr
-    run.filter(|p| p.is_dir()).or_else(|| Some(PathBuf::from("/tmp/hypr").join(&sig)).filter(|p| p.is_dir()))
+    // до 0.40 сокеты лежали в /tmp/hypr: папку там может завести любой, она должна быть нашей
+    let ours = |p: &PathBuf| {
+        use std::os::unix::fs::MetadataExt;
+        std::fs::symlink_metadata(p).is_ok_and(|m| m.is_dir() && m.uid() == yami_px::trash::uid())
+    };
+    run.filter(|p| p.is_dir()).or_else(|| Some(PathBuf::from("/tmp/hypr").join(&sig)).filter(ours))
 }
 
 /// запрос по .socket.sock: Hyprland отвечает и закрывает. Сокет открыт ровно на запрос — Hyprland
