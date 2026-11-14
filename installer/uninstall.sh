@@ -17,6 +17,8 @@ uninstall() {
   uninstall_login
   # строки yami из конфига niri (всё остальное в нём — твоё и остаётся), пока бинарь ещё есть
   [[ -x $BIN/yami-shell ]] && "$BIN/yami-shell" niri disconnect
+  # и из конфига Hyprland: иначе он грузил бы клавиши yami и звал шелл, которого нет
+  [[ -x $BIN/yami-shell ]] && { [[ -f $CFG/hypr/hyprland.lua || -f $CFG/hypr/hyprland.conf ]]; } && "$BIN/yami-shell" hypr disconnect
   pgrep -x yami-shell >/dev/null && "$BIN/yami-shell" msg quit 2>/dev/null
   [[ -x $HOME/.local/lib/yami-niri/yami-niri.sh ]] && "$HOME/.local/lib/yami-niri/yami-niri.sh" off
   rm -rf "$HOME/.local/lib/yami-niri" "$HOME/.local/lib/yami"
@@ -27,8 +29,13 @@ uninstall() {
   pkill -x yami-agents 2>/dev/null
   [[ -x $BIN/yami-connect ]] && "$BIN/yami-connect" quit >/dev/null 2>&1
   rm -f "$BIN/yami-setup" "$BIN/yami-shot" "$BIN/yami-connect" "$BIN/yami-agents" "${XDG_DATA_HOME:-$HOME/.local/share}/applications/yami-connect.desktop" "$data/xdg-desktop-portal/portals/yami-agents.portal" "$data/dbus-1/services/org.freedesktop.impl.portal.desktop.yamiagents.service" "$STATE/first-run" "$STATE/source"
-  # ~/.config/yami: its niri part goes, the settings (*.json), themes, templates and scripts stay
-  rm -rf "$HOME/.local/share/yami/modules" "$CFG/yami/niri"
+  # ~/.config/yami: its niri and Hyprland parts go, the settings (*.json), themes, templates and scripts stay
+  rm -rf "$HOME/.local/share/yami/modules" "$CFG/yami/niri" "$CFG/yami/hypr"
+  # the portal files yami wrote for Hyprland and sway (one without the mark is the user's own)
+  local pf
+  for pf in "$CFG"/xdg-desktop-portal/{hyprland,sway}-portals.conf; do
+    head -1 "$pf" 2>/dev/null | grep -q '^# yami:' && rm -f -- "$pf"
+  done
   rm -f "$BIN/yami-files" "$BIN/yami-view" "$BIN/yami-play" "$data/applications/yami-files.desktop" "$data/applications/yami-view.desktop" "$data/applications/yami-play.desktop" "$data/xdg-desktop-portal/portals/yami.portal" \
     "$data/dbus-1/services/org.freedesktop.impl.portal.desktop.yami.service" "$data/dbus-1/services/org.freedesktop.FileManager1.service" \
     "$CFG/xdg-desktop-portal/niri-portals.conf" "$CFG/btop/themes/yami.theme"
