@@ -514,7 +514,7 @@ open through `sshfs`. The phone reaches UDP 1716 and TCP 1716–1764: a firewall
 | `enabled` | `true` | the service runs; off: it stops and does not start |
 | `name` | `""` | how this computer shows on the phone; empty: the host name |
 | `downloadDir` | `""` | where received files go; empty: Downloads |
-| `openReceived` | `false` | open a received file when the phone asks to |
+| `openReceived` | `false` | open a received file when the phone asks to (pictures, video, music and PDF only) |
 | `notifications`, `muteApps` | `true`, `[]` | the phone's notifications here, except these apps |
 | `clipIn`, `clipOut` | `true`, `false` | the clipboard from the phone; to the phone on every copy (`wl-paste --watch`, only while a paired phone is online) |
 | `calls`, `pauseOnCall` | `true`, `true` | who is calling; the music pauses and resumes |

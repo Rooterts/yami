@@ -62,8 +62,9 @@ pub fn run(cmd: &str) -> bool {
     ok
 }
 
-/// строка в кавычках для команды sway
+/// строка в кавычках для команды sway (управляющие знаки — прочь: перевод строки начал бы новую команду)
 pub fn quote(s: &str) -> String {
+    let s: String = s.chars().filter(|c| !c.is_control()).collect();
     format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
 }
 

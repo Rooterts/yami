@@ -563,16 +563,26 @@ pub fn snapshot(file: &Path, label: &str, with_wall: bool) -> Result<(), String>
     write_atomic(file, &(serde_json::to_string_pretty(&b).unwrap_or_default() + "\n")).map_err(|e| e.to_string())
 }
 
-/// вернуть всё из своей копии (с командами: свои клавиши, user.kdl, скрипты — копия своя); текущее
-/// перед этим уходит в before-import-*.json, так что и возврат можно отменить
-pub fn restore(file: &Path) -> Result<PathBuf, String> {
+/// вернуть копию; текущее перед этим уходит в before-import-*.json, так что и возврат можно отменить.
+/// Своя копия (из папки копий или «перед импортом») — целиком, с командами: свои клавиши, user.kdl,
+/// скрипты. Файл со стороны (окно «из файла», чужой путь) — без них: «бэкап», присланный кем-то,
+/// не должен запускать его команды; второе в ответе — что пропущено (вернуть: `yami import ФАЙЛ --yes`)
+pub fn restore(file: &Path) -> Result<(PathBuf, Vec<String>), String> {
     let b = load(file)?;
     if b["kind"] == "theme" {
         let p = plan(&b, true, false);
-        return commit(&b, p, false, None);
+        return commit(&b, p, false, None).map(|p| (p, vec![]));
     }
-    let p = plan(&b, false, true);
-    commit(&b, p, true, None)
+    let ours = own_copy(file);
+    let p = plan(&b, false, ours);
+    let skipped = if ours { vec![] } else { p.warn.clone() };
+    commit(&b, p, ours, None).map(|p| (p, skipped))
+}
+
+/// файл лежит в своей папке копий (0700) или среди копий «перед импортом»: его снял сам шелл
+fn own_copy(file: &Path) -> bool {
+    let Ok(f) = file.canonicalize() else { return false };
+    [crate::backups::dir(), state_dir()].iter().filter_map(|d| d.canonicalize().ok()).any(|d| f.starts_with(d))
 }
 
 /// копии перед импортом (state dir), новые первыми

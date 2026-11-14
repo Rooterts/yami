@@ -160,7 +160,7 @@ impl Phone {
 }
 
 fn sock() -> PathBuf {
-    std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir).join("yami-connect.sock")
+    crate::ipc::path().with_file_name("yami-connect.sock")
 }
 
 /// нить подписки: связь со службой; нет сокета — ждать его создания в XDG_RUNTIME_DIR (inotify)

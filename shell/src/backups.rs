@@ -28,6 +28,14 @@ pub fn dir() -> PathBuf {
     yami_px::paths::data_dir().join("yami/backups")
 }
 
+/// итог возврата для окна: файл со стороны вернулся без команд — сказать, без чего и как их вернуть
+fn skipped(msg: String, skip: &[String]) -> String {
+    if skip.is_empty() {
+        return msg;
+    }
+    msg + &crate::tf!("; без команд из чужого файла ({}): yami import ФАЙЛ --yes", "; without the commands of a file from elsewhere ({}): yami import FILE --yes", "; sem os comandos de um arquivo de fora ({}): yami import ARQUIVO --yes", skip.join(", "))
+}
+
 fn ensure() -> Result<PathBuf, String> {
     let d = dir();
     std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
@@ -267,7 +275,7 @@ impl App {
             }
             Act::BakRestore(p) => {
                 // возврат меняет настройки на диске: шелл перечитает их сам (файл настроек изменился)
-                self.bak_job(move || crate::bundle::restore(Path::new(&p)).map(|_| crate::tf!("копия возвращена: прежнее — в «перед импортом»", "backup restored: what was there is under «before import»", "cópia restaurada: o anterior está em «antes da importação»")));
+                self.bak_job(move || crate::bundle::restore(Path::new(&p)).map(|(_, skip)| skipped(crate::tf!("копия возвращена: прежнее — в «перед импортом»", "backup restored: what was there is under «before import»", "cópia restaurada: o anterior está em «antes da importação»"), &skip)));
             }
             Act::BakDelete(p) => {
                 let p = PathBuf::from(p);
@@ -305,7 +313,7 @@ impl App {
                         return Ok(String::new());
                     }
                     let from = crate::icons::uri_path(&from).unwrap_or_else(|| PathBuf::from(&from));
-                    crate::bundle::restore(&from).map(|_| crate::tf!("вернул из {}: прежнее — в «перед импортом»", "restored from {}: what was there is under «before import»", "restaurado de {}: o anterior está em «antes da importação»", yami_px::paths::pretty(&from)))
+                    crate::bundle::restore(&from).map(|(_, skip)| skipped(crate::tf!("вернул из {}: прежнее — в «перед импортом»", "restored from {}: what was there is under «before import»", "restaurado de {}: o anterior está em «antes da importação»", yami_px::paths::pretty(&from)), &skip))
                 });
             }
             _ => {}
@@ -357,8 +365,12 @@ pub fn cli(y: &crate::cmd::Sty, args: &[&str]) -> i32 {
             }
         },
         ["restore", file] => match crate::bundle::restore(Path::new(file)) {
-            Ok(before) => {
+            Ok((before, skip)) => {
                 println!(" {} {}", y.ok("✓"), crate::tf!("вернул; прежнее — {}", "restored; what was there: {}", "restaurado; o anterior: {}", yami_px::paths::pretty(&before)));
+                if !skip.is_empty() {
+                    println!("   {} {}", y.warn(&crate::tf!("файл не из своих копий — без команд:", "not one of your own backups, so without commands:", "não é uma cópia sua, então sem comandos:")), skip.join(", "));
+                    println!("   {}", crate::tf!("прочитай файл и верни их: yami import {} --yes", "read the file, then bring them back: yami import {} --yes", "leia o arquivo e traga-os de volta: yami import {} --yes", file));
+                }
                 0
             }
             Err(e) => {
