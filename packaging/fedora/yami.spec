@@ -6,7 +6,7 @@
 Name:           yami
 Version:        3.0.0
 Release:        1%{?dist}
-Summary:        Lightweight pixel-art Wayland desktop for niri and Hyprland
+Summary:        Lightweight pixel-art desktop shell for Wayland (niri, Hyprland, sway)
 License:        MIT
 URL:            https://github.com/Trendorin/yami
 Source0:        https://github.com/Trendorin/yami/releases/download/v%{version}/yami-%{version}-x86_64-linux.tar.gz
@@ -16,12 +16,12 @@ ExclusiveArch:  x86_64
 The yami shell for niri and its modules, each its own package.
 
 %package shell
-Summary:        Bar, launcher, dock, lock screen, notifications and widgets for niri and Hyprland
+Summary:        Bar, launcher, dock, lock screen, notifications and widgets for Wayland compositors
 Requires:       pam polkit libxkbcommon
-Requires:       (niri or hyprland)
+Requires:       (niri or hyprland or sway)
 Recommends:     yami-files yami-view yami-play yami-shot yami-connect udisks2 gvfs grim wl-clipboard cliphist playerctl brightnessctl
 %description shell
-The yami shell.
+The yami shell: a pixel-art desktop shell for niri, Hyprland, sway and other wlroots compositors.
 
 %package files
 Summary:        File manager and the file dialog of every app

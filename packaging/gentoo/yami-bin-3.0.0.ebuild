@@ -1,7 +1,7 @@
 # yami from the release's ready binaries (tools/dist.sh). From source: ./install.sh on Gentoo.
 EAPI=8
 
-DESCRIPTION="Lightweight pixel-art Wayland desktop for niri and Hyprland"
+DESCRIPTION="Lightweight pixel-art desktop shell for Wayland (niri, Hyprland, sway)"
 HOMEPAGE="https://github.com/Trendorin/yami"
 SRC_URI="https://github.com/Trendorin/yami/releases/download/v${PV}/yami-${PV}-x86_64-linux.tar.gz"
 S="${WORKDIR}/yami-${PV}-x86_64-linux"

@@ -69,7 +69,7 @@ let
       ''
       + service "shell/agents/config" "org.freedesktop.impl.portal.desktop.yamiagents.service" "yami-agents";
       meta = common.meta // {
-        description = "Lightweight pixel-art Wayland shell for the niri compositor";
+        description = "Lightweight pixel-art desktop shell for Wayland (niri, Hyprland, sway)";
         mainProgram = "yami";
       };
     }

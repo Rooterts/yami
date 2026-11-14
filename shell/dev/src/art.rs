@@ -130,7 +130,7 @@ impl D<'_> {
 }
 
 const CARDS: [[&str; 7]; 10] = [
-    ["ram", "~15 MB shell", "bar, launcher, dock, notifications, widgets:", "one Rust binary, no toolkit, no GPU context", "шелл на 15 МБ", "бар, лаунчер, док, уведомления, виджеты:", "один бинарь на Rust, без тулкитов и GPU"],
+    ["ram", "~15 MB shell", "bar, dock, launcher, widgets: one Rust binary", "for niri, Hyprland, sway and wlroots", "шелл на 15 МБ", "бар, док, лаунчер, виджеты: один бинарь", "на Rust для niri, Hyprland, sway, wlroots"],
     ["drop", "one accent", "pick a colour: Qt, KDE, GTK, kitty, browser,", "the cursor and the login screen follow", "один акцент", "выбери цвет: Qt, KDE, GTK, kitty, браузер,", "курсор и экран входа перекрасятся"],
     ["lock", "login screen", "our own greeter in Rust: the lock screen's", "face; greetd checks the password", "экран входа", "свой, на Rust: лицо экрана блокировки;", "пароль проверяет greetd"],
     ["play", "made for games", "tearing and VRR on yami-niri; while you play", "notifications wait, power goes to max", "для игр", "tearing и VRR на yami-niri; пока играешь,", "уведомления ждут, питание на максимум"],
@@ -183,7 +183,7 @@ fn features(d: &mut D, lang: &str) -> Result<RgbaImage, String> {
     d.rect(1, 2, w - 2, hh - 1, panel);
     d.rect(1, hh, w - 2, hh, border);
     d.rect(10, hh / 2 - 3, 15, hh / 2 + 2, accent);
-    let (title, sub) = if lang == "en" { ("yami", "a pixel desktop for niri") } else { ("yami", "пиксельный рабочий стол для niri") };
+    let (title, sub) = if lang == "en" { ("yami", "a pixel desktop shell for Wayland") } else { ("yami", "пиксельный шелл для Wayland") };
     d.text(22.0, 4.0, title, 8.0, text);
     let tw = d.width(title, 8.0);
     d.text(24.0 + tw, 4.0, sub, 8.0, faint);
@@ -263,8 +263,8 @@ fn social(d: &mut D) -> RgbaImage {
     let (text, dim, faint, accent) = (d.col("text"), d.col("textDim"), d.col("textFaint"), d.col("accent"));
     d.text(tx, 104.0, "yami", 48.0, text);
     d.rect(tx as i64, 160, tx as i64 + 31, 163, accent);
-    d.text(tx, 176.0, "a pixel-art desktop for niri", 16.0, dim);
-    d.text(tx, 204.0, "Rust Wayland shell in ~15 MB · own file manager · one accent for every app", 8.0, faint);
+    d.text(tx, 176.0, "a pixel-art desktop shell for Wayland", 16.0, dim);
+    d.text(tx, 204.0, "niri · Hyprland · sway · Rust, ~15 MB · own file manager · one accent for every app", 8.0, faint);
     imageops::resize(&d.im, (w * 2) as u32, (h * 2) as u32, imageops::FilterType::Nearest)
 }
 

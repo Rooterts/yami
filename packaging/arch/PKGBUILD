@@ -4,7 +4,7 @@ pkgbase=yami-bin
 pkgname=(yami-shell-bin yami-files-bin yami-view-bin yami-play-bin yami-shot-bin yami-connect-bin yami-greet-bin)
 pkgver=3.0.0
 pkgrel=1
-pkgdesc='Lightweight pixel-art Wayland desktop for niri and Hyprland'
+pkgdesc='Lightweight pixel-art desktop shell for Wayland (niri, Hyprland, sway)'
 arch=(x86_64)
 url='https://github.com/Trendorin/yami'
 license=(MIT)
@@ -15,10 +15,10 @@ sha256sums=('eb90484e17f052deb025bb33645cf50276ccdeb8d1a15601634ace47713f9200') 
 _put() { cd "yami-$pkgver-x86_64-linux" && ./stage.sh --prefix /usr --destdir "$pkgdir" --managed --only "$1"; }
 
 package_yami-shell-bin() {
-  pkgdesc='yami: bar, launcher, dock, lock screen, notifications, widgets and the password, screen-share and automount services for niri'
+  pkgdesc='yami: bar, launcher, dock, lock screen, notifications, widgets and the password, screen-share and automount services for Wayland'
   # niri or Hyprland (or another wlroots compositor): the package manager cannot say «one of», niri is the default
   depends=(pam polkit libxkbcommon gcc-libs glibc)
-  optdepends=('niri: the compositor yami is made for' 'hyprland: the other compositor yami connects to'
+  optdepends=('niri: the compositor yami goes furthest in' 'hyprland: keys, rules, look and screens joined with one line' 'sway: the bar and dock follow its windows'
     'yami-files-bin: file manager and the file dialog' 'yami-view-bin: images' 'yami-play-bin: video and music'
     'yami-shot-bin: screenshots' 'yami-connect-bin: the phone (KDE Connect protocol)' 'yami-greet-bin: login screen'
     'grim: screenshots' 'wl-clipboard: clipboard' 'cliphist: clipboard history' 'playerctl: music' 'brightnessctl: brightness'

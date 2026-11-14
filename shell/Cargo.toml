@@ -2,7 +2,7 @@
 name = "yami-shell"
 version = "3.0.0"
 edition = "2021"
-description = "A lightweight pixel-art Wayland shell for the niri compositor"
+description = "A lightweight pixel-art desktop shell for Wayland: niri, Hyprland, sway and other wlroots compositors"
 readme = "../README.md"
 keywords = ["wayland", "niri", "shell", "layer-shell", "desktop"]
 categories = ["gui"]

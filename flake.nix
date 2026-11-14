@@ -1,5 +1,5 @@
 {
-  description = "yami: a lightweight pixel-art Wayland desktop for the niri compositor";
+  description = "yami: a lightweight pixel-art desktop shell for Wayland (niri, Hyprland, sway)";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";

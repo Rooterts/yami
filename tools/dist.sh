@@ -186,7 +186,7 @@ make_deb() { # package, stage.sh target
     printf 'Package: %s\nVersion: %s\nArchitecture: amd64\nMaintainer: Trendorin <193045225+Trendorin@users.noreply.github.com>\n' "$pkg" "$VER"
     printf 'Installed-Size: %s\nDepends: %s\n' "$(du -sk "$dir" | cut -f1)" "$deps"
     [[ -n $recommends ]] && printf 'Recommends: %s\n' "$recommends"
-    printf 'Section: x11\nPriority: optional\nHomepage: https://github.com/Trendorin/yami\nDescription: %s, part of the yami desktop for niri\n' "$pkg"
+    printf 'Section: x11\nPriority: optional\nHomepage: https://github.com/Trendorin/yami\nDescription: %s, part of the yami desktop shell for Wayland\n' "$pkg"
   } >"$ctl/control"
   (cd "$dir" && find . -type f -printf '%P\0' | LC_ALL=C sort -z | xargs -0 md5sum) >"$ctl/md5sums"
   local tars=(--sort=name --owner=0 --group=0 --numeric-owner --mtime="@$EPOCH")

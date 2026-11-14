@@ -4,13 +4,13 @@
 
 # yami
 
-A pixel-art desktop for niri, drawn in whole pixels.
+A pixel-art desktop shell for Wayland, drawn in whole pixels: niri, Hyprland, sway and more.
 
 [![Release](https://img.shields.io/github/v/release/Trendorin/yami?label=release&color=a8a29c)](https://github.com/Trendorin/yami/releases/latest)
 [![Installs](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FTrendorin%2Fyami%2Fstats%2Fbadge.json)](docs/SECURITY.md#install-count)
 [![License](https://img.shields.io/badge/license-MIT-a8a29c)](LICENSE)
 ![Rust](https://img.shields.io/badge/rust-1.89%2B-a8a29c)
-![niri](https://img.shields.io/badge/niri-26.04-a8a29c)
+![Compositors](https://img.shields.io/badge/runs%20on-niri%20%C2%B7%20Hyprland%20%C2%B7%20sway-a8a29c)
 ![Platform](https://img.shields.io/badge/platform-Linux%20%C2%B7%20Wayland-a8a29c)
 
 [Install](#installation) · [Screenshots](#screenshots) · [Settings](docs/CONFIG.md) · [Changelog](CHANGELOG.md) · [Русский](README.ru.md)
@@ -21,12 +21,21 @@ https://github.com/user-attachments/assets/d5cbbf36-4591-4cba-adb6-3eda963a2db0
 
 <img src=".github/assets/clean.png" width="100%" alt="The yami desktop as it is: the bar, the clock, CPU and music widgets on the pixel wallpaper">
 
-**yami** (闇, "darkness") turns the [niri](https://github.com/YaLTeR/niri) Wayland compositor into a
-finished desktop: dark graphite, one accent colour, crisp pixel fonts. Its shell, **yami-shell**,
-draws the bar, launcher, dock, notifications, lock screen, widgets and settings itself, in Rust with no
-toolkit, and idles at **about 15 MB of RAM**. The file manager, image viewer, player, screenshots and
-login screen are modules of their own: take the whole desktop, or only the pieces your own setup needs.
-Every app follows the same palette, and updates arrive signed (as ready binaries on x86_64).
+**yami** (闇, "darkness") is a complete desktop shell for Wayland compositors, the kind the big desktops
+have, only drawn in whole pixels: dark graphite, one accent colour, crisp pixel fonts. Its shell,
+**yami-shell**, draws the bar, launcher, dock, notifications, lock screen, widgets and settings itself, in
+Rust with no toolkit, and idles at **about 15 MB of RAM**. It runs on [niri](https://github.com/YaLTeR/niri)
+(its home, where it goes furthest), on [Hyprland](https://hypr.land) (keys, window rules, look and screens
+join your config with one line) and on sway and other wlroots compositors. The file manager, image viewer,
+player, screenshots, phone link and login screen are modules of their own: take the whole desktop, or only
+the pieces your own setup needs. Every app follows the same palette, and updates arrive signed (as ready
+binaries on x86_64).
+
+| Compositor | What yami does there |
+|---|---|
+| niri | everything: workspaces and windows in the bar and dock, keys, window rules, look and screens written for it, the screen-share picker, the curtain for streams, desk mode and our own build, yami-niri |
+| Hyprland | workspaces and windows in the bar and dock, minimizing, the same keys, window rules, look, animations and screens through one line in `hyprland.lua` (`yami hypr connect`), the curtain (every window leaves the stream) |
+| sway, labwc, Wayfire, river… | the bar, dock, launcher, notifications, tray, widgets, lock screen and settings with the compositor's own windows; keys and rules stay in your config |
 
 <img src=".github/assets/features-en.png" width="100%" alt="What is inside: a ~15 MB shell, one accent for everything, our own login screen, made for games, files, viewer and player, screenshots, a curtain for streams, signed updates, any distribution, eight languages">
 
@@ -69,7 +78,8 @@ Everything it does and its flags: [Installation](#installation).
   drop, thumbnails, open with. It is also the **file dialog** of every app that uses the portal
   (Firefox, LibreWolf, Chromium, Telegram, Electron, GTK/KDE apps) and answers **show in folder**.
 - **Screen sharing.** OBS, Discord/Equibop and browsers get a pixel «what to share» window from the
-  shell (monitors and windows); the stream itself comes from niri, through the yami portal.
+  shell (monitors and windows); the stream itself comes from niri, through the yami portal (under
+  Hyprland from its own portal).
 - **yami-view.** A fast image viewer and quick editor (rotate, flip, crop, save as, wallpaper),
   real pixels when zoomed, GIF/WebP animation. Photo viewers open as floating windows.
 - **yami-play.** A video and music player in the same pixels: every format ffmpeg knows,
@@ -95,7 +105,7 @@ Everything it does and its flags: [Installation](#installation).
   switches to «performance»; the shell stops redrawing what the game covers. It finds and uses what
   the system has on any distro: ntsync for Proton, GameMode for the focused game, MangoHud in the
   palette (`yami doctor games` lists it all).
-- **Every key rebindable.** Settings → keys: all niri and shell bindings by category, press the
+- **Every key rebindable.** Settings → keys: all compositor and shell bindings by category (one table for niri and Hyprland), press the
   new keys right there (even ones niri itself uses), conflicts are freed and named, add your own
   commands. Keyboard layouts too: by default they follow the system languages (an English system
   gets `us`, a Russian one `us,ru`), any xkb codes and the switch combination are a choice. Written
