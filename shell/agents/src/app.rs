@@ -137,8 +137,17 @@ pub struct App {
     _lock: Option<std::fs::File>,
 }
 
-/// монитор с фокусом (niri); на других композиторах решает он сам
+/// монитор с фокусом (niri, Hyprland, sway); на других композиторах решает он сам
 fn focused_output() -> Option<String> {
+    let focused = |v: serde_json::Value| v.as_array()?.iter().find(|m| m["focused"].as_bool() == Some(true))?["name"].as_str().map(str::to_string);
+    if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
+        let o = std::process::Command::new("hyprctl").args(["-j", "monitors"]).output().ok()?;
+        return focused(serde_json::from_slice(&o.stdout).ok()?);
+    }
+    if std::env::var_os("SWAYSOCK").is_some() {
+        let o = std::process::Command::new("swaymsg").args(["-t", "get_outputs", "-r"]).output().ok()?;
+        return focused(serde_json::from_slice(&o.stdout).ok()?);
+    }
     std::env::var_os("NIRI_SOCKET")?;
     let o = std::process::Command::new("niri").args(["msg", "-j", "focused-output"]).output().ok()?;
     serde_json::from_slice::<serde_json::Value>(&o.stdout).ok()?.get("name")?.as_str().map(str::to_string)

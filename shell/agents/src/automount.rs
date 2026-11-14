@@ -273,6 +273,10 @@ fn session_locked() -> bool {
 
 /// игра на весь экран: новое окно поверх неё не открываем
 fn fullscreen_in_front() -> bool {
+    let json = |prog: &str, args: &[&str]| Command::new(prog).args(args).stderr(Stdio::null()).output().ok().and_then(|o| serde_json::from_slice::<serde_json::Value>(&o.stdout).ok());
+    if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
+        return json("hyprctl", &["-j", "activewindow"]).is_some_and(|w| w["fullscreen"].as_i64().unwrap_or(0) == 2);
+    }
     if std::env::var_os("NIRI_SOCKET").is_none() {
         return false;
     }

@@ -6,7 +6,7 @@ pub const SPEC: Spec = Spec {
     name: "yami-agents",
     version: env!("CARGO_PKG_VERSION"),
     about: ["окна паролей, показ экрана, автоподключение", "password windows, screen sharing, automount", "senhas, compartilhar a tela, montagem automática"], // i18n-ok
-    deps: "polkit; optional: udisks2, gvfs, niri (screen sharing)",
+    deps: "polkit; optional: udisks2, gvfs, niri (screen sharing; under Hyprland and sway their own portals share the screen)",
     assets: &[],
     choices: &[Choice {
         ask: ["Зарегистрировать выбор экрана для показа (портал)?", "Register the screen-share picker (portal)?", "Registrar o seletor de compartilhamento de tela (portal)?"], // i18n-ok
