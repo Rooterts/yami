@@ -60,8 +60,13 @@ impl Sty {
         println!("\n {} {}", self.acc("▪"), self.head(&name.to_uppercase()));
     }
     pub fn row(&self, cmd: &str, what: &str) {
-        let pad = 24usize.saturating_sub(cmd.chars().count());
-        println!("   {}{}{}", self.bold(cmd), " ".repeat(pad), self.dim(what));
+        // длинная команда — на своей строке, описание под ней в той же колонке
+        let n = cmd.chars().count();
+        if n >= 24 {
+            println!("   {}\n   {}{}", self.bold(cmd), " ".repeat(24), self.dim(what));
+        } else {
+            println!("   {}{}{}", self.bold(cmd), " ".repeat(24 - n), self.dim(what));
+        }
     }
 }
 
@@ -96,6 +101,7 @@ fn help(y: &Sty, me: &str) {
     y.row("config …", &crate::tf!("все настройки: list get set reset check path kdl", "every setting: list get set reset check path kdl", "todas as configurações: list get set reset check path kdl"));
     y.row("binds …", &crate::tf!("клавиши: list print write", "keybindings: list print write", "atalhos: list print write"));
     y.row("niri [connect|disconnect]", &crate::tf!("часть yami в конфиге niri: подключить одной строкой, убрать, состояние", "yami in niri's config: connect with one line, take out, status", "o yami na configuração do niri: conectar com uma linha, remover, estado"));
+    y.row("hypr [connect|disconnect]", &crate::tf!("часть yami в конфиге Hyprland: подключить одной строкой, убрать, состояние", "yami in Hyprland's config: connect with one line, take out, status", "o yami na configuração do Hyprland: conectar com uma linha, remover, estado"));
     y.section(&crate::tf!("обслуживание", "maintenance", "manutenção"));
     y.row("update [check]", &crate::tf!("что нового в репозитории", "what is new upstream", "novidades no projeto original"));
     y.row("update apply", &crate::tf!("собрать и поставить новое (прежнее — в откат)", "build and install it (the old one is kept)", "compilar e instalar (a versão anterior é preservada)"));

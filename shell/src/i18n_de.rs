@@ -1470,6 +1470,7 @@ const DE: &[(&str, &str)] = &[
     ("yami does not rewrite niri's config: one include line goes at its top, and everything below it wins. No config: yami puts its starting one.", "yami schreibt niris Konfiguration nicht um: eine include-Zeile kommt ganz nach oben, und alles darunter gewinnt. Keine Konfiguration: yami legt seine Startkonfiguration an."),
     ("yami help <command> · docs/CONFIG.md · NO_COLOR=1 for plain output", "yami help <Befehl> · docs/CONFIG.md · NO_COLOR=1 für Ausgabe ohne Farbe"),
     ("yami in niri's config: connect with one line, take out, status", "yami in niris Konfiguration: mit einer Zeile verbinden, herausnehmen, Status"),
+    ("yami in Hyprland's config: connect with one line, take out, status", "yami in der Konfiguration von Hyprland: mit einer Zeile verbinden, herausnehmen, Status"),
     ("yami is already in {}", "yami ist schon in {}"),
     ("yami is connected", "yami ist verbunden"),
     ("yami is not connected", "yami ist nicht verbunden"),

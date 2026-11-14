@@ -1470,6 +1470,7 @@ const UK: &[(&str, &str)] = &[
     ("yami does not rewrite niri's config: one include line goes at its top, and everything below it wins. No config: yami puts its starting one.", "yami не переписує конфіг niri: один рядок include стає на самий верх, і все, що нижче, переважає. Немає конфігу — yami кладе свій початковий."),
     ("yami help <command> · docs/CONFIG.md · NO_COLOR=1 for plain output", "yami help <команда> · docs/CONFIG.md · NO_COLOR=1 для виводу без кольорів"),
     ("yami in niri's config: connect with one line, take out, status", "yami в конфігу niri: під'єднати одним рядком, прибрати, стан"),
+    ("yami in Hyprland's config: connect with one line, take out, status", "yami в конфігу Hyprland: під'єднати одним рядком, прибрати, стан"),
     ("yami is already in {}", "yami вже є в {}"),
     ("yami is connected", "yami під'єднано"),
     ("yami is not connected", "yami не під'єднано"),
