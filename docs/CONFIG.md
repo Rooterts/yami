@@ -102,7 +102,8 @@ settings → screens writes Hyprland's own screens part, the screens come from n
 Settings → keys marks the keys Hyprland has no action for. Picking a window to hide from streams with a
 click needs niri too: under Hyprland type its class (`hyprctl clients`) into settings → windows.
 Hyprland drops an app's own minimize button (the request reaches no one), so minimize from the dock or
-with the key.
+with the key. yami's part also sets `misc:allow_session_lock_restore`: a shell restarted under the lock screen
+takes the lock back, as under niri, instead of Hyprland's «lockscreen app died» screen.
 
 The installer joins Hyprland when it runs inside it, or from a console when Hyprland is installed and
 niri is not: it puts in the Hyprland portal instead of niri, skips yami-niri, and adds the one line to

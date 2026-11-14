@@ -169,6 +169,7 @@ fn entry(set: &Settings, d: Dialect) -> String {
             for p in PARTS.iter().filter(|p| part_on(set, p)) {
                 t.push_str(&format!("part(\"{p}.lua\")\n"));
             }
+            t.push_str(LOCK_RESTORE_LUA);
             t.push_str("\n-- the shell (a second copy exits by itself) and the clipboard history\nhl.on(\"hyprland.start\", function()\n");
             for c in std::iter::once(start).chain(clip) {
                 t.push_str(&format!("    hl.exec_cmd({})\n", lua_str(c)));
@@ -180,6 +181,7 @@ fn entry(set: &Settings, d: Dialect) -> String {
             for p in PARTS.iter().filter(|p| part_on(set, p) && dir().join(format!("{p}.conf")).exists()) {
                 t.push_str(&format!("source = ~/.config/yami/hypr/{p}.conf\n"));
             }
+            t.push_str(LOCK_RESTORE_CONF);
             t.push_str("\n# the shell (a second copy exits by itself) and the clipboard history; ~/.local/bin first\n");
             for c in std::iter::once(start).chain(clip) {
                 t.push_str(&format!("exec-once = export PATH=\"$HOME/.local/bin:$PATH\"; {c}\n"));
@@ -188,6 +190,12 @@ fn entry(set: &Settings, d: Dialect) -> String {
     }
     t
 }
+
+/// замок экрана переживает перезапуск шелла (обновление, msg restart) и его падение: как niri, Hyprland
+/// держит сеанс запертым и отдаёт замок новому шеллу (lock.rs `was_locked` запирает снова). Без этого
+/// он показывает «lockscreen app died», и отпереть можно только из tty
+const LOCK_RESTORE_LUA: &str = "\n-- a restarted shell takes the screen lock back, as under niri\npcall(hl.config, { misc = { allow_session_lock_restore = true } })\n";
+const LOCK_RESTORE_CONF: &str = "\n# a restarted shell takes the screen lock back, as under niri\nmisc {\n    allow_session_lock_restore = true\n}\n";
 
 /// вид yami: ввод как у niri yami, отступы и рамка из настроек (settings → windows), без теней и логотипа
 fn look(set: &Settings, d: Dialect) -> String {

@@ -9,6 +9,7 @@ has its Russian line in CHANGELOG.ru.md: `tools/check.sh` checks that.
 
 ## Unreleased
 
+- Hyprland: a shell that restarts or dies under the lock screen takes the lock back, as under niri: yami's part sets `misc:allow_session_lock_restore`.
 - An update or a deploy no longer restarts the shell while the screen is locked: the restart takes the lock surfaces away for a moment, and under Hyprland that left its «lockscreen app died» screen, which only a tty could clear. The shell restarts at the next login or with `yami restart`.
 - yami is a desktop shell for Wayland, not only for niri: the README, the packages and the first lines everywhere now say what it does under niri, Hyprland, sway and the other wlroots compositors, in one table.
 - Security: a backup brought back from a file from elsewhere (settings → backups → «restore from a file…», `yami backup restore PATH`) no longer writes custom keybindings, `niri/user.kdl` and bar scripts: a «backup» someone sends you could run its commands that way. Your own copies (from the backups folder) still come back whole; for a foreign file the message names what was left out, and `yami import FILE --yes` brings it after you have read the file.
