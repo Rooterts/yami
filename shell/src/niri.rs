@@ -413,6 +413,14 @@ impl Niri {
             self.restore(id);
         }
     }
+    /// к окну: свёрнутое — вернуть (фокус на спрятанный стол открыл бы его: у Hyprland поверх экрана)
+    pub fn focus_window(&mut self, id: u64) {
+        if self.win(id).is_some_and(|w| self.is_min(w)) {
+            self.restore(id);
+        } else {
+            self.act(json!({"FocusWindow": {"id": id}}));
+        }
+    }
     pub fn toggle_minimize(&mut self, id: u64) {
         let Some(w) = self.win(id).cloned() else { return };
         if self.is_min(&w) {

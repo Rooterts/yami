@@ -519,7 +519,7 @@ impl App {
             Kind::Calc(s) => {
                 std::thread::spawn(move || wl_copy(s.into_bytes(), "text/plain;charset=utf-8"));
             }
-            Kind::Win(id) => self.st.niri.act(serde_json::json!({"FocusWindow": {"id": id}})),
+            Kind::Win(id) => self.st.niri.focus_window(id),
             Kind::Setting(tab) => {
                 self.close_modal();
                 self.toggle_modal(Modal::Settings, false);

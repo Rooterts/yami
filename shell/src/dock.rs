@@ -504,7 +504,7 @@ impl App {
         let k = by_id.iter().position(|w| w.focused).unwrap_or(0) as i32;
         let n = by_id.len() as i32;
         let next = by_id[((k + if up { -1 } else { 1 }).rem_euclid(n)) as usize].id;
-        self.st.niri.act(serde_json::json!({"FocusWindow": {"id": next}}));
+        self.st.niri.focus_window(next);
     }
 
     /// где поверхность дока на мониторе: она прибита к середине края, а не к углу
