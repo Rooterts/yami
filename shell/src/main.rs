@@ -42,6 +42,7 @@ mod gameboost;
 mod games;
 mod hypr;
 mod hyprcfg;
+mod hyprkeys;
 mod i18n;
 mod config;
 mod control;

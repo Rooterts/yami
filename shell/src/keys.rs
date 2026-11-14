@@ -533,7 +533,7 @@ pub fn tab(ui: &mut Ui, st: &State, b: R) {
                 continue;
             }
             // у Hyprland нет обзора столов, колонок niri…: такая клавиша в его конфиг не пишется
-            if hypr && !crate::hyprcfg::can(bind.act) {
+            if hypr && !crate::hyprkeys::can(bind.act) {
                 ui.text_in(PX, R::new(r.x + 6, r.y, r.w - 250, r.h), title_of(bind), t.text_faint);
                 ui.cv.text_center(ui.f, PX, R::new(r.right() - 244, r.y, 210, r.h), crate::i18n::tr("нет в Hyprland"), t.text_faint);
                 continue;
