@@ -78,14 +78,15 @@ mime_forget() {
 # yami-agents; a file of your own (no «# yami:» line) stays yours. The portal frontend reads it only at
 # its start, so a change restarts it
 portal_sync() {
+  # niri's file, and Hyprland's and sway's when they are installed (agents.rs write_portals)
   local pc="$CFG/xdg-desktop-portal/niri-portals.conf" before=""
-  [[ -f $pc ]] && before="$(cat "$pc")"
+  before="$(cat "$CFG"/xdg-desktop-portal/{niri,hyprland,sway}-portals.conf 2>/dev/null)"
   if [[ ! -x $BIN/yami-files && ! -x $BIN/yami-agents ]]; then
     head -1 "$pc" 2>/dev/null | grep -q '^# yami:' && rm -f -- "$pc"
   else
     "$BIN/yami-shell" config portals
   fi
-  [[ "$before" == "$(cat "$pc" 2>/dev/null)" ]] && return 0
+  [[ "$before" == "$(cat "$CFG"/xdg-desktop-portal/{niri,hyprland,sway}-portals.conf 2>/dev/null)" ]] && return 0
   if ((SYSTEMD)) && systemctl --user is-active -q xdg-desktop-portal 2>/dev/null; then
     busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus ReloadConfig >/dev/null 2>&1
     systemctl --user restart xdg-desktop-portal
