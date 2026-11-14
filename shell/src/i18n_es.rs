@@ -1055,7 +1055,7 @@ const ES: &[(&str, &str)] = &[
     ("pixel", "píxel"),
     ("pixel art from the palette", "pixel art de la paleta"),
     ("pixel cells", "celdas de píxeles"),
-    ("pixel desktop for niri", "escritorio de píxeles para niri"),
+    ("pixel desktop for {}", "escritorio de píxeles para {}"),
     ("pixel font", "fuente de píxeles"),
     ("pixel look", "aspecto de píxeles"),
     ("pixel look and load", "aspecto de píxeles y carga"),

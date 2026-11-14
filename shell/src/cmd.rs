@@ -67,7 +67,7 @@ impl Sty {
 
 fn banner(y: &Sty) {
     println!();
-    println!(" {} {}  {}", y.acc("▚▞"), y.head(&format!("YAMI {}", env!("CARGO_PKG_VERSION"))), y.dim(&crate::tf!("пиксельный рабочий стол для niri", "pixel desktop for niri", "desktop em pixel para niri")));
+    println!(" {} {}  {}", y.acc("▚▞"), y.head(&format!("YAMI {}", env!("CARGO_PKG_VERSION"))), y.dim(&crate::tf!("пиксельный рабочий стол для {}", "pixel desktop for {}", "desktop em pixel para {}", crate::comp::name(crate::comp::running()))));
 }
 
 fn help(y: &Sty, me: &str) {

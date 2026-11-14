@@ -759,7 +759,7 @@ const PT_BR: &[(&str, &str)] = &[
     ("pinned apps and open windows", "aplicativos fixados e janelas abertas"),
     ("pixel art from the palette", "pixel art da paleta"),
     ("pixel cells", "células em pixel"),
-    ("pixel desktop for niri", "desktop em pixel para niri"),
+    ("pixel desktop for {}", "desktop em pixel para {}"),
     ("pixel font", "fonte em pixel"),
     ("pixel look", "visual em pixel"),
     ("pixel look and load", "visual em pixel e consumo"),

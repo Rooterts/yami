@@ -1055,7 +1055,7 @@ const UK: &[(&str, &str)] = &[
     ("pixel", "піксельний"),
     ("pixel art from the palette", "піксель-арт з палітри"),
     ("pixel cells", "піксельні клітинки"),
-    ("pixel desktop for niri", "піксельна стільниця для niri"),
+    ("pixel desktop for {}", "піксельна стільниця для {}"),
     ("pixel font", "піксельний шрифт"),
     ("pixel look", "піксельний вигляд"),
     ("pixel look and load", "піксельний вигляд і навантаження"),
