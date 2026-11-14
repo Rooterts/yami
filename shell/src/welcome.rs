@@ -72,8 +72,13 @@ const fn m(id: &'static str, name: &'static str, what: &'static str) -> Module {
     Module { id, name, what, have: false, want: false }
 }
 
+/// yami-niri собран и стоит
+fn fork_here() -> bool {
+    yami_px::paths::home().join(".local/lib/yami-niri/current/niri").exists()
+}
+
 fn modules() -> Vec<Module> {
-    vec![
+    let mut v = vec![
         m("files", "yami-files", "файлы, диалоги, флешки"),
         m("view", "yami-view", "картинки с быстрыми правками"),
         m("play", "yami-play", "видео и музыка (libmpv)"),
@@ -82,7 +87,12 @@ fn modules() -> Vec<Module> {
         m("login", "yami-greet", "свой экран входа"),
         m("games", "games", "GameMode и MangoHud"),
         m("fork", "yami-niri", "наш niri, сборка 5–25 минут"),
-    ]
+    ];
+    // форк niri нужен только под niri: под Hyprland и прочими установщик его и не ставит
+    if !crate::comp::niri() {
+        v.retain(|m| m.id != "fork");
+    }
+    v
 }
 
 /// что из модулей стоит: проверяется при открытии настроек и после установки (вкладки модулей
@@ -197,7 +207,7 @@ fn probe_mods(mods: &mut [Module]) {
             "connect" => here.connect,
             "login" => here.greet,
             "games" => comps.split_whitespace().any(|c| c == "games"),
-            "fork" => yami_px::paths::home().join(".local/lib/yami-niri/current/niri").exists(),
+            "fork" => fork_here(),
             _ => false,
         };
         m.want = m.have;
@@ -613,7 +623,12 @@ impl App {
             self.st.field_focus = Some("w_pass");
             return;
         }
-        let list: Vec<String> = w.mods.iter().filter(|m| m.want).map(|m| m.id.to_string()).collect();
+        let mut list: Vec<String> = w.mods.iter().filter(|m| m.want).map(|m| m.id.to_string()).collect();
+        // yami-niri вне niri не показан: стоит — остаётся в выборе (что не в списке, установщик снимает,
+        // и обновления в сеансе niri перестали бы его собирать)
+        if !crate::comp::niri() && fork_here() {
+            list.push("fork".into());
+        }
         let pass = std::mem::take(&mut w.pass.text);
         w.pass = Field::default();
         w.inst = Inst { running: true, pass: w.inst.pass, sudo: w.inst.sudo, ..Default::default() };
