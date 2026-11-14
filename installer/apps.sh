@@ -101,7 +101,7 @@ do_agents() {
   sed "s|@BIN@|$BIN/yami-agents|" "$src/config/org.freedesktop.impl.portal.desktop.yamiagents.service" \
     >"$data/dbus-1/services/org.freedesktop.impl.portal.desktop.yamiagents.service"
   # работающая служба переходит на новый бинарь, как только свободна, остановленная запускается
-  ((RUNNING_NIRI)) && "$BIN/yami-agents" --reload </dev/null >/dev/null 2>&1
+  ((RUNNING_WM)) && "$BIN/yami-agents" --reload </dev/null >/dev/null 2>&1
   portal_sync
 }
 # ── files: yami-files as the folder handler, the portal file dialog ─────────
@@ -128,9 +128,9 @@ do_files() {
   # the backend left from the previous build moves to the new binary as soon as no screencast or
   # file dialog is open (a running stream is not cut), and is started when it is not running:
   # xdg-desktop-portal takes ScreenCast's source types from the live backend, without it OBS and
-  # browsers see nothing to capture. Only in a niri session or over a running backend: installed
+  # browsers see nothing to capture. Only in a live session or over a running backend: installed
   # from another desktop, it would take «show in folder» (FileManager1) there until logout
-  if ((RUNNING_NIRI)) || pgrep -f '^[^ ]*yami-files --portal$' >/dev/null; then
+  if ((RUNNING_WM)) || pgrep -f '^[^ ]*yami-files --portal$' >/dev/null; then
     "$BIN/yami-files" --portal-reload </dev/null >/dev/null 2>&1
   fi
   portal_sync

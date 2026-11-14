@@ -248,7 +248,7 @@ plan_snapshot   # backup.sh: only over an installed yami
 # root steps first: the root shell closes before the build (run_steps, root.sh)
 plan_packages   # packages.sh (git and ssh-keygen too: the next step needs them)
 plan_fetch      # modules.sh: the source of each chosen module
-plan_niri       # niri.sh: upstream niri when the packaged one is too old
+[[ $WM == niri ]] && plan_niri  # niri.sh: upstream niri when the packaged one is too old
 plan_services   # desktop.sh
 plan_login      # login.sh: greetd (the last root step)
 plan_build

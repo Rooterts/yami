@@ -137,6 +137,15 @@ case "$FAM" in
   *)
     P_niri=() P_base=() P_build=() P_apps=() P_drives=() P_files=() P_play=() P_look=() P_games=() P_shot=() P_connect=() P_login=() P_nirisrc=() ;;
 esac
+# Hyprland instead of niri (detect.sh WM): its own portal shares the screen, GTK's draws the dialogs;
+# niri stays only as the login screen's own compositor (yami-greet runs inside it)
+if [[ ${WM:-niri} == hyprland && ${#P_niri[@]} -gt 0 ]]; then
+  local greeter="${P_niri[0]}" gtk="${P_niri[${#P_niri[@]}-1]}" hp=xdg-desktop-portal-hyprland
+  [[ $FAM == gentoo ]] && hp=gui-libs/xdg-desktop-portal-hyprland
+  P_niri=("$hp" "$gtk")
+  P_login+=("$greeter")
+  P_nirisrc=()
+fi
 }
 # name: packages, one list per line: tools/ci-distro.sh checks that each exists in the repositories
 print_packages() {

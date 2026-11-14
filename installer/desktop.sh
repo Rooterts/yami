@@ -12,12 +12,12 @@ plan_services() {
 plan_desktop() {
   if ((UPDATE || REPAIR)); then
     add "$(t "шрифты" "fonts" "fontes")" do_fonts
-    add "$(t "niri: конфиг" "niri: config" "niri: configuração")" do_niri_config
+    add "$(t "{}: конфиг" "{}: config" "{}: configuração" "$(wm_name)")" do_niri_config
     add "$(t "палитра: всё, что из неё выводится" "palette: everything derived from it" "paleta: tudo deriva dela")" do_refresh
     return 0
   fi
   add "$(t "шрифты: Tiny5, DotGothic16, Terminess" "fonts: Tiny5, DotGothic16, Terminess" "fontes: Tiny5, DotGothic16 e Terminess")" do_fonts
-  add "$(t "niri: конфиг" "niri: config" "niri: configuração")" do_niri_config
+  add "$(t "{}: конфиг" "{}: config" "{}: configuração" "$(wm_name)")" do_niri_config
   add "$(t "палитра «{}»: шелл, обои и выбранные программы" "palette «{}»: the shell, wallpaper and the chosen programs" "paleta «{}»: o shell, o papel de parede e os programas escolhidos" "$(pal_name "$pal")")" do_dotfiles
   on look && add "$(t "тема программ: Qt, KDE, GTK" "app theme: Qt, KDE, GTK" "tema dos aplicativos: Qt, KDE e GTK")" do_look
   return 0
@@ -35,7 +35,7 @@ plan_record() {
   add "$(t "запись об установке (для yami update)" "install record (for yami update)" "registro de instalação (para yami update)")" do_stamp
   add "$(t "каких пакетов ещё не хватает" "packages still missing" "pacotes ainda ausentes")" do_need_pkgs
   count_wanted && add "$(t "счётчик установок (один анонимный запрос; --no-count — без него)" "install counter (one anonymous request; --no-count skips it)" "contador de instalações (uma requisição anônima; --no-count desativa)")" do_count
-  ((RUNNING_NIRI && !APPLY)) && add "$(t "перезапуск шелла" "restart the shell" "reiniciar o shell")" do_restart_shell
+  ((RUNNING_WM && !APPLY)) && add "$(t "перезапуск шелла" "restart the shell" "reiniciar o shell")" do_restart_shell
   return 0
 }
 
@@ -75,6 +75,12 @@ do_fonts() {
 # result, and a config it rejects is put back as it was (niricfg.rs)
 do_niri_config() {
   local how=(); ((UPDATE || REPAIR)) && how=(--unless-off)
+  # Hyprland: the same, one line at the top of hyprland.lua (hyprcfg.rs); Hyprland finds ~/.local/bin itself
+  # (yami.lua puts it into its PATH)
+  if [[ $WM == hyprland ]]; then
+    "$BIN/yami-shell" hypr connect "${how[@]}"
+    return
+  fi
   "$BIN/yami-shell" niri connect "${how[@]}" || return 1
   # niri spawns `yami-shell` by name: make ~/.local/bin visible to the systemd session.
   # environment.d alone is not enough: niri-session imports the login shell's PATH over it (bash on
@@ -175,11 +181,29 @@ do_services() {
   return 0
 }
 
+# the compositor yami joins, for people
+wm_name() { [[ ${WM:-niri} == hyprland ]] && echo Hyprland || echo niri; }
 # a game or any fullscreen window in focus: the restart would flash panels over it
 game_focused() {
   local f
+  if ((RUNNING_HYPR)); then
+    f="$(hyprctl -j activewindow 2>/dev/null)" || return 1
+    grep -qiE '"class": *"(steam_app_[0-9]+|gamescope|[^"]*\.exe)"' <<<"$f" || grep -q '"fullscreen": *2' <<<"$f"
+    return
+  fi
   f="$(niri msg --json focused-window 2>/dev/null)" || return 1
   grep -qiE '"app_id":"(steam_app_[0-9]+|gamescope|[^"]*\.exe)"' <<<"$f" || grep -q '"is_fullscreen":true' <<<"$f"
+}
+# run a command line by the compositor (not as the installer's child); Hyprland ≥ 0.55 takes a Lua
+# expression, older ones `exec`
+wm_spawn() {
+  if ((RUNNING_HYPR)); then
+    local q="${1//\\/\\\\}"
+    q="${q//\"/\\\"}"
+    hyprctl dispatch "hl.dsp.exec_cmd(\"$q\")" 2>/dev/null | grep -qx ok || hyprctl dispatch exec "$1" >/dev/null
+    return
+  fi
+  niri msg action spawn-sh -- "$1" >/dev/null
 }
 do_restart_shell() {
   if game_focused; then
@@ -200,10 +224,10 @@ do_restart_shell() {
     "$BIN/yami-shell" msg restart >/dev/null 2>&1
     shell_up "$ino" && return 0
   fi
-  # no shell, or it did not come back: start one in niri's loop (a second copy exits by itself).
+  # no shell, or it did not come back: start one by the compositor (a second copy exits by itself).
   # The path goes into a line `sh` reads: quoted, so a home folder with a space or a quote still works
   local sh_bin="${BIN//\'/\'\\\'\'}"
-  niri msg action spawn-sh -- "until '$sh_bin/yami-shell'; do sleep 1; done" >/dev/null || return 1
+  wm_spawn "until '$sh_bin/yami-shell'; do sleep 1; done" || return 1
   shell_up || { echo "the shell did not start: run yami run in a terminal to see why"; return 1; }
 }
 shell_sock_ino() { stat -c %i "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/yami-shell.sock" 2>/dev/null || echo none; }

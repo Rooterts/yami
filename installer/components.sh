@@ -99,6 +99,8 @@ c_desc() {
 c_shown() {
   case $1 in
     look) return 1 ;;
+    # yami-niri is niri: under Hyprland there is nothing to build
+    fork) [[ ${WM:-niri} != hyprland ]] ;;
     *) return 0 ;;
   esac
 }
@@ -118,5 +120,6 @@ components_limit() {
   for i in "${!C_ID[@]}"; do can "${C_ID[$i]}" || C_ON[i]=0; done
   # yami-niri needs clang and the compositor's libraries: without root they must already be there
   ((SUDO)) || command -v clang >/dev/null || off fork
+  [[ ${WM:-niri} == hyprland ]] && off fork
   return 0
 }

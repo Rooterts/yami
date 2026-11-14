@@ -14,6 +14,8 @@ summary_update() {
   exit 0
 }
 
+# the session to pick at the login screen
+wm_sess() { [[ $WM == hyprland ]] && echo Hyprland || echo Niri; }
 summary_install() {
   printf '\n  %s────────────────────────────────────────%s\n' "$F" "$R"
   if ((${#FAILED[@]})); then
@@ -48,32 +50,32 @@ summary_install() {
     note "imports = [ yami.nixosModules.default ];  programs.yami.enable = true;"
   fi
   # a run that stopped (the reason is above) did not get to niri: the hint would only mislead
-  niri_ok || ((DRY || BUILD_FAILED)) || on fork || warn "$(t "нужен niri {} или новее — поставь его или запусти без --no-fork" "niri {} or newer is required: install it or rerun without --no-fork" "niri {} ou superior é necessário: instale ou execute novamente sem --no-fork" "$NIRI_MIN")"
+  [[ $WM == hyprland ]] || niri_ok || ((DRY || BUILD_FAILED)) || on fork || warn "$(t "нужен niri {} или новее — поставь его или запусти без --no-fork" "niri {} or newer is required: install it or rerun without --no-fork" "niri {} ou superior é necessário: instale ou execute novamente sem --no-fork" "$NIRI_MIN")"
 
   if ((${#FAILED[@]})) && ((BUILD_FAILED)); then
     printf '\n  %s%s%s\n' "$T" "$(t "Запусти установщик снова: продолжу с того же места." "Run the installer again: it continues from where it stopped." "Rode o instalador novamente: ele continua de onde parou.")" "$R"
   elif ((REPAIR)); then
     printf '\n  %s%s%s\n' "$T" "$(t "Всё обновлено и на месте." "Everything is up to date and in place." "Tudo atualizado e no lugar.")" "$R"
   elif ((FULL)); then
-    if ((RUNNING_NIRI)); then
+    if ((RUNNING_WM)); then
       printf '
   %s%s%s
 ' "$T" "$(t "Всё уже работает. Нажми Mod+Space — откроется запуск программ." "Everything is live. Press Mod+Space to open the launcher." "Tudo pronto. Pressione Mod+Space para abrir o lançador.")" "$R"
     else
       printf '
   %s%s%s
-' "$T" "$(t "Выйди из системы и выбери сеанс «Niri»." "Log out and pick the «Niri» session." "Saia e escolha a sessão «Niri».")" "$R"
+' "$T" "$(t "Выйди из системы и выбери сеанс «{}»." "Log out and pick the «{}» session." "Saia e escolha a sessão «{}»." "$(wm_sess)")" "$R"
     fi
-  elif ((RUNNING_NIRI)); then
+  elif ((RUNNING_WM)); then
     printf '
   %s%s%s
 ' "$T" "$(t "Основа готова. Сейчас откроется первая настройка." "The base is ready. The first-run setup opens now." "A base está pronta. A configuração inicial abre agora.")" "$R"
   elif ((NO_DM)); then
     printf '\n  %s%s%s\n' "$T" "$(t "Основа готова. Экрана входа в системе нет, поэтому запусти стол из этой консоли:" "The base is ready. This system has no login screen, so start the desktop from this console:" "A base está pronta. Este sistema não tem tela de login, então inicie a área de trabalho neste console:")" "$R"
-    printf '  %s%s%s\n' "$A" "niri-session" "$R"
+    printf '  %s%s%s\n' "$A" "$([[ $WM == hyprland ]] && echo start-hyprland || echo niri-session)" "$R"
     printf '  %s%s%s\n' "$D" "$(t "Первая настройка предложит поставить экран входа, и в следующий раз войдёшь обычным способом." "The first-run setup offers a login screen, and next time you log in the usual way." "A configuração inicial oferece uma tela de login, e na próxima vez você entra normalmente.")" "$R"
   else
-    printf '\n  %s%s%s\n' "$T" "$(t "Основа готова. Выйди из системы и войди в сеанс «Niri»:" "The base is ready. Log out and log in to the «Niri» session:" "A base está pronta. Saia e entre na sessão «Niri»:")" "$R"
+    printf '\n  %s%s%s\n' "$T" "$(t "Основа готова. Выйди из системы и войди в сеанс «{}»:" "The base is ready. Log out and log in to the «{}» session:" "A base está pronta. Saia e entre na sessão «{}»:" "$(wm_sess)")" "$R"
     printf '  %s%s%s\n' "$D" "$(t "там тебя встретит первая настройка и спросит, что поставить." "the first-run setup will meet you there and ask what to install." "a configuração inicial vai perguntar o que instalar.")" "$R"
   fi
   printf '

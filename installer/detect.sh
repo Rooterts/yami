@@ -60,9 +60,19 @@ detect_machine() {
     export CARGO_BUILD_JOBS=$j
   fi
 
-  RUNNING_NIRI=0 SYSTEMD=0
+  RUNNING_NIRI=0 RUNNING_HYPR=0 SYSTEMD=0
   [[ -n "${NIRI_SOCKET:-}" ]] && RUNNING_NIRI=1
+  [[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]] && RUNNING_HYPR=1
   [[ -d /run/systemd/system ]] && SYSTEMD=1
+  # the compositor yami joins: the running one; from a console Hyprland when it is installed and niri is
+  # not (YAMI_WM=niri|hyprland for tests). Packages, the config line and the shell's restart follow it
+  WM=niri
+  if ((RUNNING_HYPR)) || { ((!RUNNING_NIRI)) && ! command -v niri >/dev/null && { command -v Hyprland || command -v hyprland; } >/dev/null; }; then
+    WM=hyprland
+  fi
+  case ${YAMI_WM:-} in niri | hyprland) WM=$YAMI_WM ;; esac
+  # a session the shell can restart in right away
+  RUNNING_WM=$((RUNNING_NIRI || RUNNING_HYPR))
   return 0
 }
 

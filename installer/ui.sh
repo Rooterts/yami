@@ -108,7 +108,7 @@ logo_row() { # row text frame sweep
 }
 SUBTITLE=""
 banner() { # 1 — animate
-  SUBTITLE="$(t "рабочий стол для niri" "a desktop for niri" "uma área de trabalho para niri")"
+  SUBTITLE="$(t "рабочий стол для {}" "a desktop for {}" "uma área de trabalho para {}" "$(wm_name)")"
   local f sw
   printf '\n'
   if (($1)) && ((ANIM)); then
@@ -195,7 +195,7 @@ welcome() {
       welcome_rows "$(t "счётчик" "counter" "contador")" "$(t "один анонимный запрос в конце, без данных (--no-count — без него)" "one anonymous request at the end, no data (--no-count skips it)" "uma requisição anônima no final, sem dados (--no-count desativa)")"
     fi
     ((DRY)) && welcome_rows "--dry-run" "$(t "только покажу план, ничего не изменю" "only showing the plan, nothing changes" "só mostro o plano, nada muda")"
-    ((RUNNING_NIRI)) && welcome_rows "niri" "$(t "уже запущен: шелл появится сразу" "already running: the shell appears right away" "já em execução: o shell aparece na hora")"
+    ((RUNNING_WM)) && welcome_rows "$(wm_name)" "$(t "уже запущен: шелл появится сразу" "already running: the shell appears right away" "já em execução: o shell aparece na hora")"
     printf '\n  %s%s%s  %s  %s%s%s  %s  %s%s%s  %s\n' "$A" "enter" "$R" "$(t "поставить" "install" "instalar")" "$A" "l" "$R" "$(t "язык" "language" "idioma")" "$A" "q" "$R" "$(t "выйти" "quit" "sair")"
     case "$(key)" in
       enter | y)
