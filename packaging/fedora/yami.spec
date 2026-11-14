@@ -6,7 +6,7 @@
 Name:           yami
 Version:        3.0.0
 Release:        1%{?dist}
-Summary:        Lightweight pixel-art Wayland desktop for the niri compositor
+Summary:        Lightweight pixel-art Wayland desktop for niri and Hyprland
 License:        MIT
 URL:            https://github.com/Trendorin/yami
 Source0:        https://github.com/Trendorin/yami/releases/download/v%{version}/yami-%{version}-x86_64-linux.tar.gz
@@ -16,9 +16,10 @@ ExclusiveArch:  x86_64
 The yami shell for niri and its modules, each its own package.
 
 %package shell
-Summary:        Bar, launcher, dock, lock screen, notifications and widgets for niri
-Requires:       niri pam polkit libxkbcommon
-Recommends:     yami-files yami-view yami-play yami-shot udisks2 gvfs grim wl-clipboard cliphist playerctl brightnessctl
+Summary:        Bar, launcher, dock, lock screen, notifications and widgets for niri and Hyprland
+Requires:       pam polkit libxkbcommon
+Requires:       (niri or hyprland)
+Recommends:     yami-files yami-view yami-play yami-shot yami-connect udisks2 gvfs grim wl-clipboard cliphist playerctl brightnessctl
 %description shell
 The yami shell.
 
@@ -47,6 +48,13 @@ Requires:       grim libxkbcommon
 Recommends:     tesseract zbar
 %description shot
 yami-shot.
+
+%package connect
+Summary:        The phone and this computer over the KDE Connect protocol, without KDE
+Requires:       openssl-libs
+Recommends:     wl-clipboard playerctl pulseaudio-utils fuse-sshfs
+%description connect
+yami-connect.
 
 %package greet
 Summary:        Login screen for greetd
@@ -91,6 +99,10 @@ yami-greet.
 %files shot
 %{_bindir}/yami-shot
 %{_datadir}/licenses/yami-shot
+
+%files connect
+%{_bindir}/yami-connect
+%{_datadir}/licenses/yami-connect
 
 %files greet
 %{_bindir}/yami-greet
