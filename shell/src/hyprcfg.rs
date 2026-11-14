@@ -502,6 +502,11 @@ fn sh_arg(a: &str) -> String {
     }
 }
 
+/// команда в строку старого конфига: значение там — до конца строки, а # — начало комментария (## — сам знак)
+fn conf_cmd(c: &str) -> String {
+    c.replace(['\n', '\r'], "; ").replace('#', "##")
+}
+
 /// действие niri → (выражение Lua, диспетчер старого конфига, повторять ли при удержании)
 fn hypr_action(act: &str) -> Option<(String, String, bool)> {
     let (name, args) = words(act);
@@ -511,14 +516,13 @@ fn hypr_action(act: &str) -> Option<(String, String, bool)> {
     Some(match name.as_str() {
         "spawn" => {
             let cmd = args.iter().map(|a| sh_arg(a)).collect::<Vec<_>>().join(" ");
-            (format!("hl.dsp.exec_cmd({})", lua_str(&cmd)), format!("exec, {cmd}"), false)
+            (format!("hl.dsp.exec_cmd({})", lua_str(&cmd)), format!("exec, {}", conf_cmd(&cmd)), false)
         }
         "spawn-sh" => {
             let cmd = n(0);
             let rep = cmd.contains("wpctl") || cmd.contains("brightnessctl");
-            // в .conf строка — до конца строки: перевод строки в своей команде дописал бы в конфиг своё
-            let one = cmd.replace(['\n', '\r'], "; ");
-            (format!("hl.dsp.exec_cmd({})", lua_str(&cmd)), format!("exec, {one}"), rep)
+            // перевод строки в своей команде дописал бы в старый конфиг своё
+            (format!("hl.dsp.exec_cmd({})", lua_str(&cmd)), format!("exec, {}", conf_cmd(&cmd)), rep)
         }
         "close-window" => ("hl.dsp.window.close()".into(), "killactive,".into(), false),
         "maximize-column" | "maximize-window-to-edges" => ("hl.dsp.window.fullscreen({ mode = \"maximized\" })".into(), "fullscreen, 1".into(), false),
@@ -636,7 +640,10 @@ pub fn write(set: &Settings, curtain: bool) {
 /// экраны, как их настроили для niri (~/.config/yami/niri/outputs.kdl): режим, масштаб, место, поворот, VRR.
 /// Без них Hyprland берёт масштаб сам (на ноутбуке 1.5), и пиксельный шелл с программами мылятся
 fn niri_outputs() -> Vec<crate::displays::Out> {
-    let Ok(t) = std::fs::read_to_string(crate::dirs::niri_dir().join("outputs.kdl")) else { return vec![] };
+    std::fs::read_to_string(crate::dirs::niri_dir().join("outputs.kdl")).map(|t| parse_niri_outputs(&t)).unwrap_or_default()
+}
+
+fn parse_niri_outputs(t: &str) -> Vec<crate::displays::Out> {
     let mut outs: Vec<crate::displays::Out> = vec![];
     for l in t.lines().map(str::trim) {
         let q = |l: &str| l.split('"').nth(1).map(str::to_string);
@@ -1021,6 +1028,19 @@ mod tests {
         s.custom_binds = vec![crate::keys::Custom { key: "Mod+Y".into(), cmd: "notify-send \"a\nb\"".into() }];
         assert!(binds(&s, Dialect::Lua).contains(r#"hl.dsp.exec_cmd("notify-send \"a\nb\"")"#));
         assert!(binds(&s, Dialect::Legacy).contains("exec, notify-send \"a; b\"\n"));
+        // # в старом конфиге — комментарий: команда «#1» осталась бы без конца
+        assert_eq!(hypr_action(r##"spawn "notify-send" "#1";"##).unwrap().1, "exec, notify-send '##1'");
+        assert_eq!(hypr_action(r#"spawn "a" "x\ny";"#).unwrap().1, "exec, a 'x; y'");
+    }
+
+    #[test]
+    fn niri_screens_become_hyprland_monitors() {
+        let t = "output \"eDP-1\" {\n    mode \"1920x1080@144.003\"\n    scale 1.25\n    transform \"90\"\n    position x=1920 y=-40\n    variable-refresh-rate on-demand=true\n}\noutput \"HDMI-A-1\" {\n    off\n}\noutput \"DP-3\" {\n    scale 2\n}\n";
+        let o = parse_niri_outputs(t);
+        assert_eq!(o.len(), 2, "a screen with no mode is Hyprland's to choose");
+        assert_eq!((o[0].name.as_str(), o[0].scale, o[0].transform.as_str(), o[0].x, o[0].y, o[0].vrr), ("eDP-1", 1.25, "90", 1920, -40, 2));
+        assert_eq!((o[0].modes[0].w, o[0].modes[0].h, o[0].modes[0].mhz), (1920, 1080, 144003));
+        assert!(!o[1].on);
     }
 
     #[test]
