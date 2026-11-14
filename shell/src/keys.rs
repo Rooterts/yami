@@ -377,7 +377,8 @@ pub fn kdl(set: &crate::config::Settings) -> String {
 }
 
 pub fn write(set: &crate::config::Settings) {
-    crate::hyprcfg::write(set, false);
+    // у Hyprland — только его часть с клавишами: остальные части (правила со шторкой) пишет write_fx
+    crate::hyprcfg::write_binds(set);
     let path = crate::dirs::niri_dir().join("binds.kdl");
     let text = kdl(set);
     if std::fs::read_to_string(&path).ok().as_deref() != Some(text.as_str()) {

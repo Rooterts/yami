@@ -367,9 +367,9 @@ fn rules(set: &Settings, d: Dialect, curtain: bool) -> String {
     if set.blur_on() {
         layers.push((blur_ns.into(), vec![("blur", "true".into()), ("ignore_alpha", "0.3".into())]));
     }
-    if !set.notif_cast {
-        layers.push(("^yami-(notif|osd)$".into(), vec![("no_screen_share", "true".into())]));
-    }
+    // значок «шторка опущена» — только для тебя (как hide-from у niri, curtain.rs)
+    let unseen = if set.notif_cast { format!("^{}$", crate::curtain::BADGE_NS) } else { format!("^(yami-notif|yami-osd|{})$", crate::curtain::BADGE_NS) };
+    layers.push((unseen, vec![("no_screen_share", "true".into())]));
     // появление и уход панелей рисует сам шелл; анимация слоёв Hyprland (если она в твоём конфиге)
     // задвоила бы их и тянула бы перетаскиваемый виджет за курсором с опозданием
     layers.push(("^yami-".into(), vec![("no_anim", "true".into())]));
@@ -440,6 +440,22 @@ fn rules(set: &Settings, d: Dialect, curtain: bool) -> String {
 /// curtain — шторка для трансляций опущена
 pub fn write(set: &Settings, curtain: bool) {
     if wanted() && write_parts(set, curtain) {
+        reload();
+    }
+}
+
+/// только клавиши (settings → keys, «стол» ↔ «лента»): правила не трогаем — в них опущенная шторка,
+/// о которой здесь не знают
+pub fn write_binds(set: &Settings) {
+    if !wanted() {
+        return;
+    }
+    let d = dir();
+    let mut changed = false;
+    for dl in [Dialect::Lua, Dialect::Legacy] {
+        changed |= put(&d.join(format!("binds.{}", ext(dl))), &crate::hyprkeys::binds(set, dl));
+    }
+    if changed {
         reload();
     }
 }
@@ -724,6 +740,11 @@ mod tests {
         // свои панели Hyprland не анимирует: перетаскиваемый виджет идёт ровно за курсором
         assert!(rules(&s, Dialect::Lua, false).contains(r#"layer({ match = { namespace = "^yami-" }, no_anim = true })"#));
         assert!(rules(&s, Dialect::Legacy, false).contains("layerrule = noanim, ^yami-\n"));
+        // значок шторки зрители не видят, даже когда уведомления им показывают
+        let mut s = Settings::default();
+        s.notif_cast = true;
+        assert!(rules(&s, Dialect::Lua, true).contains(r#"layer({ match = { namespace = "^yami-curtain-badge$" }, no_screen_share = true })"#));
+        assert!(rules(&s, Dialect::Lua, true).contains(r#"rule({ match = { class = ".*" }, no_screen_share = true })"#));
     }
 
     #[test]
