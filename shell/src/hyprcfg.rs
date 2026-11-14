@@ -580,8 +580,10 @@ fn binds(set: &Settings, d: Dialect) -> String {
     let layout = crate::keys::layouts(set);
     match d {
         Dialect::Lua => {
-            t.push_str("-- yours go in hyprland.lua after yami's line; hl.unbind(\"SUPER + Q\") there frees one of these first\n");
-            t.push_str("local bad = {}\nlocal function bind(keys, make, opts)\n    local ok, e = pcall(function() hl.bind(keys, make(), opts) end)\n    if not ok then bad[#bad + 1] = keys .. \" (\" .. tostring(e) .. \")\" end\nend\n");
+            t.push_str("-- yours go in hyprland.lua after yami's line: a key you bind there replaces yami's on the same keys\n");
+            // «SHIFT + super + q» и «SUPER + SHIFT + Q» — одно сочетание
+            t.push_str("local bad, ours = {}, {}\nlocal function norm(keys)\n    local p = {}\n    for w in keys:upper():gmatch(\"[^%s+]+\") do p[#p + 1] = w end\n    local key = table.remove(p) or \"\"\n    table.sort(p)\n    return table.concat(p, \"+\") .. \"+\" .. key\nend\n");
+            t.push_str("local function bind(keys, make, opts)\n    local ok, e = pcall(function() ours[norm(keys)] = hl.bind(keys, make(), opts) end)\n    if not ok then bad[#bad + 1] = keys .. \" (\" .. tostring(e) .. \")\" end\nend\n");
         }
         Dialect::Legacy => t.push_str("# yours go in hyprland.conf after yami's line; `unbind = SUPER, Q` there frees one of these first\n"),
     }
@@ -628,6 +630,9 @@ fn binds(set: &Settings, d: Dialect) -> String {
         Dialect::Lua => {
             t.push_str(&format!("\nhl.config({{ input = {{ kb_layout = {}, kb_options = {} }} }})\n", lua_str(&layout), lua_str(&set.kb_switch)));
             t.push_str("if #bad > 0 then hl.notification.create({ text = \"yami: these keys are not set: \" .. table.concat(bad, \", \"), timeout = 10000 }) end\n");
+            // у Hyprland вторая клавиша на том же сочетании не заменяет первую, а срабатывает вместе с ней:
+            // своя (ниже строки yami) убирает нашу, как у niri. Lua при каждой перезагрузке конфига новый
+            t.push_str("\n-- what you write below yami's line wins for keys too: your bind on the same keys removes yami's\nlocal real = hl.bind\nhl.bind = function(keys, ...)\n    if type(keys) == \"string\" then\n        local k = ours[norm(keys)]\n        if k then\n            pcall(function() k:remove() end)\n            ours[norm(keys)] = nil\n        end\n    end\n    return real(keys, ...)\nend\n");
         }
         Dialect::Legacy => t.push_str(&format!("\ninput {{\n    kb_layout = {layout}\n    kb_options = {}\n}}\n", set.kb_switch)),
     }
@@ -1028,6 +1033,8 @@ mod tests {
         }
         let lua = binds(&s, Dialect::Lua);
         assert!(lua.contains(r#"bind("SUPER + Space", function() return hl.dsp.exec_cmd("yami-shell msg launcher") end, { description = "#), "{lua}");
+        // своя клавиша ниже строки yami убирает нашу: обёртка hl.bind — после всех наших
+        assert!(lua.find("hl.bind = function(keys, ...)").unwrap() > lua.rfind("bind(\"SUPER").unwrap(), "{lua}");
         // кавычки и переводы строк из своих команд не ломают Lua
         let mut s = Settings::default();
         s.custom_binds = vec![crate::keys::Custom { key: "Mod+Y".into(), cmd: "notify-send \"a\nb\"".into() }];
