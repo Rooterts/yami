@@ -209,6 +209,56 @@ fn look(set: &Settings, d: Dialect) -> String {
             tear = set.game_tearing,
         )),
     }
+    if anim {
+        t.push_str(&anims(d));
+    }
+    t
+}
+
+/// анимации как у niri с yami: окна появляются и уходят быстро и коротко, столы листаются по вертикали,
+/// а панели yami (слои) Hyprland не трогает — их растворение по сетке Байера рисует сам шелл
+fn anims(d: Dialect) -> String {
+    // (имя, x0, y0, x1, y1)
+    const CURVES: [(&str, f32, f32, f32, f32); 2] = [("yamiOut", 0.23, 1.0, 0.32, 1.0), ("yamiLin", 0.0, 0.0, 1.0, 1.0)];
+    // (часть, вкл, скорость в 100 мс, кривая, стиль)
+    const ANIMS: [(&str, bool, f32, &str, &str); 12] = [
+        ("global", true, 2.0, "yamiOut", ""),
+        ("windowsIn", true, 1.4, "yamiOut", "popin 92%"),
+        ("windowsOut", true, 1.5, "yamiLin", "popin 92%"),
+        ("windowsMove", true, 2.0, "yamiOut", ""),
+        ("fadeIn", true, 1.4, "yamiOut", ""),
+        ("fadeOut", true, 1.5, "yamiLin", ""),
+        ("border", true, 2.0, "yamiOut", ""),
+        ("workspaces", true, 2.2, "yamiOut", "slidevert"),
+        ("specialWorkspace", true, 1.6, "yamiOut", "fade"),
+        ("layers", false, 1.0, "yamiLin", ""),
+        ("fadeLayers", false, 1.0, "yamiLin", ""),
+        ("zoomFactor", true, 3.0, "yamiOut", ""),
+    ];
+    let mut t = String::new();
+    match d {
+        Dialect::Lua => {
+            t.push_str("local function curve(name, spec) pcall(hl.curve, name, spec) end\nlocal function anim(spec) local ok, e = pcall(hl.animation, spec) if not ok then hl.notification.create({ text = \"yami animations: \" .. tostring(e), timeout = 10000 }) end end\n");
+            for (n, x0, y0, x1, y1) in CURVES {
+                t.push_str(&format!("curve(\"{n}\", {{ type = \"bezier\", points = {{ {{{x0}, {y0}}}, {{{x1}, {y1}}} }} }})\n"));
+            }
+            for (leaf, on, speed, curve, style) in ANIMS {
+                let style = if style.is_empty() { String::new() } else { format!(", style = \"{style}\"") };
+                t.push_str(&format!("anim({{ leaf = \"{leaf}\", enabled = {on}, speed = {speed}, bezier = \"{curve}\"{style} }})\n"));
+            }
+        }
+        Dialect::Legacy => {
+            t.push_str("animations {\n");
+            for (n, x0, y0, x1, y1) in CURVES {
+                t.push_str(&format!("    bezier = {n}, {x0}, {y0}, {x1}, {y1}\n"));
+            }
+            for (leaf, on, speed, curve, style) in ANIMS {
+                let style = if style.is_empty() { String::new() } else { format!(", {style}") };
+                t.push_str(&format!("    animation = {leaf}, {}, {speed}, {curve}{style}\n", if on { 1 } else { 0 }));
+            }
+            t.push_str("}\n");
+        }
+    }
     t
 }
 
