@@ -77,16 +77,6 @@ impl App {
             Msg::Phone(s) => self.phone_msg(s),
             Msg::PhoneErr(e) => self.phone_err(e),
             Msg::PhoneDir(p) => self.phone_dir_set(p),
-            Msg::Store(r) => self.store_got(r),
-            Msg::StoreThumb(id, img) => {
-                self.st.store.thumbs.insert(id, img);
-                self.dirty(&SKind::Modal);
-            }
-            Msg::StoreStep(id, s) => {
-                self.st.store.busy = Some((id, s));
-                self.dirty(&SKind::Modal);
-            }
-            Msg::StoreDone(id, r) => self.store_done(id, r),
             Msg::Backups(l, r) => self.bak_got(l, r),
             Msg::Lyrics(l) => {
                 // ответ на прошлый трек — мимо

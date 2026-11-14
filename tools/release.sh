@@ -503,7 +503,7 @@ case ${1:-} in
     git config user.signingkey "$key.pub"
     who="$(git config user.email || git config user.name)"
     grep -qF "$(cut -d' ' -f2 "$key.pub")" "$KEYS" ||
-      printf '%s namespaces="git,yami-release,yami-store" %s\n' "$who" "$(cut -d' ' -f1,2 "$key.pub")" >>"$KEYS"
+      printf '%s namespaces="git,yami-release" %s\n' "$who" "$(cut -d' ' -f1,2 "$key.pub")" >>"$KEYS"
     say "$(t "ключ: $key (храни его; без него выпуски не подписать)" "key: $key (keep it safe; releases cannot be signed without it)")"
     say "$(t "закоммить $KEYS: с версии, где он есть, ставятся только подписанные выпуски" "commit $KEYS: from the version that has it, only signed releases are installed")" ;;
   *) make_release "${1:-}" ;;

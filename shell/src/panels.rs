@@ -138,7 +138,6 @@ impl App {
         }
         if self.st.modal == Some(Modal::Settings) {
             self.sets_free();
-            self.store_free();
             self.welcome_park();
         }
         if self.st.modal == Some(Modal::Launcher) {

@@ -161,18 +161,6 @@ pub enum Act {
     /// команда с телефона: удалить n-ю / добавить из полей
     PhoneCmdDel(usize),
     PhoneCmdAdd,
-    /// магазин (storetab.rs): открыть карточку, назад, вид, страница, поставить, убрать, в бар,
-    /// применить тему, перечитать каталог, открыть ссылку
-    StoreOpen(String),
-    StoreBack,
-    StoreKind(&'static str),
-    StorePage(&'static str),
-    StoreInstall(String),
-    StoreRemove(String),
-    StoreBar(String),
-    StoreApply(String),
-    StoreRefresh,
-    StoreLink(String),
     /// резервные копии (backups.rs): сохранить, сама каждый день, сколько хранить, «вернуть» (спросить
     /// и вернуть), сохранить в файл (пусто — снять сейчас), удалить, вернуть из файла
     BakSave,

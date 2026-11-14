@@ -124,9 +124,7 @@ const TARGETS: &[&str] = &[
     "settings:keys-layout",
     "settings:agents",
     "settings:phone",
-    "settings:store",
     "settings:backups",
-    "settings:store-item",
     "settings:login",
     "settings:login-fail",
     "settings:login-none",
@@ -369,14 +367,6 @@ fn shoot(st: &mut State, res: &mut Res, target: &str, path: &Path) {
             st.stab = crate::settings::find(arg.trim_end_matches("-end")).map(|t| t.id).unwrap_or("color");
             if arg == "backups" {
                 crate::backups::mock(st);
-            }
-            if arg.starts_with("store") {
-                crate::store::mock(st, arg == "store-item");
-                let open = st.store.open.clone();
-                if crate::store::shot_local(st) {
-                    st.store.open = open.filter(|_| arg == "store-item");
-                }
-                st.stab = "store";
             }
             if arg == "phone" {
                 crate::phone::mock(st, "pair");

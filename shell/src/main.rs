@@ -91,8 +91,6 @@ mod screenmap;
 mod settings;
 mod shot;
 mod shotcfg;
-mod store;
-mod storetab;
 mod sway;
 mod sys;
 mod tick;

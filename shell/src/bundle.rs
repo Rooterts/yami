@@ -367,7 +367,7 @@ fn theme_path(name: &str) -> Option<PathBuf> {
 
 /// файл темы из библиотеки: карточка зовёт его по имени файла, а файл, положенный руками, может
 /// зваться иначе, чем дал бы theme_name («Nord (dark).json»): сначала как есть, потом очищенное
-pub fn theme_file(name: &str) -> Option<PathBuf> {
+fn theme_file(name: &str) -> Option<PathBuf> {
     let raw = (!name.is_empty() && !name.contains('/') && !name.starts_with('.')).then(|| themes_dir().join(format!("{name}.json")));
     raw.filter(|p| p.is_file()).or_else(|| theme_path(name).filter(|p| p.is_file()))
 }
@@ -464,15 +464,6 @@ pub fn save(name: &str) -> Result<String, String> {
 pub fn remove(name: &str) -> Result<(), String> {
     let p = theme_file(name).ok_or_else(|| crate::tf!("нет такой темы: {}", "no such theme: {}", "tema inexistente: {}", name))?;
     std::fs::remove_file(p).map_err(|e| e.to_string())
-}
-
-/// тема из магазина (store.rs) — в библиотеку под свободным именем; файл только темой, без команд
-pub fn add_theme(file: &Path, name: &str) -> Result<String, String> {
-    let mut b = load(file)?;
-    if b["kind"] != "theme" {
-        return Err(crate::tf!("это не тема (theme export)", "this is not a theme (theme export)", "isto não é um tema (theme export)"));
-    }
-    put(name, &mut b, false)
 }
 
 /// применить тему из библиотеки (шелл: молча, ответ — ошибкой)

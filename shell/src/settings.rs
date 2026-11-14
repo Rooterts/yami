@@ -68,7 +68,6 @@ pub const GROUPS: &[(&str, &[Tab])] = &[
     (
         "система",
         &[
-            tab("store", "магазин", "bag", "магазин каталог плагины расширения модули скрипты темы шаблоны скачать поставить store catalogue plugins extensions modules scripts themes templates download install loja catálogo plugins extensões módulos scripts temas modelos baixar instalar", crate::storetab::tab), // i18n-ok
             tab("system", "система", "gear", "система язык сон блокировка ожидание ночной свет system language idle sleep lock night light sistema idioma língua português brasileiro brasil suspender bloqueio inatividade luz noturna", tab_system), // i18n-ok
             tab("login", "экран входа", "lock", "экран входа вход логин greetd пользователи пароль numlock вуаль менеджер входа login screen greeter display manager users password numlock veil tela de login entrada greetd usuários senha numlock véu gerenciador de login", crate::login::tab), // i18n-ok
             tab("phone", "телефон", "phone", "телефон kde connect kdeconnect смартфон сопряжение уведомления буфер файлы найти пульт phone smartphone pair notifications clipboard files find remote celular telefone parear notificações área de transferência arquivos encontrar controle", crate::phonetab::tab), // i18n-ok
@@ -278,7 +277,6 @@ impl App {
             "login" => self.st.login_probe = crate::login::probe(),
             "look" if self.st.sets.is_none() => self.sets_load(),
             "phone" => self.phone_tab_open(),
-            "store" => self.store_open(false),
             "backups" => self.bak_open(),
             _ => {}
         }
@@ -314,8 +312,6 @@ impl App {
                         self.settings_click(&Act::WInstall);
                     } else if f.starts_with("ph_") {
                         self.phone_field_apply(f);
-                    } else if f == "store_q" {
-                        self.st.field_focus = None;
                     } else if f == "bak_label" {
                         self.bak_click(Act::BakSave);
                     } else {
@@ -339,7 +335,6 @@ impl App {
                         "game_apps" => &mut self.st.game_field,
                         "night_geo" => &mut self.st.geo_field,
                         "weather_city" => &mut self.st.weather_field,
-                        "store_q" => &mut self.st.store.q,
                         "bak_label" => &mut self.st.bak.label,
                         "kb_layout" => &mut self.st.keys.lay,
                         "w_pass" => match self.st.welcome.as_mut() {

@@ -49,7 +49,6 @@ yami ocr FILE                             # text from an image, the same recogni
 yami theme export FILE | import FILE|URL  # the look as one file: palette, effects, fonts, bar, widgets, wallpaper (never commands); an imported theme is kept in your themes, a URL must be https
 yami theme save [NAME] | list | apply NAME | remove NAME   # your themes in ~/.config/yami/themes (settings → color → themes); save with no name names it after the palette
 yami templates [force NAME]                # render your templates and print what came out of each (force overwrites one changed by hand)
-yami store [info|install|remove ID | update]  # the store: themes, templates, bar scripts and programs from the signed catalogue (settings → store)
 yami backup [save [LABEL] | restore FILE] # backups of every setting in ~/.local/share/yami/backups (one a day by itself; settings → backups)
 yami icons [NAME | auto | add PATH]        # icon sets: list them, switch (auto: the system's), install your own from an archive or a folder into ~/.local/share/icons
 yami cursor [NAME | yami | system | size N | add PATH]   # cursors: the yami pixel one, any installed set, system (leave alone); the size; your own set
@@ -518,17 +517,3 @@ open through `sshfs`. The phone reaches UDP 1716 and TCP 1716–1764: a firewall
 
 The keys and the paired devices are data, not settings: `~/.local/share/yami/connect` (0700),
 never in backups or themes.
-
-## The store
-
-Settings → store (and `yami store`) shows the catalogue of
-[yami-store](https://github.com/Trendorin/yami-store): themes, templates, bar modules and widgets from
-scripts, programs. People send works there as pull requests; the owner reviews them and signs
-`index.json` with the release key (`ssh-keygen -Y sign`, namespace `yami-store`). The shell checks that
-signature with the keys built into it (`keys/allowed_signers`), downloads every file from the commit the
-catalogue names and checks its sha256; an unsigned or changed catalogue opens nothing. Themes go into
-your themes, templates into `~/.config/yami/templates`, scripts into `~/.config/yami/scripts`, yami's own
-modules install through the first-run setup, other programs build from their pinned commit and install
-themselves (`BIN install --yes`). What is installed: `~/.local/state/yami/store.json`; a file you changed
-stays when you remove the work. `YAMI_STORE=DIR YAMI_STORE_UNSIGNED=1 yami-shell shot settings:store`
-shows a local checkout of the catalogue, as an author checks a work before sending it.

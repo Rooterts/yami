@@ -182,14 +182,6 @@ pub enum Msg {
     PhoneErr(String),
     /// папка для присланного с телефона выбрана (yami-files --pick dir)
     PhoneDir(String),
-    /// каталог магазина: разобранный и подписанный (кто подписал) или почему нет
-    Store(Result<(crate::store::Index, String), String>),
-    /// превью карточки магазина
-    StoreThumb(String, Option<crate::gfx::Img>),
-    /// ход установки из магазина: работа и строка
-    StoreStep(String, String),
-    /// установка закончилась: работа и итог
-    StoreDone(String, Result<String, String>),
     /// резервные копии: список и итог последнего дела
     Backups(Vec<crate::backups::Entry>, Result<String, String>),
     /// свои темы (themetab.rs): список, что сделано, применена ли тема (перечитать настройки)
@@ -294,8 +286,6 @@ pub struct State {
     pub weather_field: Field,
     /// телефон: состояние службы yami-connect и поля вкладки (phone.rs, phonetab.rs)
     pub phone: crate::phone::Phone,
-    /// магазин: каталог, что поставлено, фильтры (store.rs, storetab.rs)
-    pub store: crate::store::Store,
     /// вкладка резервных копий (backups.rs)
     pub bak: crate::backups::Bak,
     /// вкладка «цвет»: страница «темы», свои темы и последнее действие с ними (themetab.rs)
@@ -530,7 +520,6 @@ impl State {
             weather_try: None,
             weather_field: Field::default(),
             phone: Default::default(),
-            store: Default::default(),
             bak: Default::default(),
             color_page: 0,
             restyle: crate::restyle::load(),

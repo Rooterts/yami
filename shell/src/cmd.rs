@@ -95,7 +95,6 @@ fn help(y: &Sty, me: &str) {
     y.row("theme export | import FILE|URL", &crate::tf!("тема одним файлом: поделиться и поставить чужую (только вид)", "a theme as one file: share yours, apply others' (the look only)", "um tema em um arquivo: compartilhe o seu e aplique outros (apenas a aparência)"));
     y.row("theme save | list | apply NAME", &crate::tf!("свои темы: сохранить вид, список, применить (remove — удалить)", "your themes: keep the look, list, apply (remove deletes)", "seus temas: salvar o visual, listar e aplicar (remove exclui)"));
     y.row("backup [save [LABEL] | restore FILE]", &crate::tf!("резервные копии всех настроек: список, снять, вернуть (сама — раз в сутки)", "backups of every setting: list, take one, restore (one a day by itself)", "cópias de todas as configurações: listar, salvar, restaurar (uma por dia sozinha)"));
-    y.row("store [install|remove|info ID]", &crate::tf!("магазин: темы, шаблоны, модули бара и программы других людей (подписанный каталог)", "the store: themes, templates, bar modules and programs by other people (a signed catalogue)", "a loja: temas, modelos, módulos da barra e programas de outras pessoas (catálogo assinado)"));
     y.row("templates [force NAME]", &crate::tf!("свои шаблоны: отрисовать и показать, что вышло (force — перезаписать изменённый руками)", "your templates: render them and show what came out (force overwrites one changed by hand)", "seus modelos: renderizar e mostrar o resultado (force sobrescreve um alterado à mão)"));
     y.row("export | import FILE", &crate::tf!("все настройки одним файлом: переезд на новую систему", "every setting as one file: move to a new system", "todas as configurações num arquivo: migrar para outro sistema"));
     y.row("config …", &crate::tf!("все настройки: list get set reset check path kdl", "every setting: list get set reset check path kdl", "todas as configurações: list get set reset check path kdl"));
@@ -580,7 +579,6 @@ pub fn run(args: &[String], me: &str) -> i32 {
             _ => crate::bundle::run(&y, "", &[]),
         },
         Some("templates") => crate::restyle::cli(&y, &a[1..]),
-        Some("store") => crate::store::cli(&y, &a[1..]),
         Some("backup") => crate::backups::cli(&y, &a[1..]),
         Some("icons") => crate::iconsets::cli(&y, false, &a[1..]),
         Some("cursor") => crate::iconsets::cli(&y, true, &a[1..]),

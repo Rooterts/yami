@@ -210,7 +210,6 @@ impl App {
                 self.open_settings_tab(tab);
             }
             a @ (Act::BakSave | Act::BakAuto | Act::BakKeep | Act::BakSure(_) | Act::BakRestore(_) | Act::BakExport(_) | Act::BakDelete(_) | Act::BakImport) => self.bak_click(a),
-            a @ (Act::StoreOpen(_) | Act::StoreBack | Act::StoreKind(_) | Act::StorePage(_) | Act::StoreInstall(_) | Act::StoreRemove(_) | Act::StoreBar(_) | Act::StoreApply(_) | Act::StoreRefresh | Act::StoreLink(_)) => self.store_click(a),
             a @ (Act::Phone(_) | Act::PhonePair(_) | Act::PhoneNote(..) | Act::PhoneCancel(_) | Act::PhoneForget(_) | Act::PhoneCfg(_) | Act::PhoneCmdDel(_) | Act::PhoneCmdAdd) => self.phone_click(a),
             Act::BtSettings => {
                 self.close_popup();
