@@ -96,6 +96,15 @@ the privacy curtain over a frozen screen and desk-mode title bars need niri; und
 hides every window from the stream instead (`no_screen_share`), and screen sharing goes through
 xdg-desktop-portal-hyprland.
 
+The look part brings yami's animations too: windows move and resize on springs like niri's, pop in
+quickly, workspaces slide vertically, and the shell's own panels are left to the shell. Until
+settings → screens writes Hyprland's own screens part, the screens come from niri's
+(`~/.config/yami/niri/outputs.kdl`): the same mode and scale, so pixels stay as sharp as under niri.
+Settings → keys marks the keys Hyprland has no action for. Picking a window to hide from streams with a
+click needs niri too: under Hyprland type its class (`hyprctl clients`) into settings → windows.
+Hyprland drops an app's own minimize button (the request reaches no one), so minimize from the dock or
+with the key.
+
 The installer joins Hyprland when it runs inside it, or from a console when Hyprland is installed and
 niri is not: it puts in the Hyprland portal instead of niri, skips yami-niri, and adds the one line to
 `hyprland.lua`. The login screen still runs inside niri of its own.
