@@ -18,7 +18,7 @@ use std::time::Duration;
 /// куда уезжают свёрнутые окна
 pub const MIN_WS: &str = "special:yami";
 
-fn dir() -> Option<PathBuf> {
+pub fn dir() -> Option<PathBuf> {
     let sig = std::env::var("HYPRLAND_INSTANCE_SIGNATURE").ok().filter(|s| !s.is_empty() && !s.contains('/'))?;
     let run = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).map(|r| r.join("hypr").join(&sig));
     // до 0.40 сокеты лежали в /tmp/hypr

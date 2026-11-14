@@ -254,9 +254,20 @@ impl Cx {
         self.st.get(k).and_then(|v| v.as_i64()).unwrap_or(0)
     }
 
-    /// логическая высота самого большого экрана (масштаб niri уже учтён)
+    /// логическая высота самого большого экрана (масштаб композитора уже учтён)
     fn screen_h(&self) -> i64 {
         *self.screen.get_or_init(|| {
+            if crate::comp::running() == crate::comp::Comp::Hyprland {
+                let t = output_of(&["hyprctl", "-j", "monitors"]).unwrap_or_default();
+                let v: Value = serde_json::from_str(&t).unwrap_or(Value::Null);
+                let h = |m: &Value| {
+                    let (h, w, s) = (m["height"].as_f64()?, m["width"].as_f64()?, m["scale"].as_f64().filter(|s| *s > 0.0)?);
+                    // повёрнутый экран: высота — его ширина
+                    let rot = m["transform"].as_i64().unwrap_or(0) % 2 == 1;
+                    Some(((if rot { w } else { h }) / s).round() as i64)
+                };
+                return v.as_array().and_then(|a| a.iter().filter_map(h).max()).unwrap_or(1080);
+            }
             let t = output_of(&["niri", "msg", "-j", "outputs"]).unwrap_or_default();
             let v: Value = serde_json::from_str(&t).unwrap_or(Value::Null);
             v.as_object().and_then(|o| o.values().filter_map(|x| x["logical"]["height"].as_i64()).max()).unwrap_or(1080)

@@ -50,6 +50,12 @@ pub fn name(c: Comp) -> String {
     }
 }
 
+/// чей это сеанс: сокет niri, подпись Hyprland, сокет sway; у других пусто. Новый запуск композитора —
+/// новый ключ: метки прошлого сеанса (замок, восстановление) по нему не в счёт
+pub fn session_key() -> String {
+    ["NIRI_SOCKET", "HYPRLAND_INSTANCE_SIGNATURE", "SWAYSOCK", "I3SOCK"].iter().find_map(|k| std::env::var(k).ok().filter(|v| !v.is_empty())).unwrap_or_default()
+}
+
 /// шелл — под niri (его форк, «стол», шторка для трансляций, обзор столов есть только там)
 pub fn niri() -> bool {
     running() == Comp::Niri

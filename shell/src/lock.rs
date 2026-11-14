@@ -57,12 +57,12 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32, main: bool) {
 }
 
 /// метка «экран заперт» для других программ сеанса: yami-agents не подключает под ней чужие флешки.
-/// Внутри — сокет niri (в нём pid niri): по нему шелл после перезапуска узнаёт свой же замок
+/// Внутри — ключ сеанса (сокет niri с его pid, подпись Hyprland): по нему шелл после перезапуска узнаёт свой же замок
 pub fn flag(on: bool) {
     let Some(d) = std::env::var_os("XDG_RUNTIME_DIR") else { return };
     let p = std::path::PathBuf::from(d).join("yami-locked");
     if on {
-        let _ = std::fs::write(p, std::env::var("NIRI_SOCKET").unwrap_or_default());
+        let _ = std::fs::write(p, crate::comp::session_key());
     } else {
         let _ = std::fs::remove_file(p);
     }
@@ -74,7 +74,7 @@ pub fn was_locked() -> bool {
     let Some(d) = std::env::var_os("XDG_RUNTIME_DIR") else { return false };
     let Ok(s) = std::fs::read_to_string(std::path::PathBuf::from(d).join("yami-locked")) else { return false };
     // пустая — от шелла до 3.0: тогда верим ей (обновление под замком тоже должно запереть снова)
-    s.is_empty() || s == std::env::var("NIRI_SOCKET").unwrap_or_default()
+    s.is_empty() || s == crate::comp::session_key()
 }
 
 impl App {

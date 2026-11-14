@@ -259,9 +259,10 @@ fn owned(c: &mut Command) -> &mut Command {
 /// заперт ли экран: шелл yami ставит метку; у остальных спрашиваем logind
 fn session_locked() -> bool {
     if let Some(d) = std::env::var_os("XDG_RUNTIME_DIR") {
-        // в метке — сокет niri, под которым заперли: метка другого (прошлого) niri не в счёт
+        // в метке — ключ сеанса, под которым заперли (сокет niri, подпись Hyprland): метка прошлого сеанса не в счёт
         if let Ok(s) = std::fs::read_to_string(std::path::PathBuf::from(d).join("yami-locked")) {
-            if s.is_empty() || std::env::var("NIRI_SOCKET").map_or(true, |n| n == s) {
+            let key = ["NIRI_SOCKET", "HYPRLAND_INSTANCE_SIGNATURE", "SWAYSOCK", "I3SOCK"].iter().find_map(|k| std::env::var(k).ok().filter(|v| !v.is_empty())).unwrap_or_default();
+            if s.is_empty() || key.is_empty() || key == s {
                 return true;
             }
         }
