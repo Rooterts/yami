@@ -53,8 +53,15 @@ if ((WITH_MODULES)); then
   # the phone: its own .desktop only (the shell starts the service; no systemd unit here)
   if [[ -f $MODS/yami-connect/Cargo.toml ]]; then
     (cd "$MODS/yami-connect" && cargo build --release --locked)
-    "$HOME/.local/bin/yami-connect" quit >/dev/null 2>&1 || true
+    # a running service is started again on the new binary (the shell starts it only when it starts itself)
+    was=0
+    "$HOME/.local/bin/yami-connect" quit >/dev/null 2>&1 && was=1
     "$MODS/yami-connect/target/release/yami-connect" install --yes
+    if ((was)); then
+      for _ in 1 2 3 4 5 6 7 8 9 10; do pgrep -x yami-connect >/dev/null || break; sleep 0.2; done
+      setsid -f "$HOME/.local/bin/yami-connect" </dev/null >/dev/null 2>&1 || true
+      echo "deploy: yami-connect started again"
+    fi
   fi
   # a running file dialog keeps its binary until it closes; D-Bus learns about new service files
   "$HOME/.local/bin/yami-files" --portal-reload || true
