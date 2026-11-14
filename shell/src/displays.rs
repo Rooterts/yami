@@ -71,7 +71,7 @@ pub struct Disp {
 }
 
 fn hypr() -> bool {
-    crate::comp::running() == crate::comp::Comp::Hyprland
+    crate::comp::hyprland()
 }
 
 fn path() -> std::path::PathBuf {

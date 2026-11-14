@@ -12,6 +12,7 @@
 // и каждое сочетание запускаются под pcall, что не прошло — в уведомлении Hyprland.
 
 use crate::config::Settings;
+use crate::compcfg::{self, Mode, Other, Status};
 use crate::hypr::{lua_str, Dialect};
 use std::path::{Path, PathBuf};
 
@@ -74,7 +75,7 @@ pub fn config_path() -> PathBuf {
 /// зовут на каждый шаг ползунка, а PATH — десяток stat)
 pub fn wanted() -> bool {
     static W: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *W.get_or_init(|| crate::comp::running() == crate::comp::Comp::Hyprland || crate::comp::installed("Hyprland") || crate::comp::installed("hyprland"))
+    *W.get_or_init(|| crate::comp::hyprland() || crate::comp::installed("Hyprland") || crate::comp::installed("hyprland"))
 }
 
 /// записать, если другое; true — записано
@@ -716,10 +717,24 @@ fn write_parts(set: &Settings, curtain: bool) -> bool {
     changed
 }
 
-// ── подключение ──────────────────────────────────────────────────────────────
+// ── подключение (общее с niri — в compcfg.rs) ─────────────────────────────────
 
 const BLOCK_HEAD_LUA: &str = "-- yami: its look, keys, window rules, colours and autostart (~/.config/yami/hypr).\n-- What you write below wins. `yami hypr disconnect` takes these lines out.\n";
 const BLOCK_HEAD_CONF: &str = "# yami: its look, keys, window rules, colours and autostart (~/.config/yami/hypr).\n# What you write below wins. `yami hypr disconnect` takes these lines out.\n";
+
+fn comment(d: Dialect) -> &'static str {
+    match d {
+        Dialect::Lua => "--",
+        Dialect::Legacy => "#",
+    }
+}
+
+fn block_head(d: Dialect) -> &'static str {
+    match d {
+        Dialect::Lua => BLOCK_HEAD_LUA,
+        Dialect::Legacy => BLOCK_HEAD_CONF,
+    }
+}
 
 fn our_line(d: Dialect) -> String {
     match d {
@@ -745,19 +760,7 @@ fn start_config(d: Dialect) -> String {
 }
 
 fn insert_block(text: &str, d: Dialect) -> String {
-    let c = if d == Dialect::Lua { "--" } else { "#" };
-    let lines: Vec<&str> = text.lines().collect();
-    let at = lines.iter().position(|l| !(l.trim().is_empty() || l.trim_start().starts_with(c))).unwrap_or(lines.len());
-    let mut out = lines[..at].join("\n");
-    if !out.is_empty() && !out.ends_with("\n\n") {
-        out.push_str(if out.ends_with('\n') { "\n" } else { "\n\n" });
-    }
-    out.push_str(if d == Dialect::Lua { BLOCK_HEAD_LUA } else { BLOCK_HEAD_CONF });
-    out.push_str(&our_line(d));
-    out.push_str("\n\n");
-    out.push_str(&lines[at..].join("\n"));
-    out.push('\n');
-    out
+    compcfg::insert_block(text, comment(d), block_head(d), &our_line(d))
 }
 
 /// конфиг — тот, что Hyprland пишет при первом запуске, без единой правки (его текст есть в бинаре)
@@ -773,16 +776,14 @@ fn hypr_default(text: &str) -> bool {
             break;
         }
     }
-    let text = first;
     if !(first.starts_with("-- This is an example Hyprland") || first.starts_with("# #######") || first.starts_with("# This is an example Hyprland")) {
         return false;
     }
-    ["Hyprland", "hyprland"].iter().filter_map(|b| exe(b)).any(|e| crate::niricfg::file_contains(&e, text.as_bytes()))
+    hyprland_exe().is_some_and(|e| compcfg::file_contains(&e, first.as_bytes()))
 }
 
-fn exe(bin: &str) -> Option<PathBuf> {
-    let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path).map(|d| d.join(bin)).find(|p| p.is_file())
+fn hyprland_exe() -> Option<PathBuf> {
+    compcfg::exe("Hyprland").or_else(|| compcfg::exe("hyprland"))
 }
 
 fn off_mark() -> PathBuf {
@@ -791,7 +792,7 @@ fn off_mark() -> PathBuf {
 
 /// Hyprland сам проверяет конфиг (`--verify-config`); нет Hyprland — не проверить
 fn validate(cfg: &Path) -> Result<(), String> {
-    let Some(h) = exe("Hyprland").or_else(|| exe("hyprland")) else { return Ok(()) };
+    let Some(h) = hyprland_exe() else { return Ok(()) };
     let Ok(o) = std::process::Command::new(h).arg("--verify-config").arg("-c").arg(cfg).output() else { return Ok(()) };
     let all = String::from_utf8_lossy(&o.stdout).to_string() + &String::from_utf8_lossy(&o.stderr);
     if o.status.success() && !all.to_lowercase().contains("error") {
@@ -801,25 +802,18 @@ fn validate(cfg: &Path) -> Result<(), String> {
     Err(tail[tail.len().saturating_sub(4)..].join("\n"))
 }
 
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Mode {
-    Auto,
-    Replace,
-    Insert,
+/// файл, который правится (за ссылкой — настоящий; собранный Nix — только подсказка)
+fn real_config() -> Result<PathBuf, String> {
+    compcfg::real_config(&config_path(), &our_line(dialect()))
 }
 
+/// подключить yami к конфигу Hyprland; Ok — что сделано (для человека)
 pub fn connect(mode: Mode) -> Result<String, String> {
     crate::dirs::migrate();
-    let set = Settings::load();
     let d = dialect();
     // части нужны и тогда, когда Hyprland ещё не в PATH (поставят позже)
-    write_parts(&set, false);
-    let cfg0 = config_path();
-    let cfg = match std::fs::canonicalize(&cfg0) {
-        Ok(r) if r.starts_with("/nix/store") => return Err(crate::tf!("{} собран Nix: добавь в него сам строку\n  {}", "{} is built by Nix: add this line to it yourself\n  {}", "{} é gerado pelo Nix: adicione esta linha você mesmo\n  {}", yami_px::paths::pretty(&cfg0), our_line(d))),
-        Ok(r) => r,
-        Err(_) => cfg0.clone(),
-    };
+    write_parts(&Settings::load(), false);
+    let cfg = real_config()?;
     let old = std::fs::read_to_string(&cfg).ok();
     if mode != Mode::Replace && old.as_deref().is_some_and(connected) {
         let _ = std::fs::remove_file(off_mark());
@@ -832,56 +826,23 @@ pub fn connect(mode: Mode) -> Result<String, String> {
     };
     let text = if fresh { start_config(d) } else { insert_block(old.as_deref().unwrap_or(""), d) };
     let saved = match old.as_deref() {
-        Some(t) => Some(crate::niricfg::backup(&cfg, t)?),
+        Some(t) => Some(compcfg::backup(&cfg, t)?),
         None => None,
     };
-    if let Some(p) = cfg.parent() {
-        let _ = std::fs::create_dir_all(p);
-    }
-    crate::config::write_atomic(&cfg, &text).map_err(|e| format!("{}: {e}", cfg.display()))?;
-    if let Err(e) = validate(&cfg) {
-        match &old {
-            Some(t) => {
-                let _ = crate::config::write_atomic(&cfg, t);
-            }
-            None => {
-                let _ = std::fs::remove_file(&cfg);
-            }
-        }
-        return Err(crate::tf!("Hyprland не принял конфиг, всё как было:\n{}", "Hyprland rejected the config, nothing changed:\n{}", "o Hyprland recusou a configuração, nada mudou:\n{}", e));
-    }
+    compcfg::write_checked(&cfg, old.as_deref(), &text, validate).map_err(|e| crate::tf!("Hyprland не принял конфиг, всё как было:\n{}", "Hyprland rejected the config, nothing changed:\n{}", "o Hyprland recusou a configuração, nada mudou:\n{}", e))?;
     let _ = std::fs::remove_file(off_mark());
-    let what = if fresh { crate::tf!("стартовый конфиг yami: {}", "yami's starting config: {}", "configuração inicial do yami: {}", yami_px::paths::pretty(&cfg)) } else { crate::tf!("одна строка yami в начале {}", "one yami line at the top of {}", "uma linha do yami no início de {}", yami_px::paths::pretty(&cfg)) };
-    Ok(match saved {
-        Some(b) => format!("{what} ({} {})", crate::tf!("прежний —", "the previous one is", "o anterior está em"), yami_px::paths::pretty(&b)),
-        None => what,
-    })
+    Ok(compcfg::connected_note(fresh, &cfg, saved.as_deref()))
 }
 
+/// убрать строку yami из конфига Hyprland (его вид, клавиши и правила уходят со следующим перечитыванием)
 pub fn disconnect() -> Result<String, String> {
-    let cfg = std::fs::canonicalize(config_path()).unwrap_or_else(|_| config_path());
+    let cfg = real_config()?;
     let Ok(text) = std::fs::read_to_string(&cfg) else { return Ok(crate::tf!("конфига Hyprland нет", "no Hyprland config", "sem configuração do Hyprland")) };
     if !connected(&text) {
         return Ok(crate::tf!("yami и так не подключён", "yami is not connected", "o yami não está conectado"));
     }
-    let heads: Vec<&str> = BLOCK_HEAD_LUA.lines().chain(BLOCK_HEAD_CONF.lines()).collect();
-    let lines: Vec<&str> = text.lines().collect();
-    let mut drop = vec![false; lines.len()];
-    for (i, l) in lines.iter().enumerate() {
-        if is_our_line(l) {
-            drop[i] = true;
-            let mut j = i;
-            while j > 0 && heads.contains(&lines[j - 1]) {
-                j -= 1;
-                drop[j] = true;
-            }
-            if lines.get(i + 1).is_some_and(|n| n.trim().is_empty()) {
-                drop[i + 1] = true;
-            }
-        }
-    }
-    let out: Vec<&str> = lines.iter().zip(&drop).filter(|(_, d)| !**d).map(|(l, _)| *l).collect();
-    crate::config::write_atomic(&cfg, &(out.join("\n") + "\n")).map_err(|e| e.to_string())?;
+    let out = compcfg::drop_block(&text, is_our_line, &(BLOCK_HEAD_LUA.to_string() + BLOCK_HEAD_CONF));
+    compcfg::write_checked(&cfg, Some(&text), &out, validate)?;
     let _ = std::fs::create_dir_all(crate::config::state_dir());
     let _ = std::fs::write(off_mark(), "");
     Ok(crate::tf!("строки yami убраны из {}", "yami's lines are out of {}", "as linhas do yami saíram de {}", yami_px::paths::pretty(&cfg)))
@@ -906,77 +867,31 @@ fn started(l: &str) -> Option<String> {
 }
 
 /// что в конфиге Hyprland (в нём самом) запускает второй бар, свои уведомления, обои или ожидание
-pub fn others() -> Vec<crate::niricfg::Other> {
-    let Ok(text) = std::fs::read_to_string(config_path()) else { return vec![] };
-    let mut v: Vec<crate::niricfg::Other> = vec![];
-    for l in text.lines() {
-        let Some(p) = started(l) else { continue };
-        if let Some((prog, kind)) = crate::niricfg::OTHERS.iter().find(|(n, _)| *n == p) {
-            if !v.iter().any(|o| o.prog == *prog) {
-                v.push(crate::niricfg::Other { prog, kind, line: l.to_string() });
-            }
-        }
-    }
-    v
+pub fn others() -> Vec<Other> {
+    std::fs::read_to_string(config_path()).map(|t| compcfg::others_in(&t, started)).unwrap_or_default()
 }
 
 /// закомментировать запуск чужой программы (копия файла — рядом)
-pub fn comment_out(o: &crate::niricfg::Other) -> Result<String, String> {
-    let cfg = std::fs::canonicalize(config_path()).unwrap_or_else(|_| config_path());
-    let text = std::fs::read_to_string(&cfg).map_err(|e| e.to_string())?;
-    if !text.lines().any(|l| l == o.line) {
-        return Err(crate::tf!("строки с {} в конфиге уже нет", "the {} line is no longer in the config", "a linha do {} já não está na configuração", o.prog));
-    }
-    let c = if dialect() == Dialect::Lua { "--" } else { "#" };
-    let new: Vec<String> = text.lines().map(|l| if l == o.line { format!("{c} yami: {l}") } else { l.to_string() }).collect();
-    let saved = crate::niricfg::backup(&cfg, &text)?;
-    crate::config::write_atomic(&cfg, &(new.join("\n") + "\n")).map_err(|e| e.to_string())?;
-    if let Err(e) = validate(&cfg) {
-        let _ = crate::config::write_atomic(&cfg, &text);
-        return Err(e);
-    }
-    Ok(crate::tf!("{} больше не запускается со входом (копия: {})", "{} no longer starts at login (a copy: {})", "{} não inicia mais com o login (cópia: {})", o.prog, yami_px::paths::pretty(&saved)))
-}
-
-#[derive(Clone, Debug, Default)]
-pub struct Status {
-    pub path: PathBuf,
-    pub exists: bool,
-    pub connected: bool,
-    pub default: bool,
+pub fn comment_out(o: &Other) -> Result<String, String> {
+    compcfg::comment_out_in(&real_config()?, o, comment(dialect()), validate)
 }
 
 pub fn status() -> Status {
     let path = config_path();
     let text = std::fs::read_to_string(&path).ok();
-    Status { exists: text.is_some(), connected: text.as_deref().is_some_and(connected), default: text.as_deref().is_some_and(hypr_default), path }
+    Status { exists: text.is_some(), connected: text.as_deref().is_some_and(connected), stock: text.as_deref().is_some_and(hypr_default), path }
 }
 
 pub fn cli(y: &crate::cmd::Sty, args: &[&str]) -> i32 {
-    let report = |r: Result<String, String>| match r {
-        Ok(m) => {
-            println!("{} {m}", y.ok("✓"));
-            0
-        }
-        Err(e) => {
-            eprintln!("{} {e}", y.bad("✗"));
-            1
-        }
-    };
     match args.first().copied().unwrap_or("status") {
         "status" => {
             let s = status();
+            println!("{} {}", y.dim("Hyprland"), crate::hypr::version());
             println!("{} {}", y.dim(&crate::tf!("конфиг", "config", "configuração")), yami_px::paths::pretty(&s.path));
-            let state = if !s.exists {
-                crate::tf!("нет: `yami hypr connect` положит стартовый", "missing: `yami hypr connect` writes a starting one", "ausente: `yami hypr connect` cria uma inicial")
-            } else if s.connected {
-                crate::tf!("yami подключён", "yami is connected", "o yami está conectado")
-            } else if s.default {
-                crate::tf!("стартовый конфиг Hyprland, yami не подключён: `yami hypr connect`", "Hyprland's starting config, yami not connected: `yami hypr connect`", "configuração inicial do Hyprland, o yami não está conectado: `yami hypr connect`")
-            } else {
-                crate::tf!("твой конфиг, yami не подключён: `yami hypr connect` добавит одну строку", "your config, yami not connected: `yami hypr connect` adds one line", "sua configuração, o yami não está conectado: `yami hypr connect` adiciona uma linha")
-            };
-            println!("{} {}", y.dim(&crate::tf!("состояние", "state", "estado")), state);
+            println!("{} {}", y.dim(&crate::tf!("состояние", "state", "estado")), compcfg::status_line(&s, "Hyprland", "hypr"));
+            let set = Settings::load();
+            let parts: Vec<&str> = PARTS.iter().filter(|p| part_on(&set, p)).copied().collect();
+            println!("{} {}", y.dim(&crate::tf!("части", "parts", "partes")), parts.join(" "));
             0
         }
         "connect" => {
@@ -984,16 +899,9 @@ pub fn cli(y: &crate::cmd::Sty, args: &[&str]) -> i32 {
                 println!("{}", crate::tf!("yami убран из конфига Hyprland, оставляю так (yami hypr connect вернёт)", "yami was taken out of Hyprland's config, leaving it so (yami hypr connect brings it back)", "o yami foi removido da configuração do Hyprland, deixando assim (yami hypr connect o traz de volta)"));
                 return 0;
             }
-            let mode = if args.contains(&"--replace") {
-                Mode::Replace
-            } else if args.contains(&"--insert") {
-                Mode::Insert
-            } else {
-                Mode::Auto
-            };
-            report(connect(mode))
+            compcfg::report(y, connect(compcfg::mode_of(args)))
         }
-        "disconnect" => report(disconnect()),
+        "disconnect" => compcfg::report(y, disconnect()),
         "write" => {
             write(&Settings::load(), false);
             0

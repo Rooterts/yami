@@ -11,6 +11,7 @@
 // niri ≥ 26.04 понимает `include optional=true` и «~»; 25.11–26.03 — только обычный include:
 // тогда путь относительный, а все части лежат всегда (пустые — с одной строкой комментария).
 
+use crate::compcfg::{self, Mode, Other, Status};
 use crate::config::Settings;
 use crate::dirs::niri_dir;
 use std::path::{Path, PathBuf};
@@ -121,51 +122,15 @@ pub fn connected(text: &str) -> bool {
     text.lines().any(is_our_include)
 }
 
-/// niri в PATH
-fn niri_exe() -> Option<PathBuf> {
-    let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path).map(|d| d.join("niri")).find(|p| p.is_file())
-}
-
-/// `needle` — кусок файла `file`; файл отображается в память, а не читается (бинарь niri — десятки МБ)
-pub(crate) fn file_contains(file: &Path, needle: &[u8]) -> bool {
-    use std::os::unix::io::AsRawFd;
-    let Ok(f) = std::fs::File::open(file) else { return false };
-    let len = f.metadata().map(|m| m.len() as usize).unwrap_or(0);
-    if needle.is_empty() || len < needle.len() {
-        return false;
-    }
-    // SAFETY: отображение только для чтения своего открытого файла, снимается здесь же; memmem не
-    // выходит за переданные длины
-    unsafe {
-        let m = libc::mmap(std::ptr::null_mut(), len, libc::PROT_READ, libc::MAP_PRIVATE, f.as_raw_fd(), 0);
-        if m == libc::MAP_FAILED {
-            return false;
-        }
-        let hit = !libc::memmem(m, len, needle.as_ptr().cast(), needle.len()).is_null();
-        libc::munmap(m, len);
-        hit
-    }
-}
-
 /// конфиг — тот самый, что niri пишет при первом запуске, без единой правки: его текст вшит в бинарь
 /// niri. Поправленный руками (первая строка та же) — уже твой конфиг, его заменять нельзя
 fn niri_default(text: &str) -> bool {
-    text.trim_start().starts_with("// This config is in the KDL format: https://kdl.dev") && niri_exe().is_some_and(|n| file_contains(&n, text.as_bytes()))
+    text.trim_start().starts_with("// This config is in the KDL format: https://kdl.dev") && compcfg::exe("niri").is_some_and(|n| compcfg::file_contains(&n, text.as_bytes()))
 }
 
-/// файл, который на самом деле правится: ссылка (stow, свой репозиторий настроек) — то, куда она
-/// ведёт; запись поверх ссылки превратила бы её в обычный файл. Ссылка в /nix/store (конфиг собрал
-/// home-manager) только для чтения: строку человек добавит сам
+/// файл, который на самом деле правится (за ссылкой — настоящий; собранный Nix — только подсказка)
 fn real_config(cfg: &Path) -> Result<PathBuf, String> {
-    if !std::fs::symlink_metadata(cfg).is_ok_and(|m| m.file_type().is_symlink()) {
-        return Ok(cfg.to_path_buf());
-    }
-    let real = std::fs::canonicalize(cfg).unwrap_or_else(|_| cfg.to_path_buf());
-    if real.starts_with("/nix/store") {
-        return Err(crate::tf!("{} собран Nix: добавь в него сам строку\n  {}", "{} is built by Nix: add this line to it yourself\n  {}", "{} é gerado pelo Nix: adicione esta linha você mesmo\n  {}", yami_px::paths::pretty(cfg), our_include(cfg)));
-    }
-    Ok(real)
+    compcfg::real_config(cfg, &our_include(cfg))
 }
 
 /// метка «yami убрали из конфига niri нарочно»: обновление не подключит его обратно
@@ -173,80 +138,24 @@ fn off_mark() -> PathBuf {
     crate::config::state_dir().join("niri-off")
 }
 
-/// программы, которые спорят с yami, если конфиг niri их запускает: вид спора — для подписи
-pub(crate) const OTHERS: &[(&str, &str)] = &[
-    ("waybar", "bar"),
-    ("ironbar", "bar"),
-    ("yambar", "bar"),
-    ("hyprpanel", "bar"),
-    ("eww", "bar"),
-    ("quickshell", "shell"),
-    ("qs", "shell"),
-    ("noctalia-shell", "shell"),
-    ("dms", "shell"),
-    ("ags", "shell"),
-    ("mako", "notif"),
-    ("dunst", "notif"),
-    ("swaync", "notif"),
-    ("fnott", "notif"),
-    ("swaybg", "wall"),
-    ("swww-daemon", "wall"),
-    ("swww", "wall"),
-    ("hyprpaper", "wall"),
-    ("mpvpaper", "wall"),
-    ("swayidle", "idle"),
-    ("hypridle", "idle"),
-];
-
-/// чужая программа в конфиге niri: строка spawn-at-startup с ней
-#[derive(Clone, Debug)]
-pub struct Other {
-    pub prog: &'static str,
-    pub kind: &'static str,
-    /// строка целиком, как в файле: по ней и закомментируем (номер мог уехать)
-    pub line: String,
-}
-
 /// первое слово команды в строке spawn: имя программы без пути
-fn spawned(l: &str) -> Option<&str> {
+fn spawned(l: &str) -> Option<String> {
     let t = l.trim_start();
     let rest = t.strip_prefix("spawn-at-startup").or_else(|| t.strip_prefix("spawn-sh-at-startup"))?;
     let cmd = rest.trim_start().strip_prefix('"')?;
     let first = cmd.split(['"', ' ']).next()?;
-    Some(first.rsplit('/').next().unwrap_or(first))
+    Some(first.rsplit('/').next().unwrap_or(first).to_string())
 }
 
 /// что в конфиге niri (только в нём самом, не в его include) запускает второй бар, свои
 /// уведомления, обои или ожидание
 pub fn others() -> Vec<Other> {
-    let Ok(text) = std::fs::read_to_string(config_path()) else { return vec![] };
-    let mut v: Vec<Other> = vec![];
-    for l in text.lines() {
-        let Some(p) = spawned(l) else { continue };
-        if let Some((prog, kind)) = OTHERS.iter().find(|(n, _)| *n == p) {
-            if !v.iter().any(|o| o.prog == *prog) {
-                v.push(Other { prog, kind, line: l.to_string() });
-            }
-        }
-    }
-    v
+    std::fs::read_to_string(config_path()).map(|t| compcfg::others_in(&t, spawned)).unwrap_or_default()
 }
 
 /// закомментировать запуск чужой программы (копия файла — рядом); вернуть — убрать «// yami: »
 pub fn comment_out(o: &Other) -> Result<String, String> {
-    let cfg = real_config(&config_path())?;
-    let text = std::fs::read_to_string(&cfg).map_err(|e| e.to_string())?;
-    if !text.lines().any(|l| l == o.line) {
-        return Err(crate::tf!("строки с {} в конфиге уже нет", "the {} line is no longer in the config", "a linha do {} já não está na configuração", o.prog));
-    }
-    let new: Vec<String> = text.lines().map(|l| if l == o.line { format!("// yami: {l}") } else { l.to_string() }).collect();
-    let saved = backup(&cfg, &text)?;
-    crate::config::write_atomic(&cfg, &(new.join("\n") + "\n")).map_err(|e| e.to_string())?;
-    if let Err(e) = validate(&cfg) {
-        let _ = crate::config::write_atomic(&cfg, &text);
-        return Err(e);
-    }
-    Ok(crate::tf!("{} больше не запускается со входом (копия: {})", "{} no longer starts at login (a copy: {})", "{} não inicia mais com o login (cópia: {})", o.prog, yami_px::paths::pretty(&saved)))
+    compcfg::comment_out_in(&real_config(&config_path())?, o, "//", validate)
 }
 
 /// конфиг, который yami до 3.0 писал целиком (его перезаписывало каждое обновление)
@@ -305,32 +214,7 @@ fn start_config(cfg: &Path, old: Option<&str>) -> String {
 
 /// свой конфиг: строки yami — после шапки из комментариев, всё остальное ниже и главнее
 fn insert_block(text: &str, cfg: &Path) -> String {
-    let lines: Vec<&str> = text.lines().collect();
-    let at = lines.iter().position(|l| !(l.trim().is_empty() || l.trim_start().starts_with("//"))).unwrap_or(lines.len());
-    let mut out = lines[..at].join("\n");
-    if !out.is_empty() && !out.ends_with("\n\n") {
-        out.push_str(if out.ends_with('\n') { "\n" } else { "\n\n" });
-    }
-    out.push_str(BLOCK_HEAD);
-    out.push_str(&our_include(cfg));
-    out.push_str("\n\n");
-    out.push_str(&lines[at..].join("\n"));
-    out.push('\n');
-    out
-}
-
-/// копия рядом с конфигом: config.kdl.bak-yami-ГГГГММДД-ЧЧММСС
-pub(crate) fn backup(cfg: &Path, text: &str) -> Result<PathBuf, String> {
-    let t = yami_px::time::local_now();
-    let name = format!("{}.bak-yami-{:04}{:02}{:02}-{:02}{:02}{:02}", cfg.file_name().and_then(|n| n.to_str()).unwrap_or("config.kdl"), t.year, t.mon, t.day, t.hour, t.min, t.sec);
-    let mut p = cfg.with_file_name(&name);
-    let mut n = 2;
-    while p.exists() {
-        p = cfg.with_file_name(format!("{name}-{n}"));
-        n += 1;
-    }
-    std::fs::write(&p, text).map_err(|e| format!("{}: {e}", p.display()))?;
-    Ok(p)
+    compcfg::insert_block(text, "//", BLOCK_HEAD, &our_include(cfg))
 }
 
 /// niri сам проверяет конфиг (есть niri в PATH); ошибка — его последние строки
@@ -344,29 +228,10 @@ fn validate(cfg: &Path) -> Result<(), String> {
     Err(tail[tail.len().saturating_sub(4)..].join("\n"))
 }
 
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Mode {
-    /// своего конфига нет, стартовый niri или старый yami — свой стартовый; иначе строка в начало
-    Auto,
-    /// свой стартовый конфиг в любом случае (прежний — в копию)
-    Replace,
-    /// только строка include, даже в стартовый конфиг niri
-    Insert,
-}
-
-#[derive(Clone, Debug, Default)]
-pub struct Status {
-    pub path: PathBuf,
-    pub exists: bool,
-    pub connected: bool,
-    /// конфиг — стартовый от самого niri: его лучше заменить своим
-    pub niri_default: bool,
-}
-
 pub fn status() -> Status {
     let path = config_path();
     let text = std::fs::read_to_string(&path).ok();
-    Status { exists: text.is_some(), connected: text.as_deref().is_some_and(connected), niri_default: text.as_deref().is_some_and(niri_default), path }
+    Status { exists: text.is_some(), connected: text.as_deref().is_some_and(connected), stock: text.as_deref().is_some_and(niri_default), path }
 }
 
 /// подключить yami к конфигу niri; Ok — что сделано (для человека)
@@ -391,30 +256,12 @@ pub fn connect(mode: Mode) -> Result<String, String> {
     };
     let text = if fresh { start_config(&cfg, old.as_deref()) } else { insert_block(old.as_deref().unwrap_or(""), &cfg) };
     let saved = match old.as_deref() {
-        Some(t) if !old_yami(t) => Some(backup(&cfg, t)?),
+        Some(t) if !old_yami(t) => Some(compcfg::backup(&cfg, t)?),
         _ => None,
     };
-    if let Some(d) = cfg.parent() {
-        let _ = std::fs::create_dir_all(d);
-    }
-    crate::config::write_atomic(&cfg, &text).map_err(|e| format!("{}: {e}", cfg.display()))?;
-    if let Err(e) = validate(&cfg) {
-        match &old {
-            Some(t) => {
-                let _ = crate::config::write_atomic(&cfg, t);
-            }
-            None => {
-                let _ = std::fs::remove_file(&cfg);
-            }
-        }
-        return Err(crate::tf!("niri не принял конфиг, всё как было:\n{}", "niri rejected the config, nothing changed:\n{}", "o niri recusou a configuração, nada mudou:\n{}", e));
-    }
+    compcfg::write_checked(&cfg, old.as_deref(), &text, validate).map_err(|e| crate::tf!("niri не принял конфиг, всё как было:\n{}", "niri rejected the config, nothing changed:\n{}", "o niri recusou a configuração, nada mudou:\n{}", e))?;
     let _ = std::fs::remove_file(off_mark());
-    let what = if fresh { crate::tf!("стартовый конфиг yami: {}", "yami's starting config: {}", "configuração inicial do yami: {}", yami_px::paths::pretty(&cfg)) } else { crate::tf!("одна строка yami в начале {}", "one yami line at the top of {}", "uma linha do yami no início de {}", yami_px::paths::pretty(&cfg)) };
-    Ok(match saved {
-        Some(b) => format!("{what} ({} {})", crate::tf!("прежний —", "the previous one is", "o anterior está em"), yami_px::paths::pretty(&b)),
-        None => what,
-    })
+    Ok(compcfg::connected_note(fresh, &cfg, saved.as_deref()))
 }
 
 /// убрать строки yami из конфига niri (его вид, клавиши и правила уходят со следующим перечитыванием)
@@ -424,30 +271,7 @@ pub fn disconnect() -> Result<String, String> {
     if !connected(&text) {
         return Ok(crate::tf!("yami и так не подключён", "yami is not connected", "o yami não está conectado"));
     }
-    let lines: Vec<&str> = text.lines().collect();
-    let mut drop = vec![false; lines.len()];
-    for (i, l) in lines.iter().enumerate() {
-        if is_our_include(l) {
-            drop[i] = true;
-            // наши комментарии прямо над строкой
-            let mut j = i;
-            while j > 0 && BLOCK_HEAD.lines().any(|h| h == lines[j - 1]) {
-                j -= 1;
-                drop[j] = true;
-            }
-        }
-    }
-    // пустая строка, которую добавил connect, уходит вместе с блоком: две пустые подряд — одна
-    for i in 1..lines.len() {
-        if drop[i - 1] && !drop[i] && lines[i].trim().is_empty() && (0..i).rev().find(|&j| !drop[j]).is_none_or(|j| lines[j].trim().is_empty()) {
-            drop[i] = true;
-        }
-    }
-    let out: Vec<&str> = lines.iter().zip(&drop).filter(|(_, d)| !**d).map(|(l, _)| *l).collect();
-    crate::config::write_atomic(&cfg, &(out.join("\n") + "\n")).map_err(|e| e.to_string())?;
-    validate(&cfg).inspect_err(|_| {
-        let _ = crate::config::write_atomic(&cfg, &text);
-    })?;
+    compcfg::write_checked(&cfg, Some(&text), &compcfg::drop_block(&text, is_our_include, BLOCK_HEAD), validate)?;
     let _ = std::fs::create_dir_all(crate::config::state_dir());
     let _ = std::fs::write(off_mark(), "");
     Ok(crate::tf!("строки yami убраны из {}", "yami's lines are out of {}", "as linhas do yami saíram de {}", yami_px::paths::pretty(&cfg)))
@@ -497,16 +321,7 @@ pub fn cli(y: &crate::cmd::Sty, args: &[&str]) -> i32 {
             let v = version().map(|(a, b)| format!("{a}.{b:02}")).unwrap_or_else(|| "?".into());
             println!("{} {}", y.dim("niri"), v);
             println!("{} {}", y.dim(&crate::tf!("конфиг", "config", "configuração")), yami_px::paths::pretty(&s.path));
-            let state = if !s.exists {
-                crate::tf!("нет: `yami niri connect` положит стартовый", "missing: `yami niri connect` writes a starting one", "ausente: `yami niri connect` cria uma inicial")
-            } else if s.connected {
-                crate::tf!("yami подключён", "yami is connected", "o yami está conectado")
-            } else if s.niri_default {
-                crate::tf!("стартовый конфиг niri, yami не подключён: `yami niri connect`", "niri's starting config, yami not connected: `yami niri connect`", "configuração inicial do niri, o yami não está conectado: `yami niri connect`")
-            } else {
-                crate::tf!("твой конфиг, yami не подключён: `yami niri connect` добавит одну строку", "your config, yami not connected: `yami niri connect` adds one line", "sua configuração, o yami não está conectado: `yami niri connect` adiciona uma linha")
-            };
-            println!("{} {}", y.dim(&crate::tf!("состояние", "state", "estado")), state);
+            println!("{} {}", y.dim(&crate::tf!("состояние", "state", "estado")), compcfg::status_line(&s, "niri", "niri"));
             let set = Settings::load();
             let parts: Vec<&str> = PARTS.iter().filter(|p| part_on(&set, p)).copied().collect();
             println!("{} {}", y.dim(&crate::tf!("части", "parts", "partes")), parts.join(" "));
@@ -518,16 +333,9 @@ pub fn cli(y: &crate::cmd::Sty, args: &[&str]) -> i32 {
                 println!("{}", crate::tf!("yami убран из конфига niri, оставляю так (yami niri connect вернёт)", "yami was taken out of niri's config, leaving it so (yami niri connect brings it back)", "o yami foi removido da configuração do niri, deixando assim (yami niri connect o traz de volta)"));
                 return 0;
             }
-            let mode = if args.contains(&"--replace") {
-                Mode::Replace
-            } else if args.contains(&"--insert") {
-                Mode::Insert
-            } else {
-                Mode::Auto
-            };
-            report(y, connect(mode))
+            compcfg::report(y, connect(compcfg::mode_of(args)))
         }
-        "disconnect" => report(y, disconnect()),
+        "disconnect" => compcfg::report(y, disconnect()),
         "write" => {
             write_all();
             // установщик ждёт ответа: часть, которую niri не примет, остановит обновление, и точка
@@ -548,19 +356,6 @@ pub fn cli(y: &crate::cmd::Sty, args: &[&str]) -> i32 {
     }
 }
 
-fn report(y: &crate::cmd::Sty, r: Result<String, String>) -> i32 {
-    match r {
-        Ok(m) => {
-            println!("{} {m}", y.ok("✓"));
-            0
-        }
-        Err(e) => {
-            eprintln!("{} {e}", y.bad("✗"));
-            1
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -573,23 +368,12 @@ mod tests {
     }
 
     #[test]
-    fn a_text_inside_a_binary_is_found_whole() {
-        let d = yami_px::paths::private_tmp("yami-test-niri").unwrap();
-        let f = d.join("niri");
-        std::fs::write(&f, b"\x7fELF\0\0// config\nbinds {}\n\0\0tail").unwrap();
-        assert!(file_contains(&f, b"// config\nbinds {}\n"));
-        assert!(!file_contains(&f, b"// config\nbinds {}\n// my tweak\n"));
-        assert!(!file_contains(&f, b""));
-        let _ = std::fs::remove_dir_all(d);
-    }
-
-    #[test]
     fn spawned_programs() {
-        assert_eq!(super::spawned(r#"spawn-at-startup "waybar""#), Some("waybar"));
-        assert_eq!(super::spawned(r#"  spawn-at-startup "/usr/bin/mako" "--x""#), Some("mako"));
-        assert_eq!(super::spawned(r#"spawn-sh-at-startup "qs -c noctalia-shell""#), Some("qs"));
-        assert_eq!(super::spawned(r#"// spawn-at-startup "waybar""#), None);
-        assert_eq!(super::spawned("binds {"), None);
+        assert_eq!(super::spawned(r#"spawn-at-startup "waybar""#).as_deref(), Some("waybar"));
+        assert_eq!(super::spawned(r#"  spawn-at-startup "/usr/bin/mako" "--x""#).as_deref(), Some("mako"));
+        assert_eq!(super::spawned(r#"spawn-sh-at-startup "qs -c noctalia-shell""#).as_deref(), Some("qs"));
+        assert_eq!(super::spawned(r#"// spawn-at-startup "waybar""#).as_deref(), None);
+        assert_eq!(super::spawned("binds {").as_deref(), None);
     }
 
     #[test]

@@ -154,7 +154,7 @@ pub struct Welcome {
     pub mods: Vec<Module>,
     pub inst: Inst,
     pub pass: Field,
-    pub others: Vec<crate::niricfg::Other>,
+    pub others: Vec<crate::compcfg::Other>,
     /// открыты «все настройки»: номер вкладки из Step::more
     pub more: Option<usize>,
     /// с какого мгновения показана страница: она появляется, а не вспыхивает
@@ -271,7 +271,7 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
     let count = crate::tf!("шаг {} из {}", "step {} of {}", "passo {} de {}", wz.step + 1, wz.steps.len());
     ui.cv.text_in(ui.f, PX, R::new(x + nw + 12, 38, COL / 2, 18), &count, t.text_faint);
     // шаг «подключим к niri» под Hyprland подключает к Hyprland
-    let title = if cur.id == "niri" && crate::comp::linked() == crate::comp::Comp::Hyprland { "подключим к Hyprland" } else { cur.title };
+    let title = if cur.id == "niri" && crate::compcfg::hypr() { "подключим к Hyprland" } else { cur.title };
     ui.text_in(PX24, R::new(x, 58, COL - 80, 30), title, t.text_hi);
     // начало и конец — с иероглифом, как на экране блокировки
     if matches!(cur.id, "hello" | "done") {
@@ -434,8 +434,8 @@ impl App {
         self.keys_capture(None);
         match id {
             "niri" => {
-                self.st.niri_link = crate::comp::link_status();
-                let others = crate::comp::others();
+                self.st.niri_link = crate::compcfg::status();
+                let others = crate::compcfg::others();
                 if let Some(wz) = self.st.welcome.as_mut() {
                     wz.others = others;
                 }
@@ -592,11 +592,11 @@ impl App {
                 self.save_now();
                 std::thread::spawn(move || {
                     let r = match op {
-                        "disconnect" => crate::comp::unlink(),
-                        "replace" => crate::comp::link(true),
-                        _ => crate::comp::link(false),
+                        "disconnect" => crate::compcfg::unlink(),
+                        "replace" => crate::compcfg::link(crate::compcfg::Mode::Replace),
+                        _ => crate::compcfg::link(crate::compcfg::Mode::Auto),
                     };
-                    let _ = tx.send(crate::app::Msg::NiriLink(crate::comp::link_status(), r.unwrap_or_else(|e| e)));
+                    let _ = tx.send(crate::app::Msg::NiriLink(crate::compcfg::status(), r.unwrap_or_else(|e| e)));
                 });
             }
             Act::WOther(i) => {
@@ -604,8 +604,8 @@ impl App {
                 // niri validate — отдельный процесс: не на нити Wayland (список обновит NiriLink)
                 let tx = self.tx.clone();
                 std::thread::spawn(move || {
-                    let note = crate::comp::comment_out(&o).unwrap_or_else(|e| e);
-                    let _ = tx.send(crate::app::Msg::NiriLink(crate::comp::link_status(), note));
+                    let note = crate::compcfg::comment_out(&o).unwrap_or_else(|e| e);
+                    let _ = tx.send(crate::app::Msg::NiriLink(crate::compcfg::status(), note));
                 });
             }
             _ => return false,
@@ -710,15 +710,15 @@ pub fn mock(st: &mut State, arg: &str) {
     }
     let others = if state == "others" {
         vec![
-            crate::niricfg::Other { prog: "waybar", kind: "bar", line: String::new() },
-            crate::niricfg::Other { prog: "mako", kind: "notif", line: String::new() },
+            crate::compcfg::Other { prog: "waybar", kind: "bar", line: String::new() },
+            crate::compcfg::Other { prog: "mako", kind: "notif", line: String::new() },
         ]
     } else {
         vec![]
     };
     // под Hyprland шаг подключает его конфиг
-    let cfg = if crate::comp::linked() == crate::comp::Comp::Hyprland { ".config/hypr/hyprland.lua" } else { ".config/niri/config.kdl" };
-    st.niri_link = crate::niricfg::Status { path: yami_px::paths::home().join(cfg), exists: true, connected: state != "others", niri_default: false };
+    let cfg = if crate::compcfg::hypr() { ".config/hypr/hyprland.lua" } else { ".config/niri/config.kdl" };
+    st.niri_link = crate::compcfg::Status { path: yami_px::paths::home().join(cfg), exists: true, connected: state != "others", stock: false };
     st.niri_note = String::new();
     st.stab = ALL[steps[step]].id;
     st.sscroll = (0, st.stab);

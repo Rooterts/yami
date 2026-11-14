@@ -195,7 +195,7 @@ pub enum Msg {
     /// свои темы (themetab.rs): список, что сделано, применена ли тема (перечитать настройки)
     Themes(Vec<crate::bundle::Card>, String, bool),
     /// yami подключён к конфигу niri или убран из него (нить кнопки во вкладке «система»)
-    NiriLink(crate::niricfg::Status, String),
+    NiriLink(crate::compcfg::Status, String),
     /// ход установки модулей из первой настройки (wizinst.rs)
     Install(crate::wizinst::Ev),
     Theme,
@@ -340,7 +340,7 @@ pub struct State {
     /// что есть для игр (проверяется при открытии вкладки «игры»)
     pub game_probe: crate::gameboost::Probe,
     /// конфиг niri: подключён ли yami (вкладка «система» открылась — tab_probe) и что вышло из кнопки
-    pub niri_link: crate::niricfg::Status,
+    pub niri_link: crate::compcfg::Status,
     /// первая настройка открыта (окно настроек в виде шагов) и пора ли её открыть (первый вход)
     pub welcome: Option<crate::welcome::Welcome>,
     /// мастер закрыт, но не пройден: следующее открытие настроек вернётся в него, на тот же шаг

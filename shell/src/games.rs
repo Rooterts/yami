@@ -166,7 +166,7 @@ pub fn tab(ui: &mut Ui, st: &State, b: R) {
     ui.field(R::new(b.x, y, b.w - 130, 26), &st.game_field, "свои игры: app-id через запятую, osu!, minecraft*", focused, false, Act::SField("game_apps"));
     ui.button(R::new(b.right() - 120, y, 120, 26), "применить", "check", crate::ui::Tone::Plain, false, true, Act::SCycle("game_apply"));
     y += 30;
-    let hint = if crate::comp::running() == crate::comp::Comp::Hyprland { "class окна видно в «hyprctl clients». * в конце — по началу имени." } else { "app-id окна видно в «niri msg windows». * в конце — по началу имени." };
+    let hint = if crate::comp::hyprland() { "class окна видно в «hyprctl clients». * в конце — по началу имени." } else { "app-id окна видно в «niri msg windows». * в конце — по началу имени." };
     y += ui.wrap(crate::font::PX, R::new(b.x, y, b.w, 40), hint, t.text_faint, 2) + 10;
     // пока игра в фокусе — и обратно после
     y = title(ui, b.x, y, b.w, "пока играешь");

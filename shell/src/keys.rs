@@ -485,7 +485,7 @@ pub(crate) fn layout_rows(ui: &mut Ui, st: &State, list: R, mut ry: i32) -> i32 
     let sw = SWITCHES.iter().find(|x| x.0 == s.kb_switch).map(|x| x.1).unwrap_or("свои");
     crate::settings::opt_btn(ui, R::new(list.x, ry, list.w, 26), "переключать раскладку", sw, Act::SCycle("kb_switch"));
     ry += 36;
-    let note = if crate::comp::running() == crate::comp::Comp::Hyprland { "us, gb, de, fr, es, it, pl, ru, ua… Пустое поле — авто. Свой input в конфиге Hyprland главнее." } else { "us, gb, de, fr, es, it, pl, ru, ua… Пустое поле — авто. Свой блок input в конфиге niri главнее." };
+    let note = if crate::comp::hyprland() { "us, gb, de, fr, es, it, pl, ru, ua… Пустое поле — авто. Свой input в конфиге Hyprland главнее." } else { "us, gb, de, fr, es, it, pl, ru, ua… Пустое поле — авто. Свой блок input в конфиге niri главнее." };
     ui.wrap(PX, R::new(list.x, ry, list.w, 60), note, t.text_faint, 3);
     ry + 60
 }
@@ -525,7 +525,7 @@ pub fn tab(ui: &mut Ui, st: &State, b: R) {
     } else if cat == "layout" {
         ry = layout_rows(ui, st, list, ry);
     } else {
-        let hypr = crate::comp::running() == crate::comp::Comp::Hyprland;
+        let hypr = crate::comp::hyprland();
         for bind in BINDS.iter().filter(|x| x.cat == cat) {
             let r = R::new(list.x, ry, list.w, ROW_H - 4);
             ry += ROW_H;

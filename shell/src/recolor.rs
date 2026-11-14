@@ -257,7 +257,7 @@ impl Cx {
     /// логическая высота самого большого экрана (масштаб композитора уже учтён)
     fn screen_h(&self) -> i64 {
         *self.screen.get_or_init(|| {
-            if crate::comp::running() == crate::comp::Comp::Hyprland {
+            if crate::comp::hyprland() {
                 let t = output_of(&["hyprctl", "-j", "monitors"]).unwrap_or_default();
                 let v: Value = serde_json::from_str(&t).unwrap_or(Value::Null);
                 let h = |m: &Value| {

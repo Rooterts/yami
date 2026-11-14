@@ -362,7 +362,7 @@ pub(crate) fn tab_system(ui: &mut Ui, st: &State, b: R) {
     // sway и прочие: их конфиг подключать нечем — этого раздела нет
     if matches!(crate::comp::running(), crate::comp::Comp::Niri | crate::comp::Comp::Hyprland) {
         // конфиг niri — человека: yami только строка include в его начале, части включаются здесь
-        let hypr = crate::comp::linked() == crate::comp::Comp::Hyprland;
+        let hypr = crate::compcfg::hypr();
         y = title(ui, b.x, y, b.w, if hypr { "Hyprland: что приносит yami" } else { "niri: что приносит yami" });
         let nl = &st.niri_link;
         let (state, c) = if nl.connected {
@@ -402,7 +402,7 @@ pub(crate) fn niri_parts(ui: &mut Ui, st: &State, b: R, mut y: i32) -> i32 {
     let s = &st.set;
     let half = (b.w - 20) / 2;
     let (lx, rx) = (b.x, b.x + half + 20);
-    let hypr = crate::comp::linked() == crate::comp::Comp::Hyprland;
+    let hypr = crate::compcfg::hypr();
     for (i, (k, name, hint, on)) in [
         ("niri_look", if hypr { "вид Hyprland от yami" } else { "вид niri от yami" }, "ввод, окна, анимации", s.niri_look),
         ("niri_keys", "клавиши yami", "настройки → клавиши", s.niri_keys),
@@ -544,7 +544,7 @@ pub(crate) fn tab_windows(ui: &mut Ui, st: &State, b: R) {
     ui.field(R::new(b.x, y, b.w - 130, 30), &st.float_field, "app-id через запятую: org.telegram.desktop, imv", focused, false, Act::SField("float_apps"));
     ui.button(R::new(b.right() - 120, y + 2, 120, 26), "применить", "check", Tone::Primary, false, true, Act::SCycle("float_apply"));
     y += 40;
-    let hint = if crate::comp::running() == crate::comp::Comp::Hyprland { "class окна: hyprctl clients · правила пишутся в ~/.config/yami/hypr/rules.lua" } else { "app-id окна: niri msg windows · правила пишутся в ~/.config/yami/niri/rules.kdl" };
+    let hint = if crate::comp::hyprland() { "class окна: hyprctl clients · правила пишутся в ~/.config/yami/hypr/rules.lua" } else { "app-id окна: niri msg windows · правила пишутся в ~/.config/yami/niri/rules.kdl" };
     ui.text_in(PX, R::new(b.x, y, b.w, 20), hint, t.text_faint);
     y += 28;
     // castHide: зрители трансляций видят на месте этих программ чёрное (правило niri block-out-from)

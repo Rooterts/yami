@@ -61,6 +61,11 @@ pub fn niri() -> bool {
     running() == Comp::Niri
 }
 
+/// шелл — под Hyprland (подсказки его словами: class окна, hyprctl, его конфиг)
+pub fn hyprland() -> bool {
+    running() == Comp::Hyprland
+}
+
 /// программа в PATH
 pub fn installed(bin: &str) -> bool {
     std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(bin).is_file()))
@@ -78,59 +83,6 @@ pub fn spawn_sh(cmd: &str) {
     };
     if !done {
         let _ = Command::new("setsid").args(["-f", "sh", "-c", cmd]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
-    }
-}
-
-// ── конфиг композитора: кнопки «подключить» во вкладке «система» и в первой настройке ──
-
-/// чей конфиг связывают кнопки: Hyprland — под Hyprland, иначе niri (sway и прочим — свой конфиг руками)
-pub fn linked() -> Comp {
-    if running() == Comp::Hyprland {
-        Comp::Hyprland
-    } else {
-        Comp::Niri
-    }
-}
-
-pub fn link_status() -> crate::niricfg::Status {
-    match linked() {
-        Comp::Hyprland => {
-            let h = crate::hyprcfg::status();
-            crate::niricfg::Status { path: h.path, exists: h.exists, connected: h.connected, niri_default: h.default }
-        }
-        _ => crate::niricfg::status(),
-    }
-}
-
-/// подключить yami к конфигу композитора; replace — свой стартовый вместо его конфига (тот — в копию)
-pub fn link(replace: bool) -> Result<String, String> {
-    match (linked(), replace) {
-        (Comp::Hyprland, true) => crate::hyprcfg::connect(crate::hyprcfg::Mode::Replace),
-        (Comp::Hyprland, false) => crate::hyprcfg::connect(crate::hyprcfg::Mode::Auto),
-        (_, true) => crate::niricfg::connect(crate::niricfg::Mode::Replace),
-        (_, false) => crate::niricfg::connect(crate::niricfg::Mode::Auto),
-    }
-}
-
-pub fn unlink() -> Result<String, String> {
-    match linked() {
-        Comp::Hyprland => crate::hyprcfg::disconnect(),
-        _ => crate::niricfg::disconnect(),
-    }
-}
-
-/// второй бар, свои уведомления… в конфиге композитора
-pub fn others() -> Vec<crate::niricfg::Other> {
-    match linked() {
-        Comp::Hyprland => crate::hyprcfg::others(),
-        _ => crate::niricfg::others(),
-    }
-}
-
-pub fn comment_out(o: &crate::niricfg::Other) -> Result<String, String> {
-    match linked() {
-        Comp::Hyprland => crate::hyprcfg::comment_out(o),
-        _ => crate::niricfg::comment_out(o),
     }
 }
 

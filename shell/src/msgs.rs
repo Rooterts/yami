@@ -221,7 +221,7 @@ impl App {
                 self.st.niri_note = note;
                 // первая настройка показывает, что ещё запускает конфиг: он мог поменяться
                 if self.st.welcome.is_some() {
-                    let others = crate::comp::others();
+                    let others = crate::compcfg::others();
                     if let Some(w) = self.st.welcome.as_mut() {
                         w.others = others;
                     }

@@ -30,6 +30,7 @@ mod cli;
 mod clean;
 mod click;
 mod comp;
+mod compcfg;
 mod clock;
 mod cmd;
 mod dbus;

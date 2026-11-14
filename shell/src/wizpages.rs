@@ -434,7 +434,7 @@ pub fn niri(ui: &mut Ui, st: &State, b: R) {
     let half = (b.w - 20) / 2;
     let (lx, rx) = (b.x, b.x + half + 20);
     let mut y = b.y;
-    let hypr = crate::comp::linked() == crate::comp::Comp::Hyprland;
+    let hypr = crate::compcfg::hypr();
     let intro = if hypr {
         "yami не переписывает конфиг Hyprland: в его начало встаёт одна строка, и всё, что ниже неё, главнее. Конфига нет — yami положит свой стартовый."
     } else {
@@ -466,12 +466,12 @@ pub fn niri(ui: &mut Ui, st: &State, b: R) {
         ui.button(R::new(lx, y, half, 32), "убрать строку yami", "close", Tone::Plain, false, true, Act::WNiri("disconnect"));
     } else {
         ui.button(R::new(lx, y, half, 32), "подключить одной строкой", "plus", Tone::Primary, false, true, Act::WNiri("connect"));
-        if nl.exists && !nl.niri_default {
+        if nl.exists && !nl.stock {
             ui.button(R::new(rx, y, half, 32), "заменить стартовым yami", "reboot", Tone::Plain, false, true, Act::WNiri("replace"));
         }
     }
     y += 40;
-    if nl.exists && !nl.connected && !nl.niri_default {
+    if nl.exists && !nl.connected && !nl.stock {
         let note = if hypr { "заменить: твой файл уйдёт в копию рядом, hyprland.lua.bak-yami-…" } else { "заменить: твой файл уйдёт в копию рядом, config.kdl.bak-yami-…" };
         y += ui.wrap(PX, R::new(b.x, y, b.w, 20), note, t.text_faint, 1) + 8;
     }

@@ -201,7 +201,7 @@ pub fn run(y: &Sty) -> i32 {
     let mut problems = 0u32;
     y.section(&crate::tf!("программы", "programs", "programas"));
     // композитор — тот, под которым сеанс (или niri из консоли); Hyprland вместо niri — тоже основа
-    let hypr = crate::comp::running() == crate::comp::Comp::Hyprland || (!which("niri") && (which("Hyprland") || which("hyprland")));
+    let hypr = crate::compcfg::hypr();
     for (c, ru, en, req) in DEPS {
         let what = crate::i18n::select(ru, en);
         let c: &str = if *c == "niri" && hypr { if which("Hyprland") { "Hyprland" } else { "hyprland" } } else { c };

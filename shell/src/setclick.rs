@@ -532,8 +532,8 @@ impl App {
                     self.save_now();
                     let tx = self.tx.clone();
                     std::thread::spawn(move || {
-                        let r = if on { crate::comp::link(false) } else { crate::comp::unlink() };
-                        let _ = tx.send(Msg::NiriLink(crate::comp::link_status(), r.unwrap_or_else(|e| e)));
+                        let r = if on { crate::compcfg::link(crate::compcfg::Mode::Auto) } else { crate::compcfg::unlink() };
+                        let _ = tx.send(Msg::NiriLink(crate::compcfg::status(), r.unwrap_or_else(|e| e)));
                     });
                 }
                 "open_config" => {
