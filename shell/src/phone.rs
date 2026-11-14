@@ -497,7 +497,8 @@ fn sections(st: &State) -> Vec<(Sec, i32)> {
         v.push((Sec::Pairing, 132));
     } else if p.paired().next().is_none() {
         v.push((Sec::Guide, 74));
-        v.push((Sec::Nearby, 30 + nearby(st).len().max(1) as i32 * 34 + 36));
+        let n = nearby(st).len() as i32;
+        v.push((Sec::Nearby, 26 + if n == 0 { 26 } else { n * 34 } + 34));
     }
     if let Some(d) = d.filter(|d| d.paired) {
         v.push((Sec::Card, 92));
@@ -527,8 +528,9 @@ fn sections(st: &State) -> Vec<(Sec, i32)> {
     v
 }
 
+/// шапка (36), поля тела сверху и снизу (12 + 12), рамка с тенью (6) и части по порядку
 pub fn popup_size(st: &State) -> (i32, i32) {
-    (420, 44 + sections(st).iter().map(|s| s.1).sum::<i32>() + 8)
+    (420, 66 + sections(st).iter().map(|s| s.1).sum::<i32>())
 }
 
 pub fn popup(ui: &mut Ui, st: &State, b: R) {
@@ -566,7 +568,7 @@ pub fn popup(ui: &mut Ui, st: &State, b: R) {
                 let list = nearby(st);
                 if list.is_empty() {
                     ui.text_in(PX, R::new(r.x, yy, r.w, 20), "никого не видно: открой KDE Connect на телефоне", t.text_faint);
-                    yy += 34;
+                    yy += 26;
                 }
                 for n in list {
                     let rr = R::new(r.x, yy, r.w, 30);
@@ -576,7 +578,7 @@ pub fn popup(ui: &mut Ui, st: &State, b: R) {
                     ui.button(R::new(rr.right() - 120, rr.y + 3, 116, rr.h - 6), "сопрячь", "link", Tone::Plain, false, true, Act::PhonePair(n.id.clone()));
                     yy += 34;
                 }
-                ui.button(R::new(r.x, yy, 200, 28), "искать снова", "search", Tone::Ghost, false, true, Act::Phone("announce"));
+                ui.button(R::new(r.x, yy, 200, 28), "искать снова", "search", Tone::Plain, false, true, Act::Phone("announce"));
             }
             Sec::Card => {
                 if let Some(d) = d {
@@ -836,7 +838,8 @@ pub fn widget(ui: &mut Ui, st: &State, size: &str, r: R, c: C) {
     }
 }
 
-/// образцы для `shot`: телефон на связи; pair — просит сопряжения; new — ещё никого; off — не на связи
+/// образцы для `shot`: телефон на связи; pair — просит сопряжения; new — рядом несопряжённый и файрвол;
+/// none — служба работает, а устройств нет; off — не на связи
 pub fn mock(st: &mut State, variant: &str) {
     st.mods_here.connect = true;
     let p = &mut st.phone;
@@ -888,6 +891,6 @@ pub fn mock(st: &mut State, variant: &str) {
             ];
         }
     }
-    p.s.devices = vec![d];
+    p.s.devices = if variant == "none" { vec![] } else { vec![d] };
     p.pick = String::new();
 }

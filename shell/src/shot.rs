@@ -81,6 +81,7 @@ const TARGETS: &[&str] = &[
     "popup:phone-pair",
     "popup:phone-new",
     "popup:phone-off",
+    "popup:phone-none",
     "walls",
     "menu:widget",
     "widget:clock",
