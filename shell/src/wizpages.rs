@@ -217,7 +217,9 @@ pub fn hello(ui: &mut Ui, st: &State, b: R) {
     y += 38 * ((yami_px::i18n::LANGS.len() as i32 + 3) / 4) + 6;
     // что впереди: четыре части мастера, по клетке на каждую
     let q = (b.w - 3 * 10) / 4;
-    let rows = [("drop", "вид", "стиль, цвет, обои"), ("window", "рабочий стол", "бар, док, окна"), ("keys", "управление", "клавиши, niri"), ("gear", "система", "программы, службы")];
+    // шаг «подключим к …» — к конфигу этого композитора; у sway и прочих его нет
+    let ctl = if !crate::compcfg::linkable() { "клавиши" } else if crate::compcfg::hypr() { "клавиши, Hyprland" } else { "клавиши, niri" };
+    let rows = [("drop", "вид", "стиль, цвет, обои"), ("window", "рабочий стол", "бар, док, окна"), ("keys", "управление", ctl), ("gear", "система", "программы, службы")];
     for (i, (icon, name, what)) in rows.into_iter().enumerate() {
         let r = R::new(b.x + i as i32 * (q + 10), y, q, 74);
         ui.cv.pxbox(r, &BoxStyle::new(t.surface, t.border));

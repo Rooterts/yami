@@ -693,6 +693,7 @@ const DE: &[(&str, &str)] = &[
     ("keys", "Tasten"),
     ("keys and connecting to niri", "Tasten und Verbindung mit niri"),
     ("keys, niri", "Tasten, niri"),
+    ("keys, Hyprland", "Tasten, Hyprland"),
     ("km/h", "km/h"),
     ("label", "Beschriftung"),
     ("labels", "Beschriftungen"),

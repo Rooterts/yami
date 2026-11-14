@@ -1106,6 +1106,7 @@ const PAIRS: &[(&str, &str)] = &[
     ("стиль, цвет, обои", "style, colour, wallpaper"),
     ("бар, док, окна", "bar, dock, windows"),
     ("клавиши, niri", "keys, niri"),
+    ("клавиши, Hyprland", "keys, Hyprland"),
     ("программы, службы", "apps, services"),
     ("что выбрано", "what you chose"),
     // готовые шаблоны (catalog.rs)

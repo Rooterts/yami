@@ -693,6 +693,7 @@ const ES: &[(&str, &str)] = &[
     ("keys", "teclas"),
     ("keys and connecting to niri", "teclas y conexión con niri"),
     ("keys, niri", "teclas, niri"),
+    ("keys, Hyprland", "teclas, Hyprland"),
     ("km/h", "km/h"),
     ("label", "etiqueta"),
     ("labels", "etiquetas"),

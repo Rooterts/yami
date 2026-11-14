@@ -1243,6 +1243,7 @@ const PT_BR: &[(&str, &str)] = &[
     ("style, colour, wallpaper", "estilo, cor, fundo"),
     ("bar, dock, windows", "barra, dock, janelas"),
     ("keys, niri", "teclas, niri"),
+    ("keys, Hyprland", "teclas, Hyprland"),
     ("apps, services", "apps, serviços"),
     ("what you chose", "o que você escolheu"),
     ("ready templates", "modelos prontos"),

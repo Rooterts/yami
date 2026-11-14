@@ -693,6 +693,7 @@ const UK: &[(&str, &str)] = &[
     ("keys", "клавіші"),
     ("keys and connecting to niri", "клавіші й під'єднання до niri"),
     ("keys, niri", "клавіші, niri"),
+    ("keys, Hyprland", "клавіші, Hyprland"),
     ("km/h", "км/год"),
     ("label", "підпис"),
     ("labels", "підписи"),
