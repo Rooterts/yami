@@ -3,7 +3,7 @@
 const PT_BR: &[(&str, &str)] = &[
     ("a firewall closes ports 1714–1764: the phone cannot get through", "um firewall fecha as portas 1714–1764: o celular não consegue conectar"),
     ("a firewall closes ports 1714–1764: the phone cannot get through. Open them in a terminal:", "um firewall fecha as portas 1714–1764: o celular não consegue conectar. Abra-as num terminal:"),
-    ("a loud sound at a tap on the phone", "um som alto com um toque no celular"),
+    ("a sound at a tap on the phone", "um som com um toque no celular"),
     ("a slider on the phone", "um controle no celular"),
     ("accept", "aceitar"),
     ("add this line to the program's config:", "adicione esta linha à configuração do programa:"),
@@ -20,7 +20,7 @@ const PT_BR: &[(&str, &str)] = &[
     ("clipboard and files", "área de transferência e arquivos"),
     ("clipboard from the phone", "área de transf. do celular"),
     ("clipboard to the phone", "área de transf. para o celular"),
-    ("command: niri msg action power-off-monitors", "comando: niri msg action power-off-monitors"),
+    ("a command for sh -c", "um comando para sh -c"),
     ("commands from the phone", "comandos do celular"),
     ("copy", "copiar"),
     ("copy the command", "copiar o comando"),

@@ -33,7 +33,7 @@ const TOGGLES: &[(&str, &[(&str, &str, &str)])] = &[
         &[
             ("mediaRemote", "музыка компьютера", "плееры здесь — кнопки там"),
             ("volumeRemote", "громкость компьютера", "ползунок на телефоне"),
-            ("findMe", "найти компьютер", "громкий звук по кнопке с телефона"),
+            ("findMe", "найти компьютер", "звук по кнопке с телефона"),
             ("sendBattery", "заряд ноутбука", "виден на телефоне"),
         ],
     ),
@@ -135,7 +135,7 @@ pub fn tab(ui: &mut Ui, st: &State, b: R) {
     }
     let (nf, cf) = (st.field_focus == Some("ph_cmd_name"), st.field_focus == Some("ph_cmd"));
     ui.field(R::new(b.x, y, half - 60, 26), &p.cmd_name_f, "имя: выключить экран", nf, false, Act::SField("ph_cmd_name"));
-    ui.field(R::new(b.x + half - 50, y, half + 50 - 110, 26), &p.cmd_f, "команда: niri msg action power-off-monitors", cf, false, Act::SField("ph_cmd"));
+    ui.field(R::new(b.x + half - 50, y, half + 50 - 110, 26), &p.cmd_f, "команда для sh -c", cf, false, Act::SField("ph_cmd"));
     ui.button(R::new(b.right() - 100, y, 100, 26), "добавить", "plus", Tone::Plain, false, !p.cmd_f.text.trim().is_empty(), Act::PhoneCmdAdd);
     y += 36;
     ui.wrap(PX, R::new(b.x, y, b.w, 40), "команды видны на телефоне в «Выполнить команду»; запускаются как sh -c от твоего имени", t.text_faint, 2);

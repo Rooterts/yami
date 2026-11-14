@@ -187,10 +187,12 @@ pub fn run(args: &[String]) -> i32 {
             "--theme" => mode = it.next().map(|m| m == "light"),
             "--transparent" => CLEAR.store(true, std::sync::atomic::Ordering::Relaxed),
             "-h" | "--help" | "list" => {
-                println!("yami-shell shot [TARGET…] [--lang CODE] [--defaults] [--fit] [--transparent] [-o DIR]\ntargets: {}", TARGETS.join(" "));
+                println!("yami-shell shot [TARGET…] [--lang CODE] [--defaults] [--fit] [--transparent] [-o DIR]\ntargets: {} (and settings:TAB-end: a tab scrolled to its bottom)", TARGETS.join(" "));
                 return 0;
             }
             t if TARGETS.contains(&t) => targets.push(t.to_string()),
+            // любая вкладка, прокрученная до низа: settings:ВКЛАДКА-end
+            t if t.strip_suffix("-end").and_then(|x| x.strip_prefix("settings:")).is_some_and(|x| crate::settings::find(x).is_some()) => targets.push(t.to_string()),
             t => {
                 eprintln!("shot: unknown target {t}; `yami-shell shot list`");
                 return 2;
@@ -199,6 +201,8 @@ pub fn run(args: &[String]) -> i32 {
     }
     if targets.is_empty() {
         targets = TARGETS.iter().map(|s| s.to_string()).collect();
+        // и каждая вкладка, прокрученная до низа: то, что ниже первого экрана, тоже должно влезать
+        targets.extend(crate::settings::tabs().filter(|t| !t.own_scroll).map(|t| format!("settings:{}-end", t.id)));
     }
     let mut set = if defaults { Settings::default() } else { Settings::load() };
     if !lang.is_empty() {
@@ -360,7 +364,8 @@ fn shoot(st: &mut State, res: &mut Res, target: &str, path: &Path) {
         }
         "settings" => {
             st.modal = Some(Modal::Settings);
-            st.stab = crate::settings::find(arg).map(|t| t.id).unwrap_or("color");
+            // ВКЛАДКА-end — та же вкладка, прокрученная до самого низа (проверка, что низ виден)
+            st.stab = crate::settings::find(arg.trim_end_matches("-end")).map(|t| t.id).unwrap_or("color");
             if arg == "backups" {
                 crate::backups::mock(st);
             }
@@ -723,6 +728,15 @@ fn shoot(st: &mut State, res: &mut Res, target: &str, path: &Path) {
         }
         _ => (300, 200),
     };
+    // -end: первый проход узнаёт высоту содержимого, второй рисует прокрученное до низа
+    if kind == "settings" && arg.ends_with("-end") {
+        let mut tmp = vec![0u32; (w * h) as usize];
+        let mut ui = Ui { cv: Canvas::new(&mut tmp, w, h), f: &mut res.fonts, ic: &mut res.icons, t: st.t, zones: vec![], ptr: None, down: false, anim: false, blink: true, tr: crate::i18n::tr };
+        crate::settings::draw(&mut ui, st, w, h);
+        st.sscroll = ((st.sscroll_h.get() - crate::settings::view_h()).max(0), st.stab);
+        // надписи первого прохода — не в проверку вёрстки
+        let _ = yami_px::gfx::take_text();
+    }
     let mut buf = vec![0u32; (w * h) as usize];
     {
         let mut ui = Ui {

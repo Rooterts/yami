@@ -112,8 +112,9 @@ pub struct Canvas<'a> {
     pub opacity: f32,
     /// где под поверхностью размывать фон: только сами стеклянные панели, без полей под тенью
     pub blur: Vec<R>,
-    /// самый нижний край зон Ui с последнего сброса (до обрезки): так окно с прокруткой узнаёт,
-    /// сколько содержимого нарисовала вкладка
+    /// самый нижний край зон Ui и строк текста с последнего сброса (до обрезки): так окно с
+    /// прокруткой узнаёт, сколько содержимого нарисовала вкладка. Текст тоже в счёт: пояснение под
+    /// последней кнопкой иначе оставалось за краем, и докрутить до него было нельзя
     pub reach: i32,
     /// цвет жёсткой тени (из темы, set_shade)
     pub shade: C,
@@ -887,6 +888,9 @@ impl<'a> Canvas<'a> {
             self.glyphs(fonts, face, x + d, y + d, s, sh);
         }
         let w = self.glyphs(fonts, face, x, y, s, c);
+        if w > 0 {
+            self.reach = self.reach.max(y + fonts.line(face));
+        }
         if WATCH.load(std::sync::atomic::Ordering::Relaxed) && w > 0 {
             let r = R::new(x + self.ox, y + self.oy, w, fonts.line(face));
             if let Ok(mut l) = LAID.lock() {

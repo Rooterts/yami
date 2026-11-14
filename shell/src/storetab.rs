@@ -94,8 +94,8 @@ pub fn tab(ui: &mut Ui, st: &State, b: R) {
         }
     }
     y = title(ui, b.x, y + 4, b.w, "своё в магазин");
-    ui.wrap(PX, R::new(b.x, y, b.w - 180, 40), "сделал тему, шаблон, модуль бара или программу? пришли pull request в yami-store: после проверки работа появится здесь у всех", t.text_dim, 2);
-    ui.button(R::new(b.right() - 170, y + 6, 170, 28), "как прислать", "about", Tone::Plain, false, true, Act::StoreLink(crate::store::REPO.to_string()));
+    let h = ui.wrap(PX, R::new(b.x, y, b.w, 80), "сделал тему, шаблон, модуль бара или программу? пришли pull request в yami-store: после проверки работа появится здесь у всех", t.text_dim, 4);
+    ui.button(R::new(b.x, y + h + 8, 200, 28), "как прислать", "about", Tone::Plain, false, true, Act::StoreLink(crate::store::REPO.to_string()));
 }
 
 fn short_signer(s: &str) -> String {
