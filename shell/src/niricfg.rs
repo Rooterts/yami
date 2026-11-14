@@ -191,6 +191,9 @@ pub(crate) const OTHERS: &[(&str, &str)] = &[
     ("fnott", "notif"),
     ("swaybg", "wall"),
     ("swww-daemon", "wall"),
+    ("swww", "wall"),
+    ("hyprpaper", "wall"),
+    ("mpvpaper", "wall"),
     ("swayidle", "idle"),
     ("hypridle", "idle"),
 ];

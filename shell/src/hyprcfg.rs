@@ -1051,6 +1051,7 @@ mod tests {
     #[test]
     fn other_programs_in_the_config() {
         assert_eq!(started("exec-once = waybar -c x").as_deref(), Some("waybar"));
+        assert_eq!(started("exec-once = hyprpaper").as_deref(), Some("hyprpaper"));
         assert_eq!(started(r#"    hl.exec_cmd("/usr/bin/mako")"#).as_deref(), Some("mako"));
         assert_eq!(started(r#"-- hl.exec_cmd("waybar")"#), None);
         assert_eq!(started("bind = SUPER, Q, exec, kitty"), None);
