@@ -31,6 +31,15 @@ if ((!FORCE && !ONLY_MODULES)) && command -v niri >/dev/null && [[ -n ${NIRI_SOC
     exit 3
   fi
 fi
+# the same under Hyprland: its class and fullscreen mode 2 (fullscreen; 1 = maximized)
+if ((!FORCE && !ONLY_MODULES)) && [[ -n ${HYPRLAND_INSTANCE_SIGNATURE:-} ]] && command -v hyprctl >/dev/null; then
+  focus="$(hyprctl -j activewindow 2>/dev/null || true)"
+  if grep -qiE '"class": *"(steam_app_[0-9]+|gamescope|org\.vinegarhq\.Sober|[^"]*\.exe)"' <<<"$focus" ||
+    grep -q '"fullscreen": *2' <<<"$focus"; then
+    echo "deploy: a game / fullscreen window has focus, not restarting the shell (use --force)" >&2
+    exit 3
+  fi
+fi
 
 # a copy next to the target, then a rename: a running program keeps its old file, a full disk
 # leaves the old binary in place instead of a cut one
@@ -90,6 +99,9 @@ if "$BIN" msg ping >/dev/null 2>&1; then
 fi
 if ((!started)) && [[ -n ${NIRI_SOCKET:-} ]]; then
   niri msg action spawn-sh -- "until $BIN; do sleep 1; done"
+  up && started=1
+elif ((!started)) && [[ -n ${HYPRLAND_INSTANCE_SIGNATURE:-} ]]; then
+  hyprctl dispatch "hl.dsp.exec_cmd(\"until '$BIN'; do sleep 1; done\")" | grep -qx ok || hyprctl dispatch exec "until '$BIN'; do sleep 1; done" >/dev/null
   up && started=1
 fi
 # after the shell: the old one held the polkit agent's place until it was replaced. A running service
