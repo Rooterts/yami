@@ -144,6 +144,8 @@ pub enum Act {
     BtScan,
     /// забыть сопряжённое устройство (#36)
     BtForget(String),
+    /// настройки → службы: забыть глобальные клавиши приложения (agents.rs)
+    KeysForget(String),
     /// настройки → bluetooth: все устройства (#36)
     BtSettings,
     /// телефон (phone.rs): кнопка с командой (ring, clip, send, accept…)

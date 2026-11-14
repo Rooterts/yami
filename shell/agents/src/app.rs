@@ -235,9 +235,7 @@ pub fn run(look: Look, cfg: crate::cfg::Cfg, lock: Option<std::fs::File>) -> i32
     if app.cfg.polkit {
         polkit::spawn(tx.clone());
     }
-    if app.cfg.screencast {
-        screencast::serve(tx.clone());
-    }
+    screencast::serve(tx.clone(), app.cfg.screencast, app.cfg.shortcuts);
     app.automount_sync();
     {
         let tx = tx.clone();
@@ -280,10 +278,14 @@ impl App {
         self.try_reload();
     }
 
-    /// перейти на новый бинарь, как только нет ни запросов, ни показа экрана
+    /// перейти на новый бинарь, как только нет ни запросов, ни показа экрана. Глобальные клавиши не
+    /// ждут: их сеансы переезжают в новый процесс (shortcuts::keep)
     fn try_reload(&mut self) {
         if self.reload_wanted && self.auth.is_empty() && self.pick.is_none() && crate::reload::BUSY.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+            crate::shortcuts::keep(true);
             crate::reload::exec_self();
+            // exec не вышел: работаем дальше этим процессом
+            crate::shortcuts::keep(false);
         }
     }
 

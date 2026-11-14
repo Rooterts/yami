@@ -1,10 +1,11 @@
 // yami-agents — службы рабочего стола одним фоновым процессом: окно пароля polkit и зашифрованных
-// дисков, окно «что показать» и бэкенд показа экрана, автоподключение флешек и телефонов. Каждая
-// часть выключается отдельно (agents.json). От шелла yami не зависит. Показ экрана нужен niri.
+// дисков, окно «что показать» и бэкенд показа экрана, глобальные клавиши приложений (рация Discord),
+// автоподключение флешек и телефонов. Каждая часть выключается отдельно (agents.json). От шелла yami
+// не зависит. Показ экрана нужен niri, глобальные клавиши — niri и Hyprland.
 //
 //   yami-agents                         запустить (второй экземпляр сразу выходит)
 //   yami-agents status                  что включено и кто сейчас делает работу
-//   yami-agents enable|disable ЧАСТЬ    polkit screencast automount automount-open
+//   yami-agents enable|disable ЧАСТЬ    polkit screencast shortcuts automount automount-open
 //   yami-agents --reload                перечитать настройки и перейти на новый бинарь
 //   yami-agents shot [-o ПАПКА]         окна в PNG без Wayland
 
@@ -12,19 +13,21 @@ mod setup;
 mod app;
 mod automount;
 mod cfg;
+mod hyprland;
 mod i18n;
 mod notify;
 mod polkit;
 mod reload;
 mod screen;
 mod screencast;
+mod shortcuts;
 
 use std::path::PathBuf;
 use yami_px::{font, gfx, icons, look, paths};
 
 const HELP: &str = "yami-agents                       run (a second instance exits)
 yami-agents status                what is on, who does the job now
-yami-agents enable|disable PART   polkit screencast automount automount-open
+yami-agents enable|disable PART   polkit screencast shortcuts automount automount-open
 yami-agents --reload              reread the settings, move to a new binary
 yami-agents install|uninstall|deps
 yami-agents shot [-o DIR] [--lang en]
@@ -60,7 +63,7 @@ fn main() {
 fn switch(on: bool, part: Option<&str>) -> i32 {
     let mut c = cfg::Cfg::load();
     let Some(slot) = part.and_then(|p| c.slot(p)) else {
-        eprintln!("yami-agents: polkit, screencast, automount or automount-open");
+        eprintln!("yami-agents: polkit, screencast, shortcuts, automount or automount-open");
         return 2;
     };
     *slot = on;
@@ -83,7 +86,13 @@ fn status() -> i32 {
     let me = if running.is_some() { "yami-agents is running" } else { "yami-agents is not running" };
     line("polkit", c.polkit, me.into());
     let portal = zbus::blocking::Connection::session().ok().and_then(|b| owner(&b, screencast::NAME));
-    line("screencast", c.screencast, portal.map_or("no portal backend on the bus".to_string(), |o| format!("portal backend {o}")));
+    line("screencast", c.screencast, portal.clone().map_or("no portal backend on the bus".to_string(), |o| format!("portal backend {o}")));
+    let keys = match shortcuts::source() {
+        Some(shortcuts::Src::Niri) => "keys from niri's keyboard monitor",
+        Some(shortcuts::Src::Hypr) => "keys bound in Hyprland",
+        None => "not under this compositor (niri and Hyprland only)",
+    };
+    line("shortcuts", c.shortcuts, if portal.is_some() { format!("{keys}; allowed apps in ~/.config/yami/shortcuts.json") } else { keys.to_string() });
     line("automount", c.automount, me.into());
     line("open mounted", c.automount_open, String::new());
     0

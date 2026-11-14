@@ -12,8 +12,9 @@ use zbus::zvariant::{ObjectPath, OwnedObjectPath, OwnedValue, Value};
 
 pub static CONN: OnceLock<Connection> = OnceLock::new();
 
-/// имя бэкенда на шине (config/portal/yami-agents.portal)
+/// имя бэкенда на шине (config/yami-agents.portal) и путь его объектов
 pub const NAME: &str = "org.freedesktop.impl.portal.desktop.yamiagents";
+pub const PATH: &str = "/org/freedesktop/portal/desktop";
 
 const MUTTER: &str = "org.gnome.Mutter.ScreenCast";
 
@@ -36,15 +37,25 @@ pub struct ScreenCast {
     tx: Mutex<Sender<Msg>>,
 }
 
-/// занять имя бэкенда на шине сеанса; не вышло — показ экрана достанется другому порталу
-pub fn serve(tx: Sender<Msg>) {
+/// занять имя бэкенда на шине сеанса; не вышло — показ экрана и клавиши достанутся другому порталу.
+/// cast — показ экрана, keys — глобальные клавиши (shortcuts.rs: на том же имени и пути, только у niri
+/// и Hyprland); ни того ни другого — имя не занимаем
+pub fn serve(tx: Sender<Msg>, cast: bool, keys: bool) {
+    let keys = keys && crate::shortcuts::source().is_some();
+    if !cast && !keys {
+        return;
+    }
     std::thread::spawn(move || {
         let built = zbus::blocking::connection::Builder::session()
-            .and_then(|b| b.serve_at("/org/freedesktop/portal/desktop", ScreenCast { sessions: Arc::new(Mutex::new(HashMap::new())), tx: Mutex::new(tx) }))
+            .and_then(|b| if cast { b.serve_at(PATH, ScreenCast { sessions: Arc::new(Mutex::new(HashMap::new())), tx: Mutex::new(tx) }) } else { Ok(b) })
+            .and_then(|b| if keys { b.serve_at(PATH, crate::shortcuts::backend()) } else { Ok(b) })
             .and_then(|b| b.name(NAME))
             .and_then(|b| b.build());
         match built {
             Ok(c) => {
+                if keys {
+                    crate::shortcuts::start(c.inner());
+                }
                 let _ = CONN.set(c);
             }
             Err(e) => eprintln!("yami-agents: {NAME}: {e}"),

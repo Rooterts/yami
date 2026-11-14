@@ -1,6 +1,8 @@
 // Français. Keys are the English reference labels; a label missing here shows in English.
 #[rustfmt::skip]
 const FR: &[(&str, &str)] = &[
+    ("{}: a key for every window", "{} : une touche pour toutes les fenêtres"),
+    ("allow", "autoriser"),
     ("camera connected: {}", "appareil photo connecté : {}"),
     ("cancel", "annuler"),
     ("checking…", "vérification…"),

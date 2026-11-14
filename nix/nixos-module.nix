@@ -103,8 +103,9 @@ in
         networking.networkmanager.enable = lib.mkDefault true;
         hardware.bluetooth.enable = lib.mkDefault true;
 
-        # FileChooser from yami-files, ScreenCast from yami-agents, the rest from GNOME's and GTK's portals; the
-        # shell rewrites ~/.config/xdg-desktop-portal/niri-portals.conf (settings → services)
+        # FileChooser from yami-files, ScreenCast and GlobalShortcuts (an app's own keys, such as Discord's
+        # push-to-talk) from yami-agents, the rest from GNOME's and GTK's portals; the shell rewrites
+        # ~/.config/xdg-desktop-portal/niri-portals.conf (settings → services)
         xdg.portal = {
           enable = true;
           extraPortals = [
@@ -128,6 +129,7 @@ in
               "yami-agents"
               "gnome"
             ];
+            "org.freedesktop.impl.portal.GlobalShortcuts" = lib.mkDefault [ "yami-agents" ];
           };
         };
         # «show in folder» (org.freedesktop.FileManager1) starts yami-files

@@ -485,8 +485,16 @@ passes extra mpv options. The look (palette, language, font) is the viewer's (`f
 |---|---|---|
 | `polkit` | `true` | the polkit password window; off: another agent |
 | `screencast` | `true` | the screen-share picker and portal backend (niri); off: GNOME's window |
+| `shortcuts` | `true` | apps' global keys (the GlobalShortcuts portal): a key an app sets in its own settings, such as Discord's push-to-talk, works in every window under niri and Hyprland; off: the compositor's portal |
 | `automount` | `true` | drives, memory cards, discs, phones (Android file transfer), cameras and iPhones mount by themselves when plugged in |
 | `automountOpen` | `false` | open what was mounted at once; off: a notification with «open» |
+
+Global keys: the key is the one the app asks for (change it in the app's settings, Discord: «Push to
+Talk»). The first time an app asks, a notification waits for «allow»; the apps you allowed and their
+keys are kept in `~/.config/yami/shortcuts.json`, and a new key of an allowed app needs no new
+question. Settings → services lists them, «forget» takes an app's keys away at once. The key still
+reaches the window in focus, works in any keyboard layout and does nothing while the screen is locked.
+An update of yami-agents keeps the keys working: the app needs no restart.
 
 ## yami-connect
 

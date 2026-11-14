@@ -1,0 +1,511 @@
+// Бэкенд xdg-desktop-portal: org.freedesktop.impl.portal.GlobalShortcuts — глобальные клавиши
+// приложений (рация в Discord, запись в OBS). Клавишу выбирает само приложение в своих настройках
+// (preferred_trigger: «z», «ALT+F13»); сменить её — там же, здесь ничего не правится. Слушаем:
+// - niri: его org.freedesktop.a11y.KeyboardMonitor (WatchKeyboard: клавиша доходит до окна как обычно),
+//   и только пока что-то привязано;
+// - Hyprland: hyprland.rs (его протокол глобальных клавиш и привязка на лету, тоже без перехвата);
+// - другие композиторы: интерфейс не берём (screencast::serve), клавиши остаются их порталу.
+// Новое приложение разрешает человек кнопкой в уведомлении; разрешённое — ~/.config/yami/shortcuts.json
+// ({"приложение": {"id": "ALT+z"}}): новую клавишу уже разрешённого приложения не спрашиваем, забыть
+// приложение — настройки шелла → службы. Под замком нажатия не передаются. `--reload` сеансы не рвёт:
+// перед exec они ложатся в $XDG_RUNTIME_DIR/yami-agents.keys.json (keep), новый процесс поднимает их
+// снова (restore) — приложению не нужно перезапускаться после обновления.
+
+use futures_util::StreamExt;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashMap};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, OnceLock};
+use zbus::zvariant::{ObjectPath, OwnedValue, Value};
+
+use crate::screencast::PATH;
+const IFACE: &str = "org.freedesktop.impl.portal.GlobalShortcuts";
+const A11Y: &str = "org.freedesktop.a11y.Manager";
+const A11Y_PATH: &str = "/org/freedesktop/a11y/Manager";
+const KBMON: &str = "org.freedesktop.a11y.KeyboardMonitor";
+/// Shift, Control, Alt (Mod1), Super (Mod4): Caps и NumLock не в счёт
+pub const MODS: u32 = 1 | 4 | 8 | 64;
+
+/// откуда приходят нажатия
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Src {
+    Niri,
+    Hypr,
+}
+
+/// у какого композитора клавиши умеем; None — интерфейс не берём
+pub fn source() -> Option<Src> {
+    let set = |k: &str| std::env::var_os(k).is_some_and(|v| !v.is_empty());
+    if set("HYPRLAND_INSTANCE_SIGNATURE") {
+        Some(Src::Hypr)
+    } else if set("NIRI_SOCKET") {
+        Some(Src::Niri)
+    } else {
+        None
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Bound {
+    session: String,
+    id: String,
+    /// номер привязки, свой у каждой за весь вход (Hyprland знает её как yami-agents:N)
+    pub n: u32,
+    /// evdev-код клавиши: раскладка (русская) не мешает
+    pub code: u32,
+    pub mods: u32,
+    desc: String,
+    trigger: String,
+    #[serde(skip)]
+    down: bool,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+pub struct St {
+    /// сеанс портала → приложение
+    apps: HashMap<String, String>,
+    binds: Vec<Bound>,
+    /// следующий номер привязки
+    next: u32,
+    #[serde(skip)]
+    watching: bool,
+}
+
+pub type Shared = Arc<Mutex<St>>;
+
+static STATE: OnceLock<Shared> = OnceLock::new();
+static HYPR: OnceLock<crate::hyprland::Poke> = OnceLock::new();
+
+fn shared() -> Shared {
+    STATE.get_or_init(Default::default).clone()
+}
+
+pub struct Shortcuts {
+    st: Shared,
+}
+
+/// объект интерфейса для сервера портала (screencast::serve)
+pub fn backend() -> Shortcuts {
+    Shortcuts { st: shared() }
+}
+
+/// имя бэкенда занято: слушать клавиши своего композитора, поднять сеансы прошлого процесса
+pub fn start(conn: &zbus::Connection) {
+    let st = shared();
+    match source() {
+        Some(Src::Niri) => conn.executor().spawn(listen(conn.clone(), st.clone()), "keys").detach(),
+        Some(Src::Hypr) => {
+            let _ = HYPR.set(crate::hyprland::start(conn.clone(), st.clone()));
+        }
+        None => return,
+    }
+    let c = conn.clone();
+    conn.executor().spawn(async move { restore(&c, &st).await }, "keys-restore").detach();
+}
+
+/// «ALT+z», «CTRL+SHIFT+F1», «z» (имена клавиш — как у xkb) → (код evdev, модификаторы)
+pub fn parse(trigger: &str) -> Option<(u32, u32)> {
+    let mut mods = 0;
+    let mut code = None;
+    for p in trigger.split('+').map(str::trim).filter(|p| !p.is_empty()) {
+        match p.to_ascii_uppercase().as_str() {
+            "CTRL" | "CONTROL" => mods |= 4,
+            "ALT" => mods |= 8,
+            "SHIFT" => mods |= 1,
+            "LOGO" | "SUPER" | "META" => mods |= 64,
+            "NUM" => {}
+            _ => code = Some(key_code(p)?),
+        }
+    }
+    Some((code?, mods))
+}
+
+fn key_code(k: &str) -> Option<u32> {
+    const ROW: &[(&str, u32)] = &[
+        ("q", 16), ("w", 17), ("e", 18), ("r", 19), ("t", 20), ("y", 21), ("u", 22), ("i", 23), ("o", 24), ("p", 25),
+        ("a", 30), ("s", 31), ("d", 32), ("f", 33), ("g", 34), ("h", 35), ("j", 36), ("k", 37), ("l", 38),
+        ("z", 44), ("x", 45), ("c", 46), ("v", 47), ("b", 48), ("n", 49), ("m", 50),
+        ("1", 2), ("2", 3), ("3", 4), ("4", 5), ("5", 6), ("6", 7), ("7", 8), ("8", 9), ("9", 10), ("0", 11),
+        ("space", 57), ("tab", 15), ("return", 28), ("enter", 28), ("escape", 1), ("backspace", 14), ("grave", 41), ("minus", 12), ("equal", 13),
+        ("bracketleft", 26), ("bracketright", 27), ("backslash", 43), ("semicolon", 39), ("apostrophe", 40), ("less", 86),
+        ("comma", 51), ("period", 52), ("slash", 53), ("caps_lock", 58), ("num_lock", 69), ("insert", 110), ("delete", 111),
+        ("home", 102), ("end", 107), ("prior", 104), ("page_up", 104), ("next", 109), ("page_down", 109),
+        ("up", 103), ("down", 108), ("left", 105), ("right", 106), ("pause", 119), ("print", 99), ("sys_req", 99), ("scroll_lock", 70), ("menu", 127),
+        ("control_l", 29), ("control_r", 97), ("shift_l", 42), ("shift_r", 54), ("alt_l", 56), ("alt_r", 100), ("super_l", 125), ("super_r", 126),
+        ("kp_0", 82), ("kp_1", 79), ("kp_2", 80), ("kp_3", 81), ("kp_4", 75), ("kp_5", 76), ("kp_6", 77), ("kp_7", 71), ("kp_8", 72), ("kp_9", 73),
+        ("kp_decimal", 83), ("kp_add", 78), ("kp_subtract", 74), ("kp_multiply", 55), ("kp_divide", 98), ("kp_enter", 96),
+        ("f11", 87), ("f12", 88),
+    ];
+    let l = k.to_ascii_lowercase();
+    if let Some(n) = l.strip_prefix('f').and_then(|n| n.parse::<u32>().ok()) {
+        return match n {
+            1..=10 => Some(58 + n),
+            13..=24 => Some(170 + n),
+            _ => ROW.iter().find(|r| r.0 == l).map(|r| r.1),
+        };
+    }
+    ROW.iter().find(|r| r.0 == l).map(|r| r.1)
+}
+
+/// «ALT+z» → «Alt+Z»: как клавишу пишут люди
+pub fn pretty(trigger: &str) -> String {
+    trigger.split('+').map(str::trim).filter(|p| !p.is_empty()).map(|p| match p.to_ascii_uppercase().as_str() {
+        "CTRL" | "CONTROL" => "Ctrl".to_string(),
+        "ALT" => "Alt".to_string(),
+        "SHIFT" => "Shift".to_string(),
+        "LOGO" | "SUPER" | "META" => "Super".to_string(),
+        _ if p.chars().count() == 1 => p.to_uppercase(),
+        _ => p.to_string(),
+    }).collect::<Vec<_>>().join("+")
+}
+
+fn file() -> PathBuf {
+    yami_px::paths::config_dir().join("yami/shortcuts.json")
+}
+
+type Allowed = BTreeMap<String, BTreeMap<String, String>>;
+
+fn allowed() -> Allowed {
+    std::fs::read_to_string(file()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+}
+
+fn ov(v: Value) -> Option<OwnedValue> {
+    OwnedValue::try_from(v).ok()
+}
+
+/// кто просит: app_id портала, у программ без него — имя исполняемого файла отправителя
+/// (сеанс портала: …/session/1_75/токен → :1.75)
+async fn app_name(conn: &zbus::Connection, app_id: &str, session: &str) -> String {
+    if !app_id.is_empty() {
+        return app_id.to_string();
+    }
+    let sender = session.split('/').rev().nth(1).map(|s| format!(":{}", s.replace('_', "."))).unwrap_or_default();
+    let pid = async {
+        let p = zbus::fdo::DBusProxy::new(conn).await.ok()?;
+        p.get_connection_unix_process_id(zbus::names::BusName::try_from(sender.as_str()).ok()?).await.ok()
+    }
+    .await;
+    pid.and_then(|p| std::fs::read_link(format!("/proc/{p}/exe")).ok()).and_then(|e| e.file_name().map(|n| n.to_string_lossy().to_string())).unwrap_or_else(|| "?".into())
+}
+
+// ── источники нажатий ────────────────────────────────────────────────────────
+
+/// привязки поменялись: niri — слушать клавиатуру, только пока есть что; Hyprland — его привязки
+async fn changed(conn: &zbus::Connection, st: &Shared) {
+    match source() {
+        Some(Src::Niri) => sync_watch(conn, st).await,
+        Some(Src::Hypr) => {
+            if let Some(p) = HYPR.get() {
+                p.poke();
+            }
+        }
+        None => {}
+    }
+}
+
+async fn sync_watch(conn: &zbus::Connection, st: &Shared) {
+    let want = {
+        let mut s = st.lock().unwrap();
+        let want = !s.binds.is_empty();
+        if want == s.watching {
+            return;
+        }
+        s.watching = want;
+        want
+    };
+    let m = if want { "WatchKeyboard" } else { "UnwatchKeyboard" };
+    if let Err(e) = conn.call_method(Some(A11Y), A11Y_PATH, Some(KBMON), m, &()).await {
+        eprintln!("yami-agents: {m}: {e}");
+    }
+}
+
+/// клавиша нажата (pressed) или отпущена: каким сеансам что послать. hit — какие привязки она задевает.
+/// Отпускание доходит до каждой нажатой; нажатие под замком — ни до какой
+fn edges(st: &Shared, pressed: bool, hit: impl Fn(&Bound) -> bool) -> Vec<(String, String, &'static str)> {
+    let mut out = vec![];
+    let mut s = st.lock().unwrap();
+    let mut locked = None;
+    for b in s.binds.iter_mut().filter(|b| hit(b)) {
+        if !pressed && b.down {
+            b.down = false;
+            out.push((b.session.clone(), b.id.clone(), "Deactivated"));
+        } else if pressed && !b.down && !*locked.get_or_insert_with(crate::automount::session_locked) {
+            b.down = true;
+            out.push((b.session.clone(), b.id.clone(), "Activated"));
+        }
+    }
+    out
+}
+
+async fn emit(conn: &zbus::Connection, fire: Vec<(String, String, &'static str)>) {
+    let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+    for (sess, id, sig) in fire {
+        let Ok(p) = ObjectPath::try_from(sess.as_str()) else { continue };
+        let _ = conn.emit_signal(None::<zbus::names::BusName>, PATH, IFACE, sig, &(p, id.as_str(), ms, HashMap::<&str, Value>::new())).await;
+    }
+}
+
+/// niri: KeyEvent его монитора клавиатуры → Activated / Deactivated сеансам с этой клавишей
+async fn listen(conn: zbus::Connection, st: Shared) {
+    let Ok(rule) = zbus::MatchRule::builder().msg_type(zbus::message::Type::Signal).interface(KBMON).and_then(|b| b.member("KeyEvent")).map(|b| b.build()) else { return };
+    let Ok(mut stream) = zbus::MessageStream::for_match_rule(rule, &conn, Some(64)).await else { return };
+    while let Some(Ok(m)) = stream.next().await {
+        let Ok((released, state, _sym, _ch, code)) = m.body().deserialize::<(bool, u32, u32, u32, u16)>() else { continue };
+        let code = u32::from(code).saturating_sub(8);
+        let fire = edges(&st, !released, |b| b.code == code && (released || state & MODS == b.mods));
+        emit(&conn, fire).await;
+    }
+}
+
+/// Hyprland: ярлык привязки n нажат или отпущен (нить hyprland.rs)
+pub fn hyprland_hit(conn: &zbus::Connection, st: &Shared, n: u32, pressed: bool) {
+    let fire = edges(st, pressed, |b| b.n == n);
+    if !fire.is_empty() {
+        zbus::block_on(emit(conn, fire));
+    }
+}
+
+/// для Hyprland: (номер, код evdev, модификаторы, подпись «приложение: что делает»)
+pub fn wanted(st: &Shared) -> Vec<(u32, u32, u32, String)> {
+    let s = st.lock().unwrap();
+    s.binds.iter().map(|b| {
+        let app = s.apps.get(&b.session).map(String::as_str).unwrap_or("?");
+        (b.n, b.code, b.mods, format!("{app}: {}", if b.desc.is_empty() { &b.id } else { &b.desc }))
+    }).collect()
+}
+
+// ── переезд при --reload ─────────────────────────────────────────────────────
+
+fn kept() -> Option<PathBuf> {
+    Some(PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?).join("yami-agents.keys.json"))
+}
+
+/// перед exec нового бинаря (true): сеансы и привязки — в файл для него; exec не вышел (false) — файл убрать
+pub fn keep(on: bool) {
+    let Some(p) = kept() else { return };
+    if !on {
+        let _ = std::fs::remove_file(p);
+        return;
+    }
+    let Some(st) = STATE.get() else { return };
+    let s = st.lock().unwrap();
+    if s.apps.is_empty() {
+        return;
+    }
+    if let Ok(t) = serde_json::to_string(&*s) {
+        let _ = yami_px::paths::write_atomic(&p, &t);
+    }
+}
+
+/// сеанс ещё открыт у самого портала (приложение не закрылось, пока процесс менялся). Портал не
+/// запущен — сеанса нет: не будим его ради вопроса
+async fn frontend_has(conn: &zbus::Connection, sess: &str) -> bool {
+    let p = async {
+        zbus::proxy::Builder::<zbus::Proxy>::new(conn)
+            .destination("org.freedesktop.portal.Desktop")?
+            .path(sess)?
+            .interface("org.freedesktop.DBus.Properties")?
+            .cache_properties(zbus::proxy::CacheProperties::No)
+            .build()
+            .await
+    };
+    let Ok(p) = p.await else { return false };
+    p.call_with_flags::<_, _, OwnedValue>("Get", zbus::proxy::MethodFlags::NoAutoStart.into(), &("org.freedesktop.portal.Session", "version")).await.is_ok()
+}
+
+/// сеансы прошлого процесса (keep): живые у портала и всё ещё разрешённые — снова наши
+async fn restore(conn: &zbus::Connection, st: &Shared) {
+    let Some(p) = kept() else { return };
+    let Ok(t) = std::fs::read_to_string(&p) else { return };
+    let _ = std::fs::remove_file(&p);
+    let Ok(old) = serde_json::from_str::<St>(&t) else { return };
+    let ok = allowed();
+    let mut alive = HashMap::new();
+    for (sess, app) in old.apps {
+        if !frontend_has(conn, &sess).await {
+            continue;
+        }
+        if conn.object_server().at(sess.as_str(), KSession { st: st.clone(), key: sess.clone() }).await.unwrap_or(false) {
+            alive.insert(sess, app);
+        }
+    }
+    {
+        let mut s = st.lock().unwrap();
+        s.next = s.next.max(old.next);
+        // разрешение забрали (настройки → службы) — клавишу не возвращаем; приложение спросит снова
+        let keep = |b: &Bound| alive.get(&b.session).and_then(|app| ok.get(app)).and_then(|m| m.get(&b.id)) == Some(&b.trigger);
+        let back: Vec<Bound> = old.binds.into_iter().filter(keep).collect();
+        s.binds.extend(back);
+        s.apps.extend(alive);
+    }
+    changed(conn, st).await;
+}
+
+// ── интерфейсы портала ───────────────────────────────────────────────────────
+
+struct KSession {
+    st: Shared,
+    key: String,
+}
+
+#[zbus::interface(name = "org.freedesktop.impl.portal.Session")]
+impl KSession {
+    async fn close(&self, #[zbus(object_server)] server: &zbus::ObjectServer, #[zbus(connection)] conn: &zbus::Connection) {
+        {
+            let mut s = self.st.lock().unwrap();
+            s.binds.retain(|b| b.session != self.key);
+            s.apps.remove(&self.key);
+        }
+        changed(conn, &self.st).await;
+        let _ = server.remove::<KSession, _>(self.key.as_str()).await;
+    }
+
+    #[zbus(property, name = "version")]
+    fn version(&self) -> u32 {
+        1
+    }
+}
+
+fn listing(st: &St, session: &str) -> Vec<(String, HashMap<String, OwnedValue>)> {
+    st.binds.iter().filter(|b| b.session == session).map(|b| {
+        let mut m = HashMap::new();
+        for (k, v) in [("description", b.desc.clone()), ("trigger_description", pretty(&b.trigger))] {
+            if let Some(v) = ov(Value::from(v)) {
+                m.insert(k.to_string(), v);
+            }
+        }
+        (b.id.clone(), m)
+    }).collect()
+}
+
+fn save_allowed(ok: &Allowed) {
+    let _ = yami_px::paths::write_atomic(&file(), &(serde_json::to_string_pretty(ok).unwrap_or_default() + "\n"));
+}
+
+#[zbus::interface(name = "org.freedesktop.impl.portal.GlobalShortcuts")]
+impl Shortcuts {
+    async fn create_session(&self, _handle: ObjectPath<'_>, session_handle: ObjectPath<'_>, app_id: &str, _options: HashMap<String, OwnedValue>, #[zbus(object_server)] server: &zbus::ObjectServer, #[zbus(connection)] conn: &zbus::Connection) -> (u32, HashMap<String, OwnedValue>) {
+        let key = session_handle.to_string();
+        let app = app_name(conn, app_id, &key).await;
+        self.st.lock().unwrap().apps.insert(key.clone(), app);
+        if server.at(key.as_str(), KSession { st: self.st.clone(), key: key.clone() }).await.is_err() {
+            self.st.lock().unwrap().apps.remove(&key);
+            return (2, HashMap::new());
+        }
+        let mut r = HashMap::new();
+        if let Some(v) = ov(Value::from(key)) {
+            r.insert("session_handle".to_string(), v);
+        }
+        (0, r)
+    }
+
+    async fn bind_shortcuts(&self, _handle: ObjectPath<'_>, session_handle: ObjectPath<'_>, shortcuts: Vec<(String, HashMap<String, OwnedValue>)>, _parent_window: &str, _options: HashMap<String, OwnedValue>, #[zbus(connection)] conn: &zbus::Connection) -> (u32, HashMap<String, OwnedValue>) {
+        let key = session_handle.to_string();
+        let Some(app) = self.st.lock().unwrap().apps.get(&key).cloned() else { return (2, HashMap::new()) };
+        let text = |m: &HashMap<String, OwnedValue>, k: &str| m.get(k).and_then(|v| String::try_from(v.try_clone().ok()?).ok()).unwrap_or_default();
+        // (id, описание, клавиша как просили, разобранная)
+        let want: Vec<(String, String, String, Option<(u32, u32)>)> = shortcuts.iter().map(|(id, m)| {
+            let tr = text(m, "preferred_trigger");
+            (id.clone(), text(m, "description"), tr.clone(), parse(&tr))
+        }).collect();
+        let mut ok = allowed();
+        let known = ok.get(&app).cloned().unwrap_or_default();
+        let new: Vec<&(String, String, String, Option<(u32, u32)>)> = want.iter().filter(|w| w.3.is_some() && known.get(&w.0) != Some(&w.2)).collect();
+        // приложение уже разрешали: смена клавиши в его настройках не спрашивает снова
+        if !new.is_empty() && known.is_empty() {
+            let body = new.iter().map(|w| format!("{} — {}", if w.1.is_empty() { &w.0 } else { &w.1 }, pretty(&w.2))).collect::<Vec<_>>().join("\n");
+            let summary = crate::tf!("{}: клавиша для всех окон", "{}: a key for every window", "{}: uma tecla para todas as janelas", app);
+            let allow = crate::tf!("разрешить", "allow", "permitir");
+            let yes = blocking::unblock(move || crate::notify::send_ex(&summary, &body, "input-keyboard", Some(&allow), 120, 0)).await;
+            if !yes {
+                return (1, HashMap::new());
+            }
+        }
+        if !new.is_empty() {
+            let e = ok.entry(app.clone()).or_default();
+            for w in &new {
+                e.insert(w.0.clone(), w.2.clone());
+            }
+            save_allowed(&ok);
+        }
+        let out = {
+            let mut s = self.st.lock().unwrap();
+            s.binds.retain(|b| b.session != key);
+            for (id, desc, tr, p) in &want {
+                if let Some((code, mods)) = p {
+                    s.next += 1;
+                    let n = s.next;
+                    s.binds.push(Bound { session: key.clone(), id: id.clone(), n, code: *code, mods: *mods, desc: desc.clone(), trigger: tr.clone(), down: false });
+                }
+            }
+            // клавишу, которую не разобрали, приложение увидит без trigger_description
+            let mut out = listing(&s, &key);
+            for (id, desc, _, p) in &want {
+                if p.is_none() {
+                    let mut m = HashMap::new();
+                    if let Some(v) = ov(Value::from(desc.as_str())) {
+                        m.insert("description".to_string(), v);
+                    }
+                    out.push((id.clone(), m));
+                }
+            }
+            out
+        };
+        changed(conn, &self.st).await;
+        let mut r = HashMap::new();
+        if let Some(v) = ov(Value::from(out)) {
+            r.insert("shortcuts".to_string(), v);
+        }
+        (0, r)
+    }
+
+    async fn list_shortcuts(&self, _handle: ObjectPath<'_>, session_handle: ObjectPath<'_>) -> (u32, HashMap<String, OwnedValue>) {
+        let out = listing(&self.st.lock().unwrap(), session_handle.as_str());
+        let mut r = HashMap::new();
+        if let Some(v) = ov(Value::from(out)) {
+            r.insert("shortcuts".to_string(), v);
+        }
+        (0, r)
+    }
+
+    #[zbus(property, name = "version")]
+    fn version(&self) -> u32 {
+        1
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn triggers() {
+        assert_eq!(super::parse("z"), Some((44, 0)));
+        assert_eq!(super::parse("ALT+z"), Some((44, 8)));
+        assert_eq!(super::parse("CTRL+SHIFT+F1"), Some((59, 5)));
+        assert_eq!(super::parse("LOGO+F13"), Some((183, 64)));
+        assert_eq!(super::parse("KP_Add"), Some((78, 0)));
+        assert_eq!(super::parse("ALT+"), None);
+        assert_eq!(super::parse("ALT+nosuchkey"), None);
+    }
+
+    #[test]
+    fn pretty() {
+        assert_eq!(super::pretty("z"), "Z");
+        assert_eq!(super::pretty("CTRL+SHIFT+F1"), "Ctrl+Shift+F1");
+        assert_eq!(super::pretty("LOGO+space"), "Super+space");
+    }
+
+    #[test]
+    fn press_release_and_lock() {
+        let st: super::Shared = Default::default();
+        st.lock().unwrap().binds.push(super::Bound { session: "/s/1".into(), id: "ptt".into(), n: 1, code: 44, mods: 8, desc: String::new(), trigger: "ALT+z".into(), down: false });
+        // отпускание без нажатия — ничего
+        assert!(super::edges(&st, false, |b| b.code == 44).is_empty());
+        let on = super::edges(&st, true, |b| b.n == 1);
+        assert_eq!(on.len(), 1);
+        assert_eq!(on[0].2, "Activated");
+        // повтор нажатия (автоповтор) — не второй раз
+        assert!(super::edges(&st, true, |b| b.n == 1).is_empty());
+        let off = super::edges(&st, false, |b| b.n == 1);
+        assert_eq!(off[0].2, "Deactivated");
+    }
+}

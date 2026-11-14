@@ -1,6 +1,8 @@
 // Українська. Keys are the English reference labels; a label missing here shows in English.
 #[rustfmt::skip]
 const UK: &[(&str, &str)] = &[
+    ("{}: a key for every window", "{}: клавіша для всіх вікон"),
+    ("allow", "дозволити"),
     ("camera connected: {}", "камеру під'єднано: {}"),
     ("cancel", "скасувати"),
     ("checking…", "перевіряю…"),

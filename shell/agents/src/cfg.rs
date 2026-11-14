@@ -13,6 +13,8 @@ pub struct Cfg {
     pub polkit: bool,
     /// окно «что показать» и бэкенд показа экрана (нужен niri)
     pub screencast: bool,
+    /// глобальные клавиши приложений (рация Discord): портал GlobalShortcuts под niri и Hyprland
+    pub shortcuts: bool,
     /// флешки, диски, телефоны и камеры подключаются сами
     pub automount: bool,
     /// подключённое сразу открывать в файлах, а не показывать уведомление
@@ -21,7 +23,7 @@ pub struct Cfg {
 
 impl Default for Cfg {
     fn default() -> Cfg {
-        Cfg { polkit: true, screencast: true, automount: true, automount_open: false }
+        Cfg { polkit: true, screencast: true, shortcuts: true, automount: true, automount_open: false }
     }
 }
 
@@ -37,7 +39,7 @@ impl Cfg {
         let d = Cfg::default();
         let Some(old) = std::fs::read_to_string(paths::shell_settings()).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) else { return d };
         let b = |k: &str, v: bool| old.get(k).and_then(Value::as_bool).unwrap_or(v);
-        let c = Cfg { polkit: b("agentPolkit", d.polkit), screencast: b("portalCast", d.screencast), automount: b("automount", d.automount), automount_open: b("automountOpen", d.automount_open) };
+        let c = Cfg { polkit: b("agentPolkit", d.polkit), screencast: b("portalCast", d.screencast), shortcuts: d.shortcuts, automount: b("automount", d.automount), automount_open: b("automountOpen", d.automount_open) };
         c.save();
         c
     }
@@ -51,6 +53,7 @@ impl Cfg {
         Some(match name {
             "polkit" => &mut self.polkit,
             "screencast" => &mut self.screencast,
+            "shortcuts" => &mut self.shortcuts,
             "automount" => &mut self.automount,
             "automount-open" => &mut self.automount_open,
             _ => return None,

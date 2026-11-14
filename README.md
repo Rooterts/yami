@@ -287,7 +287,8 @@ equalizer), `playerctl` (media), `nmcli` (Wi-Fi), BlueZ (Bluetooth), `cliphist` 
 The programs around the shell are separate, each in its own repository. The first-run setup adds and
 removes them, and any of them works without the yami shell: take one into your own setup with
 one file and `./yami-files install`, no root needed. The shell's own services, yami-agents (the polkit
-and drive password windows, the screen-share picker and portal, automount), come with the shell from
+and drive password windows, the screen-share picker and portal, apps' global keys such as Discord's
+push-to-talk, automount), come with the shell from
 this repository; they run as their own process, so restarting the shell never stops a stream.
 
 | Module | What | Needs |

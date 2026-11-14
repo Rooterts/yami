@@ -279,6 +279,7 @@ t_pieces() { # one module added at a time, one taken away
   nocheck "  folders no longer open in it" contains "$(cfg mimeapps.list)" "yami-files.desktop"
   check "  file dialogs fall back to GTK" contains "$(cfg xdg-desktop-portal/niri-portals.conf)" "FileChooser=gtk;"
   check "  the screen-share backend stays the shell's" contains "$(cfg xdg-desktop-portal/niri-portals.conf)" "ScreenCast=yami-agents;gnome;"
+  check "  apps' global keys go to yami-agents" contains "$(cfg xdg-desktop-portal/niri-portals.conf)" "GlobalShortcuts=yami-agents;"
   check "an old list that still names agents" apply "view agents"
   check "  the services stay" exists "$H/.local/bin/yami-agents"
   check "everything" apply "files view play shot"

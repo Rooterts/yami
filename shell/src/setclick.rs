@@ -93,9 +93,13 @@ impl App {
                 return true;
             }
             // части yami-agents: их файл настроек, не настройки шелла
-            Act::SBool(k) if matches!(*k, "agent_polkit" | "agent_cast" | "automount" | "automount_open") => {
+            Act::SBool(k) if matches!(*k, "agent_polkit" | "agent_cast" | "agent_keys" | "automount" | "automount_open") => {
                 crate::agents::AgentsCfg::flip(k);
                 crate::agents::write_portals(&self.st.set);
+                self.dirty(&SKind::Modal);
+            }
+            Act::KeysForget(app) => {
+                crate::agents::keys_forget(app);
                 self.dirty(&SKind::Modal);
             }
             Act::SBool(k) if k.starts_with("shot_") => {
