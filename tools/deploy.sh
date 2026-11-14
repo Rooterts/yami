@@ -23,6 +23,13 @@ done
 # shellcheck source=/dev/null
 [[ -f $MODS/env.sh ]] && . "$MODS/env.sh"
 
+# a locked screen: the restart takes the lock surfaces away for a moment, and a compositor that does not
+# let a new client take the lock (Hyprland without misc:allow_session_lock_restore) then shows its
+# «lockscreen app died» screen until a tty fixes it. Deploy when the screen is unlocked
+if ((!FORCE && !ONLY_MODULES)) && [[ -f ${XDG_RUNTIME_DIR:-/run/user/$UID}/yami-locked ]]; then
+  echo "deploy: the screen is locked, not restarting the shell (use --force)" >&2
+  exit 3
+fi
 if ((!FORCE && !ONLY_MODULES)) && command -v niri >/dev/null && [[ -n ${NIRI_SOCKET:-} ]]; then
   focus="$(niri msg --json focused-window 2>/dev/null || true)"
   if grep -qiE '"app_id":"(steam_app_[0-9]+|gamescope|org\.vinegarhq\.Sober|.*\.exe)"' <<<"$focus" ||

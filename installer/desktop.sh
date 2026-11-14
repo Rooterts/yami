@@ -210,6 +210,12 @@ do_restart_shell() {
     echo "a game has focus: the shell restarts at the next login (or: yami restart)"
     return 99
   fi
+  # under a locked screen the restart takes the lock away for a moment: Hyprland (without
+  # misc:allow_session_lock_restore) then keeps a «lockscreen app died» screen up until a tty fixes it
+  if [[ -f ${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/yami-locked ]]; then
+    echo "the screen is locked: the shell restarts at the next login (or: yami restart)"
+    return 99
+  fi
   pkill -x qs 2>/dev/null
   # the shell is the polkit agent now: a running Qt/GTK agent would keep the session's slot
   pkill -x polkit-kde-auth 2>/dev/null

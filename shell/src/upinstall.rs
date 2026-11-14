@@ -396,6 +396,12 @@ pub fn restart_shell() {
         println!("{}", crate::tf!("  игра в фокусе — шелл перезапустится сам при следующем входе (или: yami restart)", "  a game has focus: the shell restarts at the next login (or: yami restart)", "  um jogo está em foco: o shell reinicia no próximo login (ou: yami restart)"));
         return;
     }
+    // экран заперт: перезапуск на миг уносит поверхности замка, а Hyprland без allow_session_lock_restore
+    // нового замка не берёт и держит экран «lockscreen app died», пока не помогут из tty
+    if crate::lock::was_locked() {
+        println!("{}", crate::tf!("  экран заперт — шелл перезапустится сам при следующем входе (или: yami restart)", "  the screen is locked: the shell restarts at the next login (or: yami restart)", "  a tela está bloqueada: o shell reinicia no próximo login (ou: yami restart)"));
+        return;
+    }
     use std::os::unix::fs::MetadataExt;
     let ino = || std::fs::metadata(crate::ipc::path()).map(|m| m.ino()).ok();
     let before = ino();
