@@ -189,7 +189,7 @@ impl App {
         let sid = p.sid;
         let act = p.act.clone();
         let zone = p.zone;
-        let (sx, sy) = p.origin;
+        let (sx, sy) = if crate::comp::grab_keeps_origin() { p.origin } else { self.surfs.get(&sid).map(|s| s.applied).unwrap_or(p.origin) };
         let ax = x + sx as f64;
         let ay = y + sy as f64;
         let (dx, dy) = (ax - p.ax, ay - p.ay);

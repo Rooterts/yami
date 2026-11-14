@@ -370,6 +370,9 @@ fn rules(set: &Settings, d: Dialect, curtain: bool) -> String {
     if !set.notif_cast {
         layers.push(("^yami-(notif|osd)$".into(), vec![("no_screen_share", "true".into())]));
     }
+    // появление и уход панелей рисует сам шелл; анимация слоёв Hyprland (если она в твоём конфиге)
+    // задвоила бы их и тянула бы перетаскиваемый виджет за курсором с опозданием
+    layers.push(("^yami-".into(), vec![("no_anim", "true".into())]));
     let term = "^(kitty|foot|Alacritty|org\\.wezfurlong\\.wezterm|com\\.mitchellh\\.ghostty)$";
     let mut t = head(d, "window and layer rules (settings → look, windows, games)");
     match d {
@@ -418,6 +421,7 @@ fn rules(set: &Settings, d: Dialect, curtain: bool) -> String {
                 for (k, v) in does {
                     let name = match *k {
                         "ignore_alpha" => format!("ignorealpha {v}"),
+                        "no_anim" => "noanim".into(),
                         "no_screen_share" => "noscreenshare".into(),
                         _ => k.to_string(),
                     };
@@ -939,6 +943,9 @@ mod tests {
             let e = entry(&s, d);
             assert!(b.contains("yami-shell msg launcher") && r.contains("steam_app_") && e.contains("yami-shell"), "{b}\n{r}\n{e}");
         }
+        // свои панели Hyprland не анимирует: перетаскиваемый виджет идёт ровно за курсором
+        assert!(rules(&s, Dialect::Lua, false).contains(r#"layer({ match = { namespace = "^yami-" }, no_anim = true })"#));
+        assert!(rules(&s, Dialect::Legacy, false).contains("layerrule = noanim, ^yami-\n"));
         let lua = binds(&s, Dialect::Lua);
         assert!(lua.contains(r#"bind("SUPER + Space", function() return hl.dsp.exec_cmd("yami-shell msg launcher") end, { description = "#), "{lua}");
         // своя клавиша ниже строки yami убирает нашу: обёртка hl.bind — после всех наших

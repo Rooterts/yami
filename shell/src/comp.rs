@@ -66,6 +66,13 @@ pub fn hyprland() -> bool {
     running() == Comp::Hyprland
 }
 
+/// пока кнопка зажата, курсор считается от места, где поверхность стояла при нажатии (так у niri —
+/// ClickGrab smithay — и у sway); Hyprland считает от того места, где она сейчас: тащить свою же
+/// поверхность (виджет) надо от него, иначе она скачет туда-обратно
+pub fn grab_keeps_origin() -> bool {
+    running() != Comp::Hyprland
+}
+
 /// программа в PATH
 pub fn installed(bin: &str) -> bool {
     std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(bin).is_file()))
