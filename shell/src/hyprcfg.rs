@@ -164,7 +164,7 @@ fn entry(set: &Settings, d: Dialect) -> String {
         Dialect::Lua => {
             // шелл и модули живут в ~/.local/bin, а PATH сеанса (вход через bash на Arch) его может не знать
             t.push_str("local home = os.getenv(\"HOME\") or \"\"\nlocal path = os.getenv(\"PATH\") or \"/usr/bin\"\nif not (\":\" .. path .. \":\"):find(\":\" .. home .. \"/.local/bin:\", 1, true) then hl.env(\"PATH\", home .. \"/.local/bin:\" .. path) end\n");
-            t.push_str("local dir = (os.getenv(\"XDG_CONFIG_HOME\") or (home .. \"/.config\")) .. \"/yami/hypr/\"\n");
+            t.push_str("local cfg = os.getenv(\"XDG_CONFIG_HOME\")\nif not cfg or cfg:sub(1, 1) ~= \"/\" then cfg = home .. \"/.config\" end\nlocal dir = cfg .. \"/yami/hypr/\"\n");
             t.push_str("local function part(name)\n    local f = io.open(dir .. name, \"r\")\n    if not f then return end\n    f:close()\n    local ok, e = pcall(dofile, dir .. name)\n    if not ok then hl.notification.create({ text = \"yami \" .. name .. \": \" .. tostring(e), timeout = 10000 }) end\nend\n");
             for p in PARTS.iter().filter(|p| part_on(set, p)) {
                 t.push_str(&format!("part(\"{p}.lua\")\n"));
@@ -550,7 +550,8 @@ fn block_head(d: Dialect) -> &'static str {
 
 fn our_line(d: Dialect) -> String {
     match d {
-        Dialect::Lua => "do local ok, e = pcall(dofile, (os.getenv(\"XDG_CONFIG_HOME\") or (os.getenv(\"HOME\") .. \"/.config\")) .. \"/yami/hypr/yami.lua\") if not ok then hl.notification.create({ text = \"yami: \" .. tostring(e), timeout = 10000 }) end end".into(),
+        // XDG_CONFIG_HOME пустой или не абсолютный — не в счёт (как у yami_px::paths::config_dir)
+        Dialect::Lua => "do local c = os.getenv(\"XDG_CONFIG_HOME\") if not c or c:sub(1, 1) ~= \"/\" then c = (os.getenv(\"HOME\") or \"\") .. \"/.config\" end local ok, e = pcall(dofile, c .. \"/yami/hypr/yami.lua\") if not ok then hl.notification.create({ text = \"yami: \" .. tostring(e), timeout = 10000 }) end end".into(),
         Dialect::Legacy => "source = ~/.config/yami/hypr/yami.conf".into(),
     }
 }
@@ -607,10 +608,12 @@ fn validate(cfg: &Path) -> Result<(), String> {
     let Some(h) = hyprland_exe() else { return Ok(()) };
     let Ok(o) = std::process::Command::new(h).arg("--verify-config").arg("-c").arg(cfg).output() else { return Ok(()) };
     let all = String::from_utf8_lossy(&o.stdout).to_string() + &String::from_utf8_lossy(&o.stderr);
-    if o.status.success() && !all.to_lowercase().contains("error") {
+    // итог — после «Config parsing result:»; выше журнал запуска с путями (в имени папки может быть «error»)
+    let res = all.rsplit_once("Config parsing result:").map(|(_, r)| r).unwrap_or(&all);
+    if o.status.success() && (res.contains("config ok") || !res.to_lowercase().contains("error")) {
         return Ok(());
     }
-    let tail: Vec<&str> = all.lines().filter(|l| !l.trim().is_empty()).collect();
+    let tail: Vec<&str> = res.lines().filter(|l| !l.trim().is_empty()).collect();
     Err(tail[tail.len().saturating_sub(4)..].join("\n"))
 }
 
