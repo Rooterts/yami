@@ -478,6 +478,8 @@ pub struct App {
     pub mdrag: Option<(i32, i32)>,
     /// ползунок пиксельности сменил шрифт программ / курсор, recolor ещё не звали
     pub look_pending: (bool, bool),
+    /// окна композитора без своего IPC (wlr-foreign-toplevel, wlr.rs)
+    pub wlr: crate::wlr::Wlr,
 }
 
 pub(crate) const LOCK_BASE: u32 = u32::MAX - 64;
@@ -617,7 +619,7 @@ pub fn run() {
     crate::dirs::migrate();
     // из TTY или по ssh: понятная строка вместо паники
     let Ok(conn) = Connection::connect_to_env() else {
-        eprintln!("yami-shell: no Wayland display (start it inside niri, or set WAYLAND_DISPLAY)");
+        eprintln!("yami-shell: no Wayland display (start it inside niri, Hyprland, sway or another Wayland compositor, or set WAYLAND_DISPLAY)");
         std::process::exit(1);
     };
     let (globals, mut queue) = registry_queue_init::<App>(&conn).expect("wayland registry");
@@ -717,7 +719,9 @@ pub fn run() {
         look_pending: (false, false),
         modal_at: None,
         mdrag: None,
+        wlr: Default::default(),
     };
+    app.wlr_bind(&globals);
 
     // нити: niri, IPC, D-Bus (уведомления, трей), звук, музыка
     {

@@ -298,6 +298,44 @@ pub fn kdl_str(s: &str) -> String {
     o
 }
 
+/// одно сочетание, как его поймёт любой композитор: клавиши niri, флаги niri, действие niri текстом
+pub struct Entry {
+    pub key: String,
+    pub opts: &'static str,
+    pub act: String,
+    pub title: String,
+    pub overlay: bool,
+}
+
+/// все сочетания по настройкам: таблица с переопределениями, затем свои команды; занятое — один раз
+pub fn entries(set: &crate::config::Settings) -> Vec<Entry> {
+    let mut out: Vec<Entry> = vec![];
+    for b in BINDS {
+        let key = key_of(set, b);
+        if !key_ok(&key) || out.iter().any(|u| same_key(&u.key, &key)) {
+            continue;
+        }
+        // на «столе» все окна плавают, а maximize-column их не трогает: там Mod+F разворачивает
+        // само окно до краёв (niri ≥ 25.11; ниже 26.04 yami не ставится)
+        let desk_max = set.stacking && b.id == "maximize";
+        let title = if desk_max { crate::tf!("развернуть окно", "Maximize window", "Maximizar janela") } else { title_of(b).to_string() };
+        // yami-files не выбран при установке: домашняя папка в файловом менеджере по умолчанию
+        let act = match b.id {
+            _ if desk_max => "maximize-window-to-edges;",
+            "files" if !crate::proc::have("yami-files") => r#"spawn-sh "xdg-open ~";"#,
+            _ => b.act,
+        };
+        out.push(Entry { key, opts: b.opts, act: act.to_string(), title, overlay: b.overlay });
+    }
+    for c in &set.custom_binds {
+        if !key_ok(&c.key) || c.cmd.trim().is_empty() || out.iter().any(|u| same_key(&u.key, &c.key)) {
+            continue;
+        }
+        out.push(Entry { key: c.key.clone(), opts: "", act: format!("spawn-sh {};", kdl_str(c.cmd.trim())), title: c.cmd.trim().to_string(), overlay: true });
+    }
+    out
+}
+
 /// binds.kdl целиком
 pub fn kdl(set: &crate::config::Settings) -> String {
     let mut l = vec![
@@ -305,39 +343,16 @@ pub fn kdl(set: &crate::config::Settings) -> String {
         "// add your own in your niri config.kdl, after yami's include line: its keys win.".to_string(),
         "binds {".to_string(),
     ];
-    let mut used: Vec<String> = vec![];
-    for b in BINDS {
-        let key = key_of(set, b);
-        if !key_ok(&key) || used.iter().any(|u| same_key(u, &key)) {
-            continue;
+    for e in entries(set) {
+        let mut line = format!("    {}", e.key);
+        if !e.opts.is_empty() {
+            line += &format!(" {}", e.opts);
         }
-        used.push(key.clone());
-        let mut line = format!("    {key}");
-        if !b.opts.is_empty() {
-            line += &format!(" {}", b.opts);
+        if e.overlay {
+            line += &format!(" hotkey-overlay-title={}", kdl_str(&e.title));
         }
-        // на «столе» все окна плавают, а maximize-column их не трогает: там Mod+F разворачивает
-        // само окно до краёв (niri ≥ 25.11; ниже 26.04 yami не ставится)
-        let desk_max = set.stacking && b.id == "maximize";
-        if b.overlay {
-            let title = if desk_max { crate::tf!("развернуть окно", "Maximize window", "Maximizar janela") } else { title_of(b).to_string() };
-            line += &format!(" hotkey-overlay-title={}", kdl_str(&title));
-        }
-        // yami-files не выбран при установке: домашняя папка в файловом менеджере по умолчанию
-        let act = match b.id {
-            _ if desk_max => "maximize-window-to-edges;",
-            "files" if !crate::proc::have("yami-files") => r#"spawn-sh "xdg-open ~";"#,
-            _ => b.act,
-        };
-        line += &format!(" {{ {act} }}");
+        line += &format!(" {{ {} }}", e.act);
         l.push(line);
-    }
-    for c in &set.custom_binds {
-        if !key_ok(&c.key) || c.cmd.trim().is_empty() || used.iter().any(|u| same_key(u, &c.key)) {
-            continue;
-        }
-        used.push(c.key.clone());
-        l.push(format!("    {} hotkey-overlay-title={} {{ spawn-sh {}; }}", c.key, kdl_str(c.cmd.trim()), kdl_str(c.cmd.trim())));
     }
     l.push("}".into());
     // раскладки (settings → keys → layout); input сливается с config.kdl, user.kdl — позже и главнее
@@ -362,6 +377,7 @@ pub fn kdl(set: &crate::config::Settings) -> String {
 }
 
 pub fn write(set: &crate::config::Settings) {
+    crate::hyprcfg::write(set, false);
     let path = crate::dirs::niri_dir().join("binds.kdl");
     let text = kdl(set);
     if std::fs::read_to_string(&path).ok().as_deref() != Some(text.as_str()) {

@@ -164,7 +164,8 @@ fn piece(id: u64, out: &str, r: R, above: &[R]) -> Option<Want> {
 
 impl App {
     pub fn sync_titles(&mut self) {
-        let on = self.st.niri.stacking && self.st.set.titlebars && !self.st.locked && !self.st.niri.overview;
+        // заголовки ставятся по раскладке niri: у других композиторов «стол» — без них
+        let on = self.st.niri.stacking && self.st.set.titlebars && !self.st.locked && !self.st.niri.overview && crate::comp::niri();
         let (mut titles, mut grips): (Vec<Want>, Vec<Want>) = (vec![], vec![]);
         if on {
             for out in self.output_names() {

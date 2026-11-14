@@ -204,12 +204,12 @@ pub(crate) fn older(a: &str, b: &str) -> bool {
 /// уходит сам). Игру не трогаем: при ней установщик шелл не перезапускал, он жив
 pub(crate) fn ensure_shell() {
     let up = || (0..60).any(|_| crate::ipc::send("ping") || { std::thread::sleep(std::time::Duration::from_millis(100)); false });
-    if up() || std::env::var_os("NIRI_SOCKET").is_none() {
+    if up() || std::env::var_os("WAYLAND_DISPLAY").is_none() {
         return;
     }
     let bin = bin_dir().join("yami-shell").to_string_lossy().replace('\'', "'\\''");
     println!("  {}", crate::tf!("шелл не ответил — запускаю его снова", "the shell did not answer: starting it again", "o shell não respondeu: iniciando novamente"));
-    let _ = Command::new("niri").args(["msg", "action", "spawn-sh", "--", &format!("until '{bin}'; do sleep 1; done")]).stdin(Stdio::null()).stdout(Stdio::null()).status();
+    crate::comp::spawn_sh(&format!("until '{bin}'; do sleep 1; done"));
     if !up() {
         println!("  {}", crate::tf!("шелл так и не запустился: yami run в терминале покажет почему", "the shell did not start: yami run in a terminal shows why", "o shell não iniciou: yami run no terminal mostra o motivo"));
     }

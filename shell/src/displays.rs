@@ -1,6 +1,8 @@
 // Экраны (настройки → экраны): расположение мышкой, разрешение, частота, масштаб, поворот, VRR.
 // Состояние берём у niri (IPC Outputs), применяем записью ~/.config/yami/niri/outputs.kdl —
-// niri перечитывает конфиг сам. После применения 15 с на «оставить», иначе откат.
+// niri перечитывает конфиг сам. Под Hyprland — его мониторы (j/monitors all) и часть
+// ~/.config/yami/hypr/monitors.lua (.conf у старого), после записи — reload. После применения 15 с
+// на «оставить», иначе откат.
 
 use crate::app::{App, SKind, State};
 use crate::font::PX;
@@ -68,8 +70,16 @@ pub struct Disp {
     view: Cell<(f64, f64, f64)>,
 }
 
+fn hypr() -> bool {
+    crate::comp::running() == crate::comp::Comp::Hyprland
+}
+
 fn path() -> std::path::PathBuf {
-    crate::dirs::niri_dir().join("outputs.kdl")
+    if hypr() {
+        crate::hyprcfg::monitors_path()
+    } else {
+        crate::dirs::niri_dir().join("outputs.kdl")
+    }
 }
 
 fn transform_of(v: &str) -> String {
@@ -95,7 +105,60 @@ fn on_demand() -> Vec<String> {
     v
 }
 
+/// мониторы Hyprland: режимы «1920x1080@180.00Hz», поворот числом, vrr 0/1/2
+fn load_hypr() -> Vec<Out> {
+    let Some(v) = crate::hypr::json("monitors all") else { return vec![] };
+    const TR: [&str; 8] = ["normal", "90", "180", "270", "flipped", "flipped-90", "flipped-180", "flipped-270"];
+    let mut outs: Vec<Out> = v
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|o| {
+            let s = |k: &str| o[k].as_str().unwrap_or("").to_string();
+            let mut modes: Vec<Mode> = o["availableModes"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|m| {
+                    let (wh, hz) = m.as_str()?.split_once('@')?;
+                    let (w, h) = wh.split_once('x')?;
+                    Some(Mode { w: w.parse().ok()?, h: h.parse().ok()?, mhz: (hz.trim_end_matches("Hz").parse::<f64>().ok()? * 1000.0).round() as i32, pref: false })
+                })
+                .collect();
+            if let Some(m) = modes.first_mut() {
+                m.pref = true;
+            }
+            let (cw, ch, chz) = (o["width"].as_i64().unwrap_or(0) as i32, o["height"].as_i64().unwrap_or(0) as i32, (o["refreshRate"].as_f64().unwrap_or(0.0) * 1000.0).round() as i32);
+            let mode = modes.iter().position(|m| m.w == cw && m.h == ch && (m.mhz - chz).abs() < 50).unwrap_or(0);
+            let on = !o["disabled"].as_bool().unwrap_or(false);
+            Out {
+                name: s("name"),
+                desc: format!("{} {}", s("make"), s("model")).trim().to_string(),
+                mm: (o["physicalWidth"].as_i64().unwrap_or(0), o["physicalHeight"].as_i64().unwrap_or(0)),
+                modes,
+                mode,
+                on,
+                live: on,
+                x: o["x"].as_i64().unwrap_or(0) as i32,
+                y: o["y"].as_i64().unwrap_or(0) as i32,
+                scale: o["scale"].as_f64().unwrap_or(1.0),
+                transform: TR.get(o["transform"].as_u64().unwrap_or(0) as usize).unwrap_or(&"normal").to_string(),
+                vrr_ok: true,
+                vrr: match crate::hyprcfg::vrr_of(&s("name")) {
+                    Some(v) => v,
+                    None => o["vrr"].as_bool().unwrap_or(false) as u8,
+                },
+            }
+        })
+        .collect();
+    outs.sort_by(|a, b| (a.x, a.y, &a.name).cmp(&(b.x, b.y, &b.name)));
+    outs
+}
+
 pub fn load() -> Vec<Out> {
+    if hypr() {
+        return load_hypr();
+    }
     let od = on_demand();
     let Some(r) = crate::niri::request(&Value::String("Outputs".into())) else { return vec![] };
     let Some(m) = r.pointer("/Ok/Outputs").and_then(|v| v.as_object()) else { return vec![] };
@@ -199,7 +262,12 @@ pub fn tab(ui: &mut Ui, st: &State, b: R) {
     let d = &st.disp;
     let mut y = crate::settings::title(ui, b.x, b.y, b.w, "экраны — тащи мышкой, чтобы расставить");
     if d.outs.is_empty() {
-        ui.text_in(PX, R::new(b.x, y, b.w, 20), "niri не ответил (NIRI_SOCKET?)", t.text_faint);
+        let none = match crate::comp::running() {
+            crate::comp::Comp::Niri => "niri не ответил (NIRI_SOCKET?)",
+            crate::comp::Comp::Hyprland => "Hyprland не ответил",
+            _ => "экраны этого композитора настраиваются в его конфиге",
+        };
+        ui.text_in(PX, R::new(b.x, y, b.w, 20), none, t.text_faint);
         return;
     }
     // схема
@@ -460,7 +528,11 @@ impl App {
     fn disp_apply(&mut self) {
         let p = path();
         let prev = std::fs::read_to_string(&p).ok();
-        let _ = crate::config::write_atomic(&p, &kdl(&self.st.disp.outs));
+        if hypr() {
+            crate::hyprcfg::write_monitors(&self.st.disp.outs);
+        } else {
+            let _ = crate::config::write_atomic(&p, &kdl(&self.st.disp.outs));
+        }
         crate::login::publish(&self.st.set);
         self.st.disp.edited = false;
         self.st.disp.revert = Some((prev, Instant::now() + Duration::from_secs(REVERT_S)));
@@ -476,6 +548,9 @@ impl App {
             None => {
                 let _ = std::fs::remove_file(&p);
             }
+        }
+        if hypr() {
+            crate::hyprcfg::reload_now();
         }
         crate::login::publish(&self.st.set);
         self.st.disp.reload_at = Some(Instant::now() + Duration::from_millis(800));

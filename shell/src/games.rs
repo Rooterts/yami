@@ -156,7 +156,8 @@ pub fn tab(ui: &mut Ui, st: &State, b: R) {
     ui.toggle(R::new(l, y, half, 40), "сразу на весь экран", "Steam, gamescope и свои ниже", s.game_fullscreen, Act::SBool("game_fullscreen"));
     ui.toggle(R::new(r, y, half, 40), "VRR в играх", "экраны → VRR «в играх»", s.game_vrr, Act::SBool("game_vrr"));
     y += 46;
-    let hint = if st.niri.yami { "меньше задержка, возможны разрывы" } else { "нужен yami-niri (наш форк)" };
+    // разрывы кадра: у niri — только наш форк, Hyprland умеет сам (allow_tearing + immediate)
+    let hint = if st.niri.yami || !crate::comp::niri() { "меньше задержка, возможны разрывы" } else { "нужен yami-niri (наш форк)" };
     ui.toggle(R::new(l, y, half, 40), "разрывы (tearing)", hint, s.game_tearing, Act::SBool("game_tearing"));
     y += 46;
     // свои игры: какие ещё окна считать играми

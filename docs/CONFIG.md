@@ -20,10 +20,12 @@ of the file is kept), unknown keys are ignored: `yami-shell config check` lists 
 | `~/.config/yami/niri/rules.kdl` | the shell (windows, look, games) | no, rewritten |
 | `~/.config/yami/niri/colors.kdl`, `cursor.kdl` | `yami recolor` | no, rewritten |
 | `~/.config/yami/niri/outputs.kdl` | the shell (settings → screens) | no, rewritten |
+| `~/.config/hypr/hyprland.lua` | **you**: under Hyprland yami adds one line at its top (`yami hypr connect`), what you write below it wins | yes |
+| `~/.config/yami/hypr/` | the shell: `yami.lua` (that line runs it: the parts that are on and the autostart), `look`, `rules`, `binds`, `monitors`; `colors`, `cursor` from `yami recolor`. Each as `.lua` and as `.conf` for Hyprland before the Lua config | no, rewritten |
 | `/var/lib/yami-greet/look/` | the shell: what the login screen is drawn from (`look.json`: palette, language, monitors, layouts; `wall.png`: the wallpaper), yours since the install | no, rewritten |
 | `/var/lib/yami-greet/log/` | the login screen: `greet.log` (its starts, niri's messages), `last` (how the last start went) | no, read with `yami login status` / `log` |
 | `~/.local/state/yami/palette.json` | the shell: the derived palette other apps are coloured from | no |
-| `~/.config/xdg-desktop-portal/niri-portals.conf` | the shell (settings → services); kept as is once it no longer starts with `# yami:` | through the settings |
+| `~/.config/xdg-desktop-portal/niri-portals.conf` | the shell (settings → services); kept as is once it no longer starts with `# yami:`; `hyprland-portals.conf` and `sway-portals.conf` the same when those are installed | through the settings |
 | `~/.local/state/yami/install.json` | the installer and `tools/deploy.sh`: version, commit, source, components | no |
 | `~/.local/state/yami/update.json` | the last update check | no |
 
@@ -38,7 +40,7 @@ yami palette | yami palette ash | yami palette '#3a9fd0' | yami palette wallpape
 yami palette show | yami palette export NAME   # every colour with its hex (the {{names}} of templates); the palette as a saved theme
 yami wallpaper ~/Pictures/x.png           # no path: the palette's pixel wallpaper
 yami restart                              # restart the shell (refuses while a game has focus; --force)
-yami status                               # shell, portal, niri, last update check
+yami status                               # shell, portal, the compositor, last update check
 yami doctor                               # programs, D-Bus services, config: what is missing and what it costs
 yami doctor games                         # ntsync, gamemode, MangoHud: what is there, one command for the rest
 yami report [-o FILE]                     # versions, doctor, this boot's journal, configs in a tar.gz for an issue (secrets scrubbed)
@@ -69,7 +71,34 @@ yami-shell config check                   # bad values and unknown keys
 yami-shell config kdl                     # what the shell writes to ~/.config/yami/niri/rules.kdl
 yami-shell config lite-auto               # lite mode on if this machine is weak or virtual (the installer runs it)
 yami-shell binds list | print | write     # keybindings
+yami niri status | connect [--replace] | disconnect | write    # yami's line in niri's config.kdl
+yami hypr status | connect [--replace] | disconnect | write    # the same for Hyprland's hyprland.lua
 ```
+
+## Hyprland, sway and other compositors
+
+The shell speaks niri's words inside; for the others it translates. It finds out from the session which
+compositor it runs in.
+
+| Compositor | Windows and workspaces in the bar and dock | Keys, window rules, look | Screens tab |
+|---|---|---|---|
+| niri | its IPC | `~/.config/yami/niri` | yes |
+| Hyprland | its sockets (`hyprctl`); minimized windows wait on the hidden workspace `special:yami` | `~/.config/yami/hypr`, one line in `hyprland.lua` | yes |
+| sway | its IPC; minimized windows go to the scratchpad | your sway config | no |
+| others on wlroots (labwc, Wayfire, river…) | the `wlr-foreign-toplevel` protocol: one workspace per screen, real minimizing | your config | no |
+
+Under Hyprland the parts of settings → system follow the same switches (`niriLook`, `niriKeys`,
+`niriRules`, `niriColors`, `niriScreens`) and the same key table as niri: what Hyprland has no
+counterpart for (the overview, niri's columns) is left out. A part that Hyprland rejects shows in its
+notification and leaves the rest of your config running. Hyprland 0.55 and newer read `hyprland.lua`;
+an older one reads `hyprland.conf`, and yami writes every part for it too. The screen share picker,
+the privacy curtain over a frozen screen and desk-mode title bars need niri; under Hyprland the curtain
+hides every window from the stream instead (`no_screen_share`), and screen sharing goes through
+xdg-desktop-portal-hyprland.
+
+The installer joins Hyprland when it runs inside it, or from a console when Hyprland is installed and
+niri is not: it puts in the Hyprland portal instead of niri, skips yami-niri, and adds the one line to
+`hyprland.lua`. The login screen still runs inside niri of its own.
 
 ## The look of every module
 

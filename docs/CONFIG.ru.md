@@ -21,10 +21,12 @@
 | `~/.config/yami/niri/rules.kdl` | шелла (окна, вид, игры) | нет, переписывается |
 | `~/.config/yami/niri/colors.kdl`, `cursor.kdl` | `yami recolor` | нет, переписывается |
 | `~/.config/yami/niri/outputs.kdl` | шелла (настройки → экраны) | нет, переписывается |
+| `~/.config/hypr/hyprland.lua` | **твой**: под Hyprland yami добавляет одну строку в начало (`yami hypr connect`), написанное ниже неё побеждает | да |
+| `~/.config/yami/hypr/` | шелла: `yami.lua` (его запускает эта строка: включённые части и автозапуск), `look`, `rules`, `binds`, `monitors`; `colors`, `cursor` — от `yami recolor`. Каждая — `.lua` и `.conf` для Hyprland до Lua-конфига | нет, переписывается |
 | `/var/lib/yami-greet/look/` | шелла: то, из чего рисуется экран входа (`look.json`: палитра, язык, мониторы, раскладки; `wall.png`: обои), твоя с установки | нет, переписывается |
 | `/var/lib/yami-greet/log/` | экрана входа: `greet.log` (его запуски, сообщения niri), `last` (как прошёл последний запуск) | нет, читать `yami login status` / `log` |
 | `~/.local/state/yami/palette.json` | шелла: производная палитра, по которой красятся другие программы | нет |
-| `~/.config/xdg-desktop-portal/niri-portals.conf` | шелла (настройки → службы); остаётся как есть, если больше не начинается с `# yami:` | через настройки |
+| `~/.config/xdg-desktop-portal/niri-portals.conf` | шелла (настройки → службы); остаётся как есть, если больше не начинается с `# yami:`; `hyprland-portals.conf` и `sway-portals.conf` — так же, когда они стоят | через настройки |
 | `~/.local/state/yami/install.json` | установщика и `tools/deploy.sh`: версия, коммит, источник, компоненты | нет |
 | `~/.local/state/yami/update.json` | последняя проверка обновлений | нет |
 
@@ -39,7 +41,7 @@ yami palette | yami palette ash | yami palette '#3a9fd0' | yami palette wallpape
 yami palette show | yami palette export NAME   # все цвета с HEX ({{имена}} для шаблонов); палитра как сохранённая тема
 yami wallpaper ~/Pictures/x.png           # без пути: пиксельные обои палитры
 yami restart                              # перезапустить шелл (отказывается, пока в фокусе игра; --force)
-yami status                               # шелл, портал, niri, последняя проверка обновлений
+yami status                               # шелл, портал, композитор, последняя проверка обновлений
 yami doctor                               # программы, службы D-Bus, конфиг: чего не хватает и чего это стоит
 yami doctor games                         # ntsync, gamemode, MangoHud: что есть, одна команда для остального
 yami report [-o FILE]                     # версии, doctor, журнал этой загрузки, конфиги в tar.gz для issue (секреты вычищены)
@@ -70,7 +72,33 @@ yami-shell config check                   # негодные значения и
 yami-shell config kdl                     # что шелл пишет в ~/.config/yami/niri/rules.kdl
 yami-shell config lite-auto               # лёгкий режим, если машина слабая или виртуальная (так делает установщик)
 yami-shell binds list | print | write     # сочетания клавиш
+yami niri status | connect [--replace] | disconnect | write    # строка yami в config.kdl niri
+yami hypr status | connect [--replace] | disconnect | write    # то же для hyprland.lua Hyprland
 ```
+
+## Hyprland, sway и другие композиторы
+
+Внутри шелл думает словами niri, для остальных — переводит. Под каким композитором он работает, узнаёт
+из сеанса.
+
+| Композитор | Окна и столы в баре и доке | Клавиши, правила окон, вид | Вкладка «экраны» |
+|---|---|---|---|
+| niri | его IPC | `~/.config/yami/niri` | да |
+| Hyprland | его сокеты (`hyprctl`); свёрнутые окна ждут на спрятанном столе `special:yami` | `~/.config/yami/hypr`, одна строка в `hyprland.lua` | да |
+| sway | его IPC; свёрнутые окна уходят в scratchpad | твой конфиг sway | нет |
+| прочие на wlroots (labwc, Wayfire, river…) | протокол `wlr-foreign-toplevel`: по столу на экран, сворачивание по-настоящему | твой конфиг | нет |
+
+Под Hyprland части из настроек → система включаются теми же переключателями (`niriLook`, `niriKeys`,
+`niriRules`, `niriColors`, `niriScreens`) и та же таблица клавиш, что для niri: чему у Hyprland нет пары
+(обзор столов, колонки niri), того нет. Часть, которую Hyprland не принял, видна в его уведомлении, а
+остальной твой конфиг работает. Hyprland 0.55 и новее читает `hyprland.lua`; старый — `hyprland.conf`,
+и для него yami тоже пишет каждую часть. Окно «что показать», шторка над замороженным экраном и
+заголовки окон в режиме «стол» требуют niri; под Hyprland шторка вместо этого прячет из трансляции все
+окна (`no_screen_share`), а экран показывает xdg-desktop-portal-hyprland.
+
+Установщик подключается к Hyprland, если запущен в нём, или из консоли, если Hyprland стоит, а niri нет:
+ставит портал Hyprland вместо niri, пропускает yami-niri и добавляет одну строку в `hyprland.lua`. Экран
+входа по-прежнему работает в своём niri.
 
 ## Вид всех модулей
 

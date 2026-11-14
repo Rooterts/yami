@@ -273,7 +273,7 @@ impl App {
     pub fn tab_probe(&mut self) {
         match self.st.stab {
             "games" => self.st.game_probe = crate::gameboost::probe(),
-            "system" => self.st.niri_link = crate::niricfg::status(),
+            "system" => self.st.niri_link = crate::comp::link_status(),
             "wall" => self.st.skwd_here = crate::skwd::installed(),
             "login" => self.st.login_probe = crate::login::probe(),
             "look" if self.st.sets.is_none() => self.sets_load(),

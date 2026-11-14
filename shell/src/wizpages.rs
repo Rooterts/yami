@@ -434,16 +434,28 @@ pub fn niri(ui: &mut Ui, st: &State, b: R) {
     let half = (b.w - 20) / 2;
     let (lx, rx) = (b.x, b.x + half + 20);
     let mut y = b.y;
-    y += ui.wrap(PX, R::new(b.x, y, b.w, 60), "yami не переписывает конфиг niri: в его начало встаёт одна строка include, и всё, что ниже неё, главнее. Конфига нет — yami положит свой стартовый.", t.text_dim, 3) + 12;
-    let ver = match crate::niricfg::version() {
-        Some((a, v)) if crate::niricfg::too_old() => (crate::tf!("niri {}.{:02}: слишком старый, нужен 25.11 или новее", "niri {}.{:02}: too old, yami needs 25.11 or newer", "niri {}.{:02}: antigo demais, o yami precisa do 25.11 ou mais novo", a, v), t.warn),
-        Some((a, v)) => (format!("niri {a}.{v:02}"), t.text_faint),
-        None => ("niri ?".to_string(), t.text_faint),
+    let hypr = crate::comp::linked() == crate::comp::Comp::Hyprland;
+    let intro = if hypr {
+        "yami не переписывает конфиг Hyprland: в его начало встаёт одна строка, и всё, что ниже неё, главнее. Конфига нет — yami положит свой стартовый."
+    } else {
+        "yami не переписывает конфиг niri: в его начало встаёт одна строка include, и всё, что ниже неё, главнее. Конфига нет — yami положит свой стартовый."
+    };
+    y += ui.wrap(PX, R::new(b.x, y, b.w, 60), intro, t.text_dim, 3) + 12;
+    let ver = if hypr {
+        (format!("Hyprland {}", crate::hypr::version()).trim().to_string(), t.text_faint)
+    } else {
+        match crate::niricfg::version() {
+            Some((a, v)) if crate::niricfg::too_old() => (crate::tf!("niri {}.{:02}: слишком старый, нужен 25.11 или новее", "niri {}.{:02}: too old, yami needs 25.11 or newer", "niri {}.{:02}: antigo demais, o yami precisa do 25.11 ou mais novo", a, v), t.warn),
+            Some((a, v)) => (format!("niri {a}.{v:02}"), t.text_faint),
+            None => ("niri ?".to_string(), t.text_faint),
+        }
     };
     let (state, c) = if nl.connected {
         (crate::tf!("подключён: {}", "connected: {}", "conectado: {}", yami_px::paths::pretty(&nl.path)), t.ok)
     } else if nl.exists {
         (crate::tf!("не подключён к {}", "not in {}", "fora de {}", yami_px::paths::pretty(&nl.path)), t.warn)
+    } else if hypr {
+        ("конфига Hyprland пока нет".to_string(), t.warn)
     } else {
         ("конфига niri пока нет".to_string(), t.warn)
     };
@@ -460,13 +472,14 @@ pub fn niri(ui: &mut Ui, st: &State, b: R) {
     }
     y += 40;
     if nl.exists && !nl.connected && !nl.niri_default {
-        y += ui.wrap(PX, R::new(b.x, y, b.w, 20), "заменить: твой файл уйдёт в копию рядом, config.kdl.bak-yami-…", t.text_faint, 1) + 8;
+        let note = if hypr { "заменить: твой файл уйдёт в копию рядом, hyprland.lua.bak-yami-…" } else { "заменить: твой файл уйдёт в копию рядом, config.kdl.bak-yami-…" };
+        y += ui.wrap(PX, R::new(b.x, y, b.w, 20), note, t.text_faint, 1) + 8;
     }
     if !st.niri_note.is_empty() {
         y += ui.wrap(PX, R::new(b.x, y, b.w, 60), &st.niri_note, t.text_dim, 3) + 8;
     }
     y += 6;
-    y = title(ui, b.x, y, b.w, "другие программы в конфиге niri");
+    y = title(ui, b.x, y, b.w, if hypr { "другие программы в конфиге Hyprland" } else { "другие программы в конфиге niri" });
     if w.others.is_empty() {
         ui.wrap(PX, R::new(b.x, y, b.w, 20), "ничего, что спорило бы с yami: ни второго бара, ни своих уведомлений", t.text_faint, 1);
         return;

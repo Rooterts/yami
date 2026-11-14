@@ -200,8 +200,11 @@ fn services(y: &Sty, problems: &mut u32) {
 pub fn run(y: &Sty) -> i32 {
     let mut problems = 0u32;
     y.section(&crate::tf!("программы", "programs", "programas"));
+    // композитор — тот, под которым сеанс (или niri из консоли); Hyprland вместо niri — тоже основа
+    let hypr = crate::comp::running() == crate::comp::Comp::Hyprland || (!which("niri") && (which("Hyprland") || which("hyprland")));
     for (c, ru, en, req) in DEPS {
         let what = crate::i18n::select(ru, en);
+        let c: &str = if *c == "niri" && hypr { if which("Hyprland") { "Hyprland" } else { "hyprland" } } else { c };
         if which(c) {
             line(y, &y.ok("✓"), c, what);
         } else if *req {
@@ -230,7 +233,16 @@ pub fn run(y: &Sty) -> i32 {
     for k in &unknown {
         line(y, &y.warn("·"), k, &crate::tf!("неизвестный ключ, пропущен", "unknown key, ignored", "chave desconhecida, ignorada"));
     }
-    if which("niri") {
+    if hypr {
+        // у Hyprland конфиг проверяет он сам (--verify-config); часть yami — одной строкой
+        let s = crate::hyprcfg::status();
+        if s.connected {
+            line(y, &y.ok("✓"), "yami ↔ Hyprland", &crate::tf!("часть yami подключена", "yami's part is connected", "a parte do yami está conectada"));
+        } else {
+            problems += 1;
+            line(y, &y.warn("·"), "yami ↔ Hyprland", &crate::tf!("не подключён: yami hypr connect (клавиш шелла пока нет)", "not connected: yami hypr connect (the shell's keys are missing)", "não conectado: yami hypr connect (faltam os atalhos do shell)"));
+        }
+    } else if which("niri") {
         let cfg = crate::niricfg::config_path();
         let name = yami_px::paths::pretty(&cfg);
         let ok = std::process::Command::new("niri").arg("validate").arg("-c").arg(&cfg).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().map(|s| s.success()).unwrap_or(false);
@@ -288,6 +300,10 @@ pub fn status(y: &Sty) {
     let nv = std::process::Command::new("niri").arg("--version").output().ok().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
     if std::env::var_os("NIRI_SOCKET").is_some() {
         line(y, &y.ok("✓"), "niri", &if lvl > 0 { crate::tf!("{} (yami-niri, уровень {})", "{} (yami-niri, level {})", "{} (yami-niri, nível {})", nv, lvl) } else { nv });
+    } else if crate::comp::running() != crate::comp::Comp::Niri {
+        let c = crate::comp::running();
+        let v = if c == crate::comp::Comp::Hyprland { crate::hypr::version() } else { String::new() };
+        line(y, &y.ok("✓"), &crate::comp::name(c), &v);
     } else {
         line(y, &y.dim("·"), "niri", &crate::tf!("не в сеансе niri", "not in a niri session", "fora de uma sessão niri"));
     }

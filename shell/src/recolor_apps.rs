@@ -914,7 +914,10 @@ pub fn fastfetch(cx: &Cx, p: &P) -> Res {
 
 // ── niri ────────────────────────────────────────────────────────────────────
 pub fn niri(cx: &Cx, p: &P) -> Res {
-    write(&cx.cfg.join("yami/niri/colors.kdl"), &pyf(NIRI_KDL, p, &|_| String::new()))
+    write(&cx.cfg.join("yami/niri/colors.kdl"), &pyf(NIRI_KDL, p, &|_| String::new()))?;
+    // Hyprland (если стоит): те же цвета рамок
+    crate::hyprcfg::colors(&cx.cfg, p.g("accent"), p.g("border"), p.g("bright"));
+    Ok(())
 }
 
 // ── MangoHud ────────────────────────────────────────────────────────────────

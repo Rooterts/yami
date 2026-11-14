@@ -453,6 +453,11 @@ yami-shell binds list                  # клавиши: id, сочетание,
   Строка приносит `~/.config/yami/niri/yami.kdl`: клавиши шелла (`binds.kdl`), правила окон,
   размытие и игры (`rules.kdl`), цвета и курсор, экраны (`outputs.kdl`) и вид niri от yami
   (`base.kdl`); каждая часть включается в настройках → система → niri.
+- **Hyprland, sway и другие**: шелл работает и в них. Под Hyprland те же клавиши, правила окон, вид и
+  экраны приходят одной строкой в начале твоего `hyprland.lua` (`yami hypr connect`), а установщик сам
+  выбирает Hyprland, если запущен в нём; под sway и другими композиторами на wlroots бар и док
+  показывают их окна, а конфиг остаётся твоим. Что требует niri, а что нет:
+  [docs/CONFIG.ru.md](docs/CONFIG.ru.md#hyprland-sway-и-другие-композиторы).
 - **IPC**: `yami-shell msg <команда>`, где команда — `launcher`, `launcher ТЕКСТ` (с уже набранным текстом; `?`, `/` и `>` тоже), `clipboard`, `power`, `settings`,
   `lock`, `bar`, `stacking`, `minimize`, `restore`, `edit`, `reload`, `restart`, `quit`, `settings ВКЛАДКА`, `profile`
   (следующий профиль питания), `popup cal|sound|media|net|bt|sys|profile|tray|phone`, `screenshot [area|window|screen]`,

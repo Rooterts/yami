@@ -359,27 +359,33 @@ pub(crate) fn tab_system(ui: &mut Ui, st: &State, b: R) {
     opt_btn(ui, R::new(lx, y, half, 26), "язык", lang, Act::SCycle("lang"));
     ui.toggle(R::new(rx, y, half, 26), "вернуть программы при входе", "", s.session_restore, Act::SBool("session_restore"));
     y += 40;
-    // конфиг niri — человека: yami только строка include в его начале, части включаются здесь
-    y = title(ui, b.x, y, b.w, "niri: что приносит yami");
-    let nl = &st.niri_link;
-    let (state, c) = if nl.connected {
-        (crate::tf!("подключён: {}", "connected: {}", "conectado: {}", yami_px::paths::pretty(&nl.path)), ui.t.ok)
-    } else if nl.exists {
-        (crate::tf!("не подключён к {}", "not in {}", "fora de {}", yami_px::paths::pretty(&nl.path)), ui.t.warn)
-    } else {
-        ("конфига niri пока нет".to_string(), ui.t.warn)
-    };
-    ui.text_in(PX, R::new(lx, y, half, 28), &state, c);
-    if nl.connected {
-        ui.button(R::new(rx, y, half, 28), "убрать строку yami", "close", Tone::Plain, false, true, Act::SCycle("niri_disconnect"));
-    } else {
-        ui.button(R::new(rx, y, half, 28), "подключить одной строкой", "plus", Tone::Primary, false, true, Act::SCycle("niri_connect"));
+    // sway и прочие: их конфиг подключать нечем — этого раздела нет
+    if matches!(crate::comp::running(), crate::comp::Comp::Niri | crate::comp::Comp::Hyprland) {
+        // конфиг niri — человека: yami только строка include в его начале, части включаются здесь
+        let hypr = crate::comp::linked() == crate::comp::Comp::Hyprland;
+        y = title(ui, b.x, y, b.w, if hypr { "Hyprland: что приносит yami" } else { "niri: что приносит yami" });
+        let nl = &st.niri_link;
+        let (state, c) = if nl.connected {
+            (crate::tf!("подключён: {}", "connected: {}", "conectado: {}", yami_px::paths::pretty(&nl.path)), ui.t.ok)
+        } else if nl.exists {
+            (crate::tf!("не подключён к {}", "not in {}", "fora de {}", yami_px::paths::pretty(&nl.path)), ui.t.warn)
+        } else if hypr {
+            ("конфига Hyprland пока нет".to_string(), ui.t.warn)
+        } else {
+            ("конфига niri пока нет".to_string(), ui.t.warn)
+        };
+        ui.text_in(PX, R::new(lx, y, half, 28), &state, c);
+        if nl.connected {
+            ui.button(R::new(rx, y, half, 28), "убрать строку yami", "close", Tone::Plain, false, true, Act::SCycle("niri_disconnect"));
+        } else {
+            ui.button(R::new(rx, y, half, 28), "подключить одной строкой", "plus", Tone::Primary, false, true, Act::SCycle("niri_connect"));
+        }
+        y += 34;
+        if !st.niri_note.is_empty() {
+            y += ui.wrap(PX, R::new(lx, y, b.w, 40), &st.niri_note, ui.t.text_dim, 3) + 6;
+        }
+        y = niri_parts(ui, st, b, y);
     }
-    y += 34;
-    if !st.niri_note.is_empty() {
-        y += ui.wrap(PX, R::new(lx, y, b.w, 40), &st.niri_note, ui.t.text_dim, 3) + 6;
-    }
-    y = niri_parts(ui, st, b, y);
     y = title(ui, b.x, y, b.w, "быстро");
     let bw = (b.w - 18) / 4;
     for (i, (label, icon, act)) in [("заблокировать", "lock", Act::SCycle("do_lock")), ("микшер", "speaker", Act::Pavu), ("процессы", "cpu", Act::SysMon), ("перечитать", "reboot", Act::SCycle("reload"))].into_iter().enumerate() {
@@ -396,8 +402,9 @@ pub(crate) fn niri_parts(ui: &mut Ui, st: &State, b: R, mut y: i32) -> i32 {
     let s = &st.set;
     let half = (b.w - 20) / 2;
     let (lx, rx) = (b.x, b.x + half + 20);
+    let hypr = crate::comp::linked() == crate::comp::Comp::Hyprland;
     for (i, (k, name, hint, on)) in [
-        ("niri_look", "вид niri от yami", "ввод, окна, анимации", s.niri_look),
+        ("niri_look", if hypr { "вид Hyprland от yami" } else { "вид niri от yami" }, "ввод, окна, анимации", s.niri_look),
         ("niri_keys", "клавиши yami", "настройки → клавиши", s.niri_keys),
         ("niri_rules", "правила окон", "размытие, игры, плавающие окна", s.niri_rules),
         ("niri_colors", "цвета и курсор", "рамки окон в палитре", s.niri_colors),
@@ -413,7 +420,8 @@ pub(crate) fn niri_parts(ui: &mut Ui, st: &State, b: R, mut y: i32) -> i32 {
         }
     }
     y += 46;
-    y += ui.wrap(PX, R::new(lx, y, b.w, 40), "что написано в config.kdl ниже строки yami — главнее любой части", ui.t.text_faint, 2) + 12;
+    let note = if hypr { "что написано в hyprland.lua ниже строки yami — главнее любой части" } else { "что написано в config.kdl ниже строки yami — главнее любой части" };
+    y += ui.wrap(PX, R::new(lx, y, b.w, 40), note, ui.t.text_faint, 2) + 12;
     y
 }
 
@@ -600,13 +608,13 @@ pub(crate) fn tab_about(ui: &mut Ui, st: &State, b: R) {
     let face = font::px(32);
     ui.text(face, b.x, y, "YAMI", t.red);
     y += ui.f.line(face) + 4;
-    ui.text_in(PX, R::new(b.x, y, b.w, 20), &crate::tf!("yami-shell {} — лёгкий Wayland-шелл для niri на Rust", "yami-shell {} — a lightweight Wayland shell for niri, written in Rust", "yami-shell {} — um shell Wayland leve para niri, escrito em Rust", env!("CARGO_PKG_VERSION")), t.text_dim);
+    ui.text_in(PX, R::new(b.x, y, b.w, 20), &crate::tf!("yami-shell {} — лёгкий Wayland-шелл для niri, Hyprland и wlroots", "yami-shell {} — a light Wayland shell for niri, Hyprland and wlroots", "yami-shell {} — um shell Wayland leve para niri, Hyprland e wlroots", env!("CARGO_PKG_VERSION")), t.text_dim);
     y += 34;
     let up = st.started.elapsed().as_secs();
     let rows = [
         ("память шелла", crate::tf!("{:.1} МБ", "{:.1} MB", "{:.1} MB", st.rss)),
         ("работает", crate::tf!("{} ч {} мин", "{} h {} min", "{} h {} min", up / 3600, up / 60 % 60)),
-        ("niri", if st.niri.yami { "yami-niri (форк)".to_string() } else { "стоковый".to_string() }),
+        ("композитор", if st.niri.yami { "yami-niri (форк)".to_string() } else if st.niri.comp == crate::comp::Comp::Niri { "niri".to_string() } else { crate::comp::name(st.niri.comp) }),
         ("окон", st.niri.wins.len().to_string()),
         ("уведомлений в истории", st.notifs.history.len().to_string()),
         ("настройки", "~/.config/yami/shell.json".to_string()),

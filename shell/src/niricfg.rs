@@ -128,7 +128,7 @@ fn niri_exe() -> Option<PathBuf> {
 }
 
 /// `needle` — кусок файла `file`; файл отображается в память, а не читается (бинарь niri — десятки МБ)
-fn file_contains(file: &Path, needle: &[u8]) -> bool {
+pub(crate) fn file_contains(file: &Path, needle: &[u8]) -> bool {
     use std::os::unix::io::AsRawFd;
     let Ok(f) = std::fs::File::open(file) else { return false };
     let len = f.metadata().map(|m| m.len() as usize).unwrap_or(0);
@@ -174,7 +174,7 @@ fn off_mark() -> PathBuf {
 }
 
 /// программы, которые спорят с yami, если конфиг niri их запускает: вид спора — для подписи
-const OTHERS: &[(&str, &str)] = &[
+pub(crate) const OTHERS: &[(&str, &str)] = &[
     ("waybar", "bar"),
     ("ironbar", "bar"),
     ("yambar", "bar"),
@@ -317,7 +317,7 @@ fn insert_block(text: &str, cfg: &Path) -> String {
 }
 
 /// копия рядом с конфигом: config.kdl.bak-yami-ГГГГММДД-ЧЧММСС
-fn backup(cfg: &Path, text: &str) -> Result<PathBuf, String> {
+pub(crate) fn backup(cfg: &Path, text: &str) -> Result<PathBuf, String> {
     let t = yami_px::time::local_now();
     let name = format!("{}.bak-yami-{:04}{:02}{:02}-{:02}{:02}{:02}", cfg.file_name().and_then(|n| n.to_str()).unwrap_or("config.kdl"), t.year, t.mon, t.day, t.hour, t.min, t.sec);
     let mut p = cfg.with_file_name(&name);
@@ -484,6 +484,7 @@ pub fn write_all() {
     let lvl = crate::niri::config_level(crate::niri::fork_level());
     let p = niri_dir().join("rules.kdl");
     put(&p, &set.fx_kdl(lvl, false));
+    crate::hyprcfg::write(&set, false);
 }
 
 pub fn cli(y: &crate::cmd::Sty, args: &[&str]) -> i32 {

@@ -1,0 +1,910 @@
+// Часть yami в конфиге Hyprland — как с niri (niricfg.rs): конфиг Hyprland твой, yami подключается одной
+// строкой в начале (`yami hypr connect`, первая настройка, установщик), всё, что ниже, главнее. Своего
+// конфига нет или это стартовый самого Hyprland (его текст вшит в бинарь, сверяется целиком) — yami кладёт
+// свой стартовый, прежний — в копию рядом. Части — в ~/.config/yami/hypr, их пишет шелл:
+//   yami.lua      его запускает hyprland.lua: включённые части и автозапуск шелла
+//   look.lua      вид от yami: ввод, отступы, рамки, анимации, размытие (niriLook)
+//   colors.lua cursor.lua   рамки в цветах палитры и курсор, их пишет recolor (niriColors)
+//   rules.lua     размытие панелей, плавающие окна, игры, «не показывать в трансляциях» (niriRules)
+//   binds.lua     клавиши и раскладки: из той же таблицы, что для niri (keys.rs, niriKeys)
+// Hyprland ≥ 0.55 читает hyprland.lua (Lua: hl.bind, hl.window_rule…), старый — hyprland.conf; для
+// старого те же части пишутся в .conf (`source =`). Ошибка в части не ломает твой конфиг: каждая часть
+// и каждое сочетание запускаются под pcall, что не прошло — в уведомлении Hyprland.
+
+use crate::config::Settings;
+use crate::hypr::{lua_str, Dialect};
+use std::path::{Path, PathBuf};
+
+/// части в порядке подключения: позже — главнее
+const PARTS: [&str; 6] = ["look", "colors", "cursor", "rules", "binds", "monitors"];
+
+fn part_on(s: &Settings, part: &str) -> bool {
+    match part {
+        "look" => s.niri_look,
+        "colors" | "cursor" => s.niri_colors,
+        "rules" => s.niri_rules,
+        "binds" => s.niri_keys,
+        "monitors" => s.niri_screens,
+        _ => false,
+    }
+}
+
+pub fn dir() -> PathBuf {
+    crate::dirs::yami_dir().join("hypr")
+}
+
+fn hypr_dir() -> PathBuf {
+    yami_px::paths::config_dir().join("hypr")
+}
+
+/// какой конфиг Hyprland прочтёт, без запущенного Hyprland: свой hyprland.lua — Lua, свой только .conf —
+/// старый; своего нет — по примеру, что поставил пакет (у Lua-версий /usr/share/hypr/hyprland.lua)
+pub fn dialect() -> Dialect {
+    let d = hypr_dir();
+    if d.join("hyprland.lua").exists() {
+        return Dialect::Lua;
+    }
+    if d.join("hyprland.conf").exists() {
+        return Dialect::Legacy;
+    }
+    let data = std::env::var("XDG_DATA_DIRS").unwrap_or_else(|_| "/usr/local/share:/usr/share".into());
+    let roots: Vec<PathBuf> = data.split(':').filter(|s| !s.is_empty()).map(|s| PathBuf::from(s).join("hypr")).collect();
+    if roots.iter().any(|r| r.join("hyprland.lua").exists()) {
+        return Dialect::Lua;
+    }
+    if roots.iter().any(|r| r.join("hyprland.conf").exists()) {
+        return Dialect::Legacy;
+    }
+    Dialect::Lua
+}
+
+fn ext(d: Dialect) -> &'static str {
+    match d {
+        Dialect::Lua => "lua",
+        Dialect::Legacy => "conf",
+    }
+}
+
+/// конфиг Hyprland, который он прочтёт
+pub fn config_path() -> PathBuf {
+    hypr_dir().join(format!("hyprland.{}", ext(dialect())))
+}
+
+/// Hyprland стоит или под ним этот сеанс: тогда части пишутся вместе с частями niri (раз за процесс:
+/// зовут на каждый шаг ползунка, а PATH — десяток stat)
+pub fn wanted() -> bool {
+    static W: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *W.get_or_init(|| crate::comp::running() == crate::comp::Comp::Hyprland || crate::comp::installed("Hyprland") || crate::comp::installed("hyprland"))
+}
+
+/// записать, если другое; true — записано
+fn put(p: &Path, text: &str) -> bool {
+    if std::fs::read_to_string(p).ok().as_deref() == Some(text) {
+        return false;
+    }
+    if let Some(d) = p.parent() {
+        let _ = std::fs::create_dir_all(d);
+    }
+    crate::config::write_atomic(p, text).is_ok()
+}
+
+/// перечитать сейчас (экраны: откат после записи)
+pub fn reload_now() {
+    reload();
+}
+
+/// часть с экранами (settings → screens): какой вид читает запущенный Hyprland
+pub fn monitors_path() -> PathBuf {
+    dir().join(format!("monitors.{}", ext(crate::hypr::dialect())))
+}
+
+/// VRR экрана по нашей части: 2 — «в играх» (Hyprland: только на весь экран), None — экрана в ней нет
+pub fn vrr_of(name: &str) -> Option<u8> {
+    let t = std::fs::read_to_string(dir().join("monitors.lua")).ok()?;
+    let l = t.lines().find(|l| l.contains(&format!("output = {}", lua_str(name))))?;
+    let v = l.split("vrr = ").nth(1)?.chars().next()?.to_digit(10)?;
+    Some(v.min(2) as u8)
+}
+
+/// экраны: оба вида; включённые сдвинуты так, чтобы схема начиналась в 0,0
+pub fn write_monitors(outs: &[crate::displays::Out]) {
+    let on: Vec<&crate::displays::Out> = outs.iter().filter(|o| o.on).collect();
+    let mx = on.iter().map(|o| o.x).min().unwrap_or(0);
+    let my = on.iter().map(|o| o.y).min().unwrap_or(0);
+    const TR: [&str; 8] = ["normal", "90", "180", "270", "flipped", "flipped-90", "flipped-180", "flipped-270"];
+    let mut lua = head(Dialect::Lua, "screens (settings → screens)");
+    let mut conf = head(Dialect::Legacy, "screens (settings → screens)");
+    for o in outs {
+        if !o.on {
+            lua += &format!("hl.monitor({{ output = {}, disabled = true }})\n", lua_str(&o.name));
+            conf += &format!("monitor = {}, disable\n", o.name);
+            continue;
+        }
+        let m = o.modes.get(o.mode).cloned().unwrap_or_default();
+        let mode = format!("{}x{}@{:.2}", m.w, m.h, m.mhz as f64 / 1000.0);
+        let pos = format!("{}x{}", o.x - mx, o.y - my);
+        let tr = TR.iter().position(|t| *t == o.transform).unwrap_or(0);
+        lua += &format!("hl.monitor({{ output = {}, mode = \"{mode}\", position = \"{pos}\", scale = {}, transform = {tr}, vrr = {} }})\n", lua_str(&o.name), o.scale, o.vrr);
+        conf += &format!("monitor = {}, {mode}, {pos}, {}, transform, {tr}, vrr, {}\n", o.name, o.scale, o.vrr);
+    }
+    let d = dir();
+    let a = put(&d.join("monitors.lua"), &lua);
+    let b = put(&d.join("monitors.conf"), &conf);
+    // части включаются в yami.lua по настройкам: экраны записали — их часть должна быть в списке
+    let set = Settings::load();
+    for dl in [Dialect::Lua, Dialect::Legacy] {
+        put(&d.join(format!("yami.{}", ext(dl))), &entry(&set, dl));
+    }
+    if a || b {
+        reload();
+    }
+}
+
+/// запущенный Hyprland перечитывает конфиг: dofile-части сам он не видит
+fn reload() {
+    if crate::comp::running() == crate::comp::Comp::Hyprland {
+        let _ = crate::hypr::request("reload");
+    }
+}
+
+fn head(d: Dialect, what: &str) -> String {
+    let c = if d == Dialect::Lua { "--" } else { "#" };
+    format!("{c} yami: {what}, written by yami-shell. Do not edit: it is rewritten; your own lines go in your Hyprland config.\n")
+}
+
+// ── части ────────────────────────────────────────────────────────────────────
+
+/// yami.lua / yami.conf: включённые части и автозапуск
+fn entry(set: &Settings, d: Dialect) -> String {
+    let mut t = head(d, "the parts switched on in settings → system → compositor, and the shell's autostart");
+    let start = "n=0; until yami-shell; do n=$((n+1)); [ $n -ge 10 ] && break; sleep 1; done";
+    let clip = ["wl-paste --type text --watch cliphist store", "wl-paste --type image --watch cliphist store"];
+    match d {
+        Dialect::Lua => {
+            // шелл и модули живут в ~/.local/bin, а PATH сеанса (вход через bash на Arch) его может не знать
+            t.push_str("local home = os.getenv(\"HOME\") or \"\"\nlocal path = os.getenv(\"PATH\") or \"/usr/bin\"\nif not (\":\" .. path .. \":\"):find(\":\" .. home .. \"/.local/bin:\", 1, true) then hl.env(\"PATH\", home .. \"/.local/bin:\" .. path) end\n");
+            t.push_str("local dir = (os.getenv(\"XDG_CONFIG_HOME\") or (home .. \"/.config\")) .. \"/yami/hypr/\"\n");
+            t.push_str("local function part(name)\n    local f = io.open(dir .. name, \"r\")\n    if not f then return end\n    f:close()\n    local ok, e = pcall(dofile, dir .. name)\n    if not ok then hl.notification.create({ text = \"yami \" .. name .. \": \" .. tostring(e), timeout = 10000 }) end\nend\n");
+            for p in PARTS.iter().filter(|p| part_on(set, p)) {
+                t.push_str(&format!("part(\"{p}.lua\")\n"));
+            }
+            t.push_str("\n-- the shell (a second copy exits by itself) and the clipboard history\nhl.on(\"hyprland.start\", function()\n");
+            for c in std::iter::once(start).chain(clip) {
+                t.push_str(&format!("    hl.exec_cmd({})\n", lua_str(c)));
+            }
+            t.push_str("end)\n");
+        }
+        Dialect::Legacy => {
+            // source файла, которого нет, — ошибка конфига: только те, что уже лежат
+            for p in PARTS.iter().filter(|p| part_on(set, p) && dir().join(format!("{p}.conf")).exists()) {
+                t.push_str(&format!("source = ~/.config/yami/hypr/{p}.conf\n"));
+            }
+            t.push_str("\n# the shell (a second copy exits by itself) and the clipboard history; ~/.local/bin first\n");
+            for c in std::iter::once(start).chain(clip) {
+                t.push_str(&format!("exec-once = export PATH=\"$HOME/.local/bin:$PATH\"; {c}\n"));
+            }
+        }
+    }
+    t
+}
+
+/// вид yami: ввод как у niri yami, отступы и рамка из настроек (settings → windows), без теней и логотипа
+fn look(set: &Settings, d: Dialect) -> String {
+    let g = set.num("win_gap");
+    let (top, right, bottom, left) = (set.num("win_top"), set.num("win_right"), set.num("win_bottom"), set.num("win_left"));
+    let border = set.num("win_border");
+    let radius = set.num("win_radius");
+    let blur = set.blur_on() || set.blur_term();
+    let anim = set.anim();
+    let mut t = head(d, "its look of Hyprland: input, gaps, borders, animations, blur");
+    match d {
+        Dialect::Lua => t.push_str(&format!(
+            "hl.config({{\n    input = {{ repeat_delay = 250, repeat_rate = 45, numlock_by_default = true, accel_profile = \"flat\", follow_mouse = 1,\n        touchpad = {{ tap_to_click = true, natural_scroll = true }} }},\n    general = {{ gaps_in = {gi}, gaps_out = {{ top = {top}, right = {right}, bottom = {bottom}, left = {left} }}, border_size = {border}, allow_tearing = {tear} }},\n    decoration = {{ rounding = {radius}, shadow = {{ enabled = false }}, blur = {{ enabled = {blur}, size = 4, passes = 3, noise = 0.03, vibrancy = 0.2 }} }},\n    animations = {{ enabled = {anim} }},\n    misc = {{ disable_hyprland_logo = true, disable_splash_rendering = true, force_default_wallpaper = 0 }},\n}})\n",
+            gi = (g / 2).max(0),
+            tear = set.game_tearing,
+        )),
+        Dialect::Legacy => t.push_str(&format!(
+            "input {{\n    repeat_delay = 250\n    repeat_rate = 45\n    numlock_by_default = true\n    accel_profile = flat\n    follow_mouse = 1\n    touchpad {{\n        tap-to-click = true\n        natural_scroll = true\n    }}\n}}\ngeneral {{\n    gaps_in = {gi}\n    gaps_out = {top},{right},{bottom},{left}\n    border_size = {border}\n    allow_tearing = {tear}\n}}\ndecoration {{\n    rounding = {radius}\n    shadow {{\n        enabled = false\n    }}\n    blur {{\n        enabled = {blur}\n        size = 4\n        passes = 3\n        noise = 0.03\n        vibrancy = 0.2\n    }}\n}}\nanimations {{\n    enabled = {anim}\n}}\nmisc {{\n    disable_hyprland_logo = true\n    disable_splash_rendering = true\n    force_default_wallpaper = 0\n}}\n",
+            gi = (g / 2).max(0),
+            tear = set.game_tearing,
+        )),
+    }
+    t
+}
+
+/// rgb(…) для Hyprland из «#rrggbb»
+fn rgb(hex: &str) -> String {
+    let h: String = hex.trim_start_matches('#').chars().filter(|c| c.is_ascii_hexdigit()).take(6).collect();
+    format!("rgb({})", if h.len() == 6 { h } else { "888888".into() })
+}
+
+/// рамки в цветах палитры (recolor: activе — акцент, неактивная — цвет рамок, срочная — яркий)
+pub fn colors(cfg: &Path, accent: &str, border: &str, bright: &str) {
+    if !wanted() {
+        return;
+    }
+    let d = cfg.join("yami/hypr");
+    let a = put(&d.join("colors.lua"), &format!("{}hl.config({{ general = {{ col = {{ active_border = {}, inactive_border = {} }} }}, group = {{ col = {{ border_active = {}, border_inactive = {} }} }} }})\n-- urgent: {}\n", head(Dialect::Lua, "border colours of the palette"), lua_str(&rgb(accent)), lua_str(&rgb(border)), lua_str(&rgb(accent)), lua_str(&rgb(border)), rgb(bright)));
+    let b = put(&d.join("colors.conf"), &format!("{}general {{\n    col.active_border = {}\n    col.inactive_border = {}\n}}\n", head(Dialect::Legacy, "border colours of the palette"), rgb(accent), rgb(border)));
+    if a || b {
+        reload();
+    }
+}
+
+/// курсор (recolor): тема и размер для Hyprland и его программ; None — «не трогать»
+pub fn cursor(cfg: &Path, theme: Option<(&str, i32)>) {
+    if !wanted() {
+        return;
+    }
+    let d = cfg.join("yami/hypr");
+    let Some((name, size)) = theme else {
+        let _ = std::fs::remove_file(d.join("cursor.lua"));
+        let _ = std::fs::remove_file(d.join("cursor.conf"));
+        return;
+    };
+    let _ = put(&d.join("cursor.lua"), &format!("{}hl.env(\"XCURSOR_THEME\", {})\nhl.env(\"XCURSOR_SIZE\", \"{size}\")\nhl.env(\"HYPRCURSOR_SIZE\", \"{size}\")\n", head(Dialect::Lua, "the cursor"), lua_str(name)));
+    let _ = put(&d.join("cursor.conf"), &format!("{}env = XCURSOR_THEME,{name}\nenv = XCURSOR_SIZE,{size}\nenv = HYPRCURSOR_SIZE,{size}\n", head(Dialect::Legacy, "the cursor")));
+    // запущенному Hyprland — сразу (env действует только на программы, что запустятся потом)
+    if crate::comp::running() == crate::comp::Comp::Hyprland {
+        let _ = crate::hypr::request(&format!("setcursor {name} {size}"));
+    }
+}
+
+/// одно правило окон: что ищем (class/title → регулярка) и что делаем
+struct Rule {
+    class: Vec<String>,
+    title: Vec<String>,
+    does: Vec<(&'static str, String)>,
+}
+
+fn alt(v: &[String]) -> Option<String> {
+    (!v.is_empty()).then(|| if v.len() == 1 { v[0].clone() } else { format!("({})", v.join("|")) })
+}
+
+/// правила: размытие панелей шелла, плавающие окна, игры, спрятанное из трансляций (как rules.kdl niri)
+fn rules(set: &Settings, d: Dialect, curtain: bool) -> String {
+    let mut r: Vec<Rule> = vec![];
+    let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    // диалоги и мелкие окна настройки — плавающими (как base.kdl niri)
+    r.push(Rule { class: ids(&["^org\\.pulseaudio\\.pavucontrol$", "^nm-connection-editor$", "^xdg-desktop-portal", "^yami-files-pick$"]), title: vec![], does: vec![("float", "true".into())] });
+    r.push(Rule { class: vec![], title: ids(&["^(Open|Save|Открыть|Сохранить)( (File|Files|Folder|As|Image)| (файл|файлы|папку|как))?(…|\\.\\.\\.)?$"]), does: vec![("float", "true".into()), ("center", "true".into())] }); // i18n-ok
+    if set.float_media {
+        let mut c = ids(&["^yami-view$", "^yami-play$", "^imv$", "^feh$", "^nsxiv$", "^sxiv$", "^org\\.gnome\\.Loupe$", "^org\\.gnome\\.eog$", "^org\\.kde\\.gwenview$", "^qimgv$", "^swayimg$", "^mpv$", "^vlc$", "^org\\.gnome\\.Showtime$"]);
+        c.sort();
+        r.push(Rule { class: c, title: vec![], does: vec![("float", "true".into()), ("center", "true".into())] });
+    }
+    if set.float_pip {
+        r.push(Rule { class: vec![], title: ids(&["^(Picture-in-Picture|Картинка в картинке)$"]), does: vec![("float", "true".into()), ("pin", "true".into())] }); // i18n-ok
+    }
+    let extra = crate::games::id_regexes(&set.float_apps);
+    if !extra.is_empty() {
+        r.push(Rule { class: extra, title: vec![], does: vec![("float", "true".into())] });
+    }
+    // игры: на весь экран, без рамки и скруглений, разрывы кадра по желанию (general.allow_tearing — в look)
+    let mut games = ids(&["^steam_app_", "^gamescope$"]);
+    games.extend(crate::games::id_regexes(&set.game_apps));
+    let mut g = vec![("border_size", "0".into()), ("rounding", "0".into())];
+    if set.game_fullscreen {
+        g.push(("fullscreen", "true".into()));
+    }
+    if set.game_tearing {
+        g.push(("immediate", "true".into()));
+    }
+    r.push(Rule { class: games, title: vec![], does: g });
+    // шторка опущена: у Hyprland нет слоя «только для трансляций» — все окна из трансляций прочь
+    if curtain {
+        r.push(Rule { class: vec![".*".into()], title: vec![], does: vec![("no_screen_share", "true".into())] });
+    }
+    let hide = crate::games::id_regexes(&set.cast_hide);
+    if !hide.is_empty() {
+        r.push(Rule { class: hide, title: vec![], does: vec![("no_screen_share", "true".into())] });
+    }
+    // слои шелла: размытие под панелями (прозрачные поля под тенью — не размывать), уведомления — не в трансляции
+    let blur_ns = "^yami-(bar|dock|popup|menu|launcher|power|settings|walls|osd|notif|widget|reply|title)$";
+    let mut layers: Vec<(String, Vec<(&str, String)>)> = vec![];
+    if set.blur_on() {
+        layers.push((blur_ns.into(), vec![("blur", "true".into()), ("ignore_alpha", "0.3".into())]));
+    }
+    if !set.notif_cast {
+        layers.push(("^yami-(notif|osd)$".into(), vec![("no_screen_share", "true".into())]));
+    }
+    let term = "^(kitty|foot|Alacritty|org\\.wezfurlong\\.wezterm|com\\.mitchellh\\.ghostty)$";
+    let mut t = head(d, "window and layer rules (settings → look, windows, games)");
+    match d {
+        Dialect::Lua => {
+            t.push_str("local function rule(spec) local ok, e = pcall(hl.window_rule, spec) if not ok then hl.notification.create({ text = \"yami rules: \" .. tostring(e), timeout = 10000 }) end end\n");
+            t.push_str("local function layer(spec) local ok, e = pcall(hl.layer_rule, spec) if not ok then hl.notification.create({ text = \"yami rules: \" .. tostring(e), timeout = 10000 }) end end\n");
+            for x in &r {
+                let mut m = vec![];
+                if let Some(c) = alt(&x.class) {
+                    m.push(format!("class = {}", lua_str(&c)));
+                }
+                if let Some(c) = alt(&x.title) {
+                    m.push(format!("title = {}", lua_str(&c)));
+                }
+                let does: Vec<String> = x.does.iter().map(|(k, v)| format!("{k} = {v}")).collect();
+                t.push_str(&format!("rule({{ match = {{ {} }}, {} }})\n", m.join(", "), does.join(", ")));
+            }
+            for (ns, does) in &layers {
+                let does: Vec<String> = does.iter().map(|(k, v)| format!("{k} = {v}")).collect();
+                t.push_str(&format!("layer({{ match = {{ namespace = {} }}, {} }})\n", lua_str(ns), does.join(", ")));
+            }
+            if !set.blur_term() {
+                t.push_str(&format!("rule({{ match = {{ class = {} }}, no_blur = true }})\n", lua_str(term)));
+            }
+        }
+        Dialect::Legacy => {
+            for x in &r {
+                let mut m = vec![];
+                if let Some(c) = alt(&x.class) {
+                    m.push(format!("class:{c}"));
+                }
+                if let Some(c) = alt(&x.title) {
+                    m.push(format!("title:{c}"));
+                }
+                for (k, v) in &x.does {
+                    let name = match *k {
+                        "border_size" => format!("bordersize {v}"),
+                        "no_screen_share" => "noscreenshare".into(),
+                        "fullscreen" | "float" | "center" | "pin" | "immediate" => k.to_string(),
+                        _ => format!("{k} {v}"),
+                    };
+                    t.push_str(&format!("windowrulev2 = {name}, {}\n", m.join(", ")));
+                }
+            }
+            for (ns, does) in &layers {
+                for (k, v) in does {
+                    let name = match *k {
+                        "ignore_alpha" => format!("ignorealpha {v}"),
+                        "no_screen_share" => "noscreenshare".into(),
+                        _ => k.to_string(),
+                    };
+                    t.push_str(&format!("layerrule = {name}, {ns}\n"));
+                }
+            }
+            if !set.blur_term() {
+                t.push_str(&format!("windowrulev2 = noblur, class:{term}\n"));
+            }
+        }
+    }
+    t
+}
+
+// ── клавиши ──────────────────────────────────────────────────────────────────
+
+/// «Mod+Shift+E» niri → модификаторы и клавиша Hyprland
+fn key_parts(k: &str) -> (Vec<&'static str>, String) {
+    let mut mods = vec![];
+    let mut key = String::new();
+    for p in k.split('+') {
+        match p {
+            "Mod" | "Super" | "Win" => mods.push("SUPER"),
+            "Ctrl" | "Control" => mods.push("CTRL"),
+            "Shift" => mods.push("SHIFT"),
+            "Alt" => mods.push("ALT"),
+            "WheelScrollDown" => key = "mouse_down".into(),
+            "WheelScrollUp" => key = "mouse_up".into(),
+            "WheelScrollRight" => key = "mouse_right".into(),
+            "WheelScrollLeft" => key = "mouse_left".into(),
+            other => key = other.to_string(),
+        }
+    }
+    (mods, key)
+}
+
+/// слова действия niri: имя и аргументы (строки в кавычках — без кавычек)
+fn words(act: &str) -> (String, Vec<String>) {
+    let t = act.trim().trim_end_matches(';').trim();
+    let mut out: Vec<String> = vec![];
+    let mut cur = String::new();
+    let (mut quoted, mut esc, mut any) = (false, false, false);
+    for c in t.chars() {
+        if quoted {
+            match c {
+                _ if esc => {
+                    cur.push(match c {
+                        'n' => '\n',
+                        't' => '\t',
+                        c => c,
+                    });
+                    esc = false;
+                }
+                '\\' => esc = true,
+                '"' => quoted = false,
+                c => cur.push(c),
+            }
+        } else if c == '"' {
+            quoted = true;
+            any = true;
+        } else if c.is_whitespace() {
+            if any || !cur.is_empty() {
+                out.push(std::mem::take(&mut cur));
+                any = false;
+            }
+        } else {
+            cur.push(c);
+        }
+    }
+    if any || !cur.is_empty() {
+        out.push(cur);
+    }
+    let name = if out.is_empty() { String::new() } else { out.remove(0) };
+    (name, out)
+}
+
+/// аргумент для sh: как есть, если безопасен, иначе в одинарных кавычках
+fn sh_arg(a: &str) -> String {
+    if !a.is_empty() && a.chars().all(|c| c.is_ascii_alphanumeric() || "-_./:=@%+,".contains(c)) {
+        a.to_string()
+    } else {
+        format!("'{}'", a.replace('\'', "'\\''"))
+    }
+}
+
+/// действие niri → (выражение Lua, диспетчер старого конфига, повторять ли при удержании)
+fn hypr_action(act: &str) -> Option<(String, String, bool)> {
+    let (name, args) = words(act);
+    let n = |i: usize| args.get(i).cloned().unwrap_or_default();
+    let pct = |s: &str, full: f64| -> i64 { (s.trim_end_matches('%').parse::<f64>().unwrap_or(0.0) * full / 100.0).round() as i64 };
+    let dir = |d: &str| (format!("{{ direction = \"{d}\" }}"), d[..1].to_string());
+    Some(match name.as_str() {
+        "spawn" => {
+            let cmd = args.iter().map(|a| sh_arg(a)).collect::<Vec<_>>().join(" ");
+            (format!("hl.dsp.exec_cmd({})", lua_str(&cmd)), format!("exec, {cmd}"), false)
+        }
+        "spawn-sh" => {
+            let cmd = n(0);
+            let rep = cmd.contains("wpctl") || cmd.contains("brightnessctl");
+            // в .conf строка — до конца строки: перевод строки в своей команде дописал бы в конфиг своё
+            let one = cmd.replace(['\n', '\r'], "; ");
+            (format!("hl.dsp.exec_cmd({})", lua_str(&cmd)), format!("exec, {one}"), rep)
+        }
+        "close-window" => ("hl.dsp.window.close()".into(), "killactive,".into(), false),
+        "maximize-column" | "maximize-window-to-edges" => ("hl.dsp.window.fullscreen({ mode = \"maximized\" })".into(), "fullscreen, 1".into(), false),
+        "fullscreen-window" => ("hl.dsp.window.fullscreen({ mode = \"fullscreen\" })".into(), "fullscreen, 0".into(), false),
+        "toggle-window-floating" => ("hl.dsp.window.float({ action = \"toggle\" })".into(), "togglefloating,".into(), false),
+        "toggle-column-tabbed-display" => ("hl.dsp.group.toggle()".into(), "togglegroup,".into(), false),
+        "center-column" => ("hl.dsp.window.center()".into(), "centerwindow,".into(), false),
+        "set-column-width" => {
+            let x = pct(&n(0), 1920.0);
+            (format!("hl.dsp.window.resize({{ x = {x}, y = 0, relative = true }})"), format!("resizeactive, {x} 0"), true)
+        }
+        "set-window-height" => {
+            let y = pct(&n(0), 1080.0);
+            (format!("hl.dsp.window.resize({{ x = 0, y = {y}, relative = true }})"), format!("resizeactive, 0 {y}"), true)
+        }
+        "focus-column-left" | "focus-column-right" | "focus-window-or-workspace-up" | "focus-window-or-workspace-down" => {
+            let (lua, l) = dir(if name.ends_with("left") { "left" } else if name.ends_with("right") { "right" } else if name.ends_with("up") { "up" } else { "down" });
+            (format!("hl.dsp.focus({lua})"), format!("movefocus, {l}"), true)
+        }
+        "move-column-left" | "move-column-right" | "move-window-up-or-to-workspace-up" | "move-window-down-or-to-workspace-down" => {
+            let (lua, l) = dir(if name.ends_with("left") { "left" } else if name.ends_with("right") { "right" } else if name.ends_with("up") { "up" } else { "down" });
+            (format!("hl.dsp.window.move({lua})"), format!("movewindow, {l}"), true)
+        }
+        "focus-workspace" => {
+            let w: i64 = n(0).parse().ok()?;
+            (format!("hl.dsp.focus({{ workspace = {w} }})"), format!("workspace, {w}"), false)
+        }
+        "move-column-to-workspace" => {
+            let w: i64 = n(0).parse().ok()?;
+            (format!("hl.dsp.window.move({{ workspace = {w} }})"), format!("movetoworkspace, {w}"), false)
+        }
+        "focus-workspace-up" | "focus-workspace-down" => {
+            let r = if name.ends_with("up") { "r-1" } else { "r+1" };
+            (format!("hl.dsp.focus({{ workspace = \"{r}\" }})"), format!("workspace, {r}"), false)
+        }
+        "move-column-to-workspace-up" | "move-column-to-workspace-down" => {
+            let r = if name.ends_with("up") { "r-1" } else { "r+1" };
+            (format!("hl.dsp.window.move({{ workspace = \"{r}\" }})"), format!("movetoworkspace, {r}"), false)
+        }
+        // отпущенная клавиша разбудила бы экран: гасим через полсекунды
+        "power-off-monitors" => ("function() hl.timer(function() hl.dispatch(hl.dsp.dpms({ action = \"off\" })) end, { timeout = 500, type = \"oneshot\" }) end".into(), "exec, sleep 0.5 && hyprctl dispatch dpms off".into(), false),
+        "quit" => ("hl.dsp.exit()".into(), "exit,".into(), false),
+        // у Hyprland нет: обзор столов, подсказка клавиш, колонки niri, отдать все клавиши
+        _ => return None,
+    })
+}
+
+fn binds(set: &Settings, d: Dialect) -> String {
+    let mut t = head(d, "keybindings and keyboard layouts (settings → keys)");
+    let layout = crate::keys::layouts(set);
+    match d {
+        Dialect::Lua => {
+            t.push_str("-- yours go in hyprland.lua after yami's line; hl.unbind(\"SUPER + Q\") there frees one of these first\n");
+            t.push_str("local bad = {}\nlocal function bind(keys, make, opts)\n    local ok, e = pcall(function() hl.bind(keys, make(), opts) end)\n    if not ok then bad[#bad + 1] = keys .. \" (\" .. tostring(e) .. \")\" end\nend\n");
+        }
+        Dialect::Legacy => t.push_str("# yours go in hyprland.conf after yami's line; `unbind = SUPER, Q` there frees one of these first\n"),
+    }
+    for e in crate::keys::entries(set) {
+        let Some((lua, legacy, rep)) = hypr_action(&e.act) else { continue };
+        let (mods, key) = key_parts(&e.key);
+        if key.is_empty() {
+            continue;
+        }
+        let locked = e.opts.contains("allow-when-locked=true");
+        let rep = rep && !e.opts.contains("repeat=false");
+        match d {
+            Dialect::Lua => {
+                let mut keys = mods.join(" + ");
+                if !keys.is_empty() {
+                    keys += " + ";
+                }
+                keys += &key;
+                let mut opts = vec![format!("description = {}", lua_str(&e.title))];
+                if locked {
+                    opts.push("locked = true".into());
+                }
+                if rep {
+                    opts.push("repeating = true".into());
+                }
+                let make = format!("function() return {lua} end");
+                t.push_str(&format!("bind({}, {make}, {{ {} }})\n", lua_str(&keys), opts.join(", ")));
+            }
+            Dialect::Legacy => {
+                let flags = format!("{}{}", if locked { "l" } else { "" }, if rep { "e" } else { "" });
+                t.push_str(&format!("bind{flags} = {}, {key}, {legacy}\n", mods.join(" ")));
+            }
+        }
+    }
+    match d {
+        Dialect::Lua => {
+            t.push_str(&format!("\nhl.config({{ input = {{ kb_layout = {}, kb_options = {} }} }})\n", lua_str(&layout), lua_str(&set.kb_switch)));
+            t.push_str("if #bad > 0 then hl.notification.create({ text = \"yami: these keys are not set: \" .. table.concat(bad, \", \"), timeout = 10000 }) end\n");
+        }
+        Dialect::Legacy => t.push_str(&format!("\ninput {{\n    kb_layout = {layout}\n    kb_options = {}\n}}\n", set.kb_switch)),
+    }
+    t
+}
+
+/// все части обоих видов (какой прочтёт Hyprland, решает его версия); только когда Hyprland есть.
+/// curtain — шторка для трансляций опущена
+pub fn write(set: &Settings, curtain: bool) {
+    if wanted() && write_parts(set, curtain) {
+        reload();
+    }
+}
+
+fn write_parts(set: &Settings, curtain: bool) -> bool {
+    let d = dir();
+    let mut changed = false;
+    for dl in [Dialect::Lua, Dialect::Legacy] {
+        let e = ext(dl);
+        changed |= put(&d.join(format!("look.{e}")), &look(set, dl));
+        changed |= put(&d.join(format!("rules.{e}")), &rules(set, dl, curtain));
+        changed |= put(&d.join(format!("binds.{e}")), &binds(set, dl));
+        // последним: старый вид подключает только те части, что уже лежат
+        changed |= put(&d.join(format!("yami.{e}")), &entry(set, dl));
+    }
+    changed
+}
+
+// ── подключение ──────────────────────────────────────────────────────────────
+
+const BLOCK_HEAD_LUA: &str = "-- yami: its look, keys, window rules, colours and autostart (~/.config/yami/hypr).\n-- What you write below wins. `yami hypr disconnect` takes these lines out.\n";
+const BLOCK_HEAD_CONF: &str = "# yami: its look, keys, window rules, colours and autostart (~/.config/yami/hypr).\n# What you write below wins. `yami hypr disconnect` takes these lines out.\n";
+
+fn our_line(d: Dialect) -> String {
+    match d {
+        Dialect::Lua => "do local ok, e = pcall(dofile, (os.getenv(\"XDG_CONFIG_HOME\") or (os.getenv(\"HOME\") .. \"/.config\")) .. \"/yami/hypr/yami.lua\") if not ok then hl.notification.create({ text = \"yami: \" .. tostring(e), timeout = 10000 }) end end".into(),
+        Dialect::Legacy => "source = ~/.config/yami/hypr/yami.conf".into(),
+    }
+}
+
+fn is_our_line(l: &str) -> bool {
+    l.contains("/yami/hypr/yami.lua") || (l.trim_start().starts_with("source") && l.contains("yami/hypr/yami.conf"))
+}
+
+pub fn connected(text: &str) -> bool {
+    text.lines().any(|l| is_our_line(l) && !l.trim_start().starts_with("--") && !l.trim_start().starts_with('#'))
+}
+
+/// стартовый конфиг: строка yami, монитор «как есть» и место для своего
+fn start_config(d: Dialect) -> String {
+    match d {
+        Dialect::Lua => format!("-- Hyprland config. yami's part comes first; your own lines go below it and win.\n-- https://wiki.hypr.land/configuring/\n\n{BLOCK_HEAD_LUA}{}\n\nhl.monitor({{ output = \"\", mode = \"preferred\", position = \"auto\", scale = \"auto\" }})\n\n-- your lines\n", our_line(d)),
+        Dialect::Legacy => format!("# Hyprland config. yami's part comes first; your own lines go below it and win.\n\n{BLOCK_HEAD_CONF}{}\n\nmonitor = , preferred, auto, auto\n\n# your lines\n", our_line(d)),
+    }
+}
+
+fn insert_block(text: &str, d: Dialect) -> String {
+    let c = if d == Dialect::Lua { "--" } else { "#" };
+    let lines: Vec<&str> = text.lines().collect();
+    let at = lines.iter().position(|l| !(l.trim().is_empty() || l.trim_start().starts_with(c))).unwrap_or(lines.len());
+    let mut out = lines[..at].join("\n");
+    if !out.is_empty() && !out.ends_with("\n\n") {
+        out.push_str(if out.ends_with('\n') { "\n" } else { "\n\n" });
+    }
+    out.push_str(if d == Dialect::Lua { BLOCK_HEAD_LUA } else { BLOCK_HEAD_CONF });
+    out.push_str(&our_line(d));
+    out.push_str("\n\n");
+    out.push_str(&lines[at..].join("\n"));
+    out.push('\n');
+    out
+}
+
+/// конфиг — тот, что Hyprland пишет при первом запуске, без единой правки (его текст есть в бинаре)
+fn hypr_default(text: &str) -> bool {
+    let first = text.trim_start();
+    if !(first.starts_with("-- This is an example Hyprland") || first.starts_with("# #######") || first.starts_with("# This is an example Hyprland")) {
+        return false;
+    }
+    ["Hyprland", "hyprland"].iter().filter_map(|b| exe(b)).any(|e| crate::niricfg::file_contains(&e, text.as_bytes()))
+}
+
+fn exe(bin: &str) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path).map(|d| d.join(bin)).find(|p| p.is_file())
+}
+
+fn off_mark() -> PathBuf {
+    crate::config::state_dir().join("hypr-off")
+}
+
+/// Hyprland сам проверяет конфиг (`--verify-config`); нет Hyprland — не проверить
+fn validate(cfg: &Path) -> Result<(), String> {
+    let Some(h) = exe("Hyprland").or_else(|| exe("hyprland")) else { return Ok(()) };
+    let Ok(o) = std::process::Command::new(h).arg("--verify-config").arg("-c").arg(cfg).output() else { return Ok(()) };
+    let all = String::from_utf8_lossy(&o.stdout).to_string() + &String::from_utf8_lossy(&o.stderr);
+    if o.status.success() && !all.to_lowercase().contains("error") {
+        return Ok(());
+    }
+    let tail: Vec<&str> = all.lines().filter(|l| !l.trim().is_empty()).collect();
+    Err(tail[tail.len().saturating_sub(4)..].join("\n"))
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Mode {
+    Auto,
+    Replace,
+    Insert,
+}
+
+pub fn connect(mode: Mode) -> Result<String, String> {
+    crate::dirs::migrate();
+    let set = Settings::load();
+    let d = dialect();
+    // части нужны и тогда, когда Hyprland ещё не в PATH (поставят позже)
+    write_parts(&set, false);
+    let cfg0 = config_path();
+    let cfg = match std::fs::canonicalize(&cfg0) {
+        Ok(r) if r.starts_with("/nix/store") => return Err(crate::tf!("{} собран Nix: добавь в него сам строку\n  {}", "{} is built by Nix: add this line to it yourself\n  {}", "{} é gerado pelo Nix: adicione esta linha você mesmo\n  {}", yami_px::paths::pretty(&cfg0), our_line(d))),
+        Ok(r) => r,
+        Err(_) => cfg0.clone(),
+    };
+    let old = std::fs::read_to_string(&cfg).ok();
+    if mode != Mode::Replace && old.as_deref().is_some_and(connected) {
+        let _ = std::fs::remove_file(off_mark());
+        return Ok(crate::tf!("yami уже подключён к {}", "yami is already in {}", "o yami já está em {}", yami_px::paths::pretty(&cfg)));
+    }
+    let fresh = match (&old, mode) {
+        (None, _) | (Some(_), Mode::Replace) => true,
+        (Some(t), Mode::Auto) => hypr_default(t),
+        (Some(_), Mode::Insert) => false,
+    };
+    let text = if fresh { start_config(d) } else { insert_block(old.as_deref().unwrap_or(""), d) };
+    let saved = match old.as_deref() {
+        Some(t) => Some(crate::niricfg::backup(&cfg, t)?),
+        None => None,
+    };
+    if let Some(p) = cfg.parent() {
+        let _ = std::fs::create_dir_all(p);
+    }
+    crate::config::write_atomic(&cfg, &text).map_err(|e| format!("{}: {e}", cfg.display()))?;
+    if let Err(e) = validate(&cfg) {
+        match &old {
+            Some(t) => {
+                let _ = crate::config::write_atomic(&cfg, t);
+            }
+            None => {
+                let _ = std::fs::remove_file(&cfg);
+            }
+        }
+        return Err(crate::tf!("Hyprland не принял конфиг, всё как было:\n{}", "Hyprland rejected the config, nothing changed:\n{}", "o Hyprland recusou a configuração, nada mudou:\n{}", e));
+    }
+    let _ = std::fs::remove_file(off_mark());
+    let what = if fresh { crate::tf!("стартовый конфиг yami: {}", "yami's starting config: {}", "configuração inicial do yami: {}", yami_px::paths::pretty(&cfg)) } else { crate::tf!("одна строка yami в начале {}", "one yami line at the top of {}", "uma linha do yami no início de {}", yami_px::paths::pretty(&cfg)) };
+    Ok(match saved {
+        Some(b) => format!("{what} ({} {})", crate::tf!("прежний —", "the previous one is", "o anterior está em"), yami_px::paths::pretty(&b)),
+        None => what,
+    })
+}
+
+pub fn disconnect() -> Result<String, String> {
+    let cfg = std::fs::canonicalize(config_path()).unwrap_or_else(|_| config_path());
+    let Ok(text) = std::fs::read_to_string(&cfg) else { return Ok(crate::tf!("конфига Hyprland нет", "no Hyprland config", "sem configuração do Hyprland")) };
+    if !connected(&text) {
+        return Ok(crate::tf!("yami и так не подключён", "yami is not connected", "o yami não está conectado"));
+    }
+    let heads: Vec<&str> = BLOCK_HEAD_LUA.lines().chain(BLOCK_HEAD_CONF.lines()).collect();
+    let lines: Vec<&str> = text.lines().collect();
+    let mut drop = vec![false; lines.len()];
+    for (i, l) in lines.iter().enumerate() {
+        if is_our_line(l) {
+            drop[i] = true;
+            let mut j = i;
+            while j > 0 && heads.contains(&lines[j - 1]) {
+                j -= 1;
+                drop[j] = true;
+            }
+            if lines.get(i + 1).is_some_and(|n| n.trim().is_empty()) {
+                drop[i + 1] = true;
+            }
+        }
+    }
+    let out: Vec<&str> = lines.iter().zip(&drop).filter(|(_, d)| !**d).map(|(l, _)| *l).collect();
+    crate::config::write_atomic(&cfg, &(out.join("\n") + "\n")).map_err(|e| e.to_string())?;
+    let _ = std::fs::create_dir_all(crate::config::state_dir());
+    let _ = std::fs::write(off_mark(), "");
+    Ok(crate::tf!("строки yami убраны из {}", "yami's lines are out of {}", "as linhas do yami saíram de {}", yami_px::paths::pretty(&cfg)))
+}
+
+/// первое слово команды автозапуска в строке конфига: exec-once = waybar / hl.exec_cmd("waybar …")
+fn started(l: &str) -> Option<String> {
+    let t = l.trim_start();
+    if t.starts_with("--") || t.starts_with('#') {
+        return None;
+    }
+    let cmd = if let Some(r) = t.strip_prefix("exec-once").or_else(|| t.strip_prefix("exec")) {
+        r.trim_start().strip_prefix('=')?.trim_start().to_string()
+    } else {
+        let i = t.find("exec_cmd(")?;
+        let r = t[i + 9..].trim_start();
+        let q = r.chars().next().filter(|c| *c == '"' || *c == '\'')?;
+        r[1..].split(q).next()?.to_string()
+    };
+    let first = cmd.split_whitespace().next()?;
+    Some(first.rsplit('/').next().unwrap_or(first).to_string())
+}
+
+/// что в конфиге Hyprland (в нём самом) запускает второй бар, свои уведомления, обои или ожидание
+pub fn others() -> Vec<crate::niricfg::Other> {
+    let Ok(text) = std::fs::read_to_string(config_path()) else { return vec![] };
+    let mut v: Vec<crate::niricfg::Other> = vec![];
+    for l in text.lines() {
+        let Some(p) = started(l) else { continue };
+        if let Some((prog, kind)) = crate::niricfg::OTHERS.iter().find(|(n, _)| *n == p) {
+            if !v.iter().any(|o| o.prog == *prog) {
+                v.push(crate::niricfg::Other { prog, kind, line: l.to_string() });
+            }
+        }
+    }
+    v
+}
+
+/// закомментировать запуск чужой программы (копия файла — рядом)
+pub fn comment_out(o: &crate::niricfg::Other) -> Result<String, String> {
+    let cfg = std::fs::canonicalize(config_path()).unwrap_or_else(|_| config_path());
+    let text = std::fs::read_to_string(&cfg).map_err(|e| e.to_string())?;
+    if !text.lines().any(|l| l == o.line) {
+        return Err(crate::tf!("строки с {} в конфиге уже нет", "the {} line is no longer in the config", "a linha do {} já não está na configuração", o.prog));
+    }
+    let c = if dialect() == Dialect::Lua { "--" } else { "#" };
+    let new: Vec<String> = text.lines().map(|l| if l == o.line { format!("{c} yami: {l}") } else { l.to_string() }).collect();
+    let saved = crate::niricfg::backup(&cfg, &text)?;
+    crate::config::write_atomic(&cfg, &(new.join("\n") + "\n")).map_err(|e| e.to_string())?;
+    if let Err(e) = validate(&cfg) {
+        let _ = crate::config::write_atomic(&cfg, &text);
+        return Err(e);
+    }
+    Ok(crate::tf!("{} больше не запускается со входом (копия: {})", "{} no longer starts at login (a copy: {})", "{} não inicia mais com o login (cópia: {})", o.prog, yami_px::paths::pretty(&saved)))
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Status {
+    pub path: PathBuf,
+    pub exists: bool,
+    pub connected: bool,
+    pub default: bool,
+}
+
+pub fn status() -> Status {
+    let path = config_path();
+    let text = std::fs::read_to_string(&path).ok();
+    Status { exists: text.is_some(), connected: text.as_deref().is_some_and(connected), default: text.as_deref().is_some_and(hypr_default), path }
+}
+
+pub fn cli(y: &crate::cmd::Sty, args: &[&str]) -> i32 {
+    let report = |r: Result<String, String>| match r {
+        Ok(m) => {
+            println!("{} {m}", y.ok("✓"));
+            0
+        }
+        Err(e) => {
+            eprintln!("{} {e}", y.bad("✗"));
+            1
+        }
+    };
+    match args.first().copied().unwrap_or("status") {
+        "status" => {
+            let s = status();
+            println!("{} {}", y.dim(&crate::tf!("конфиг", "config", "configuração")), yami_px::paths::pretty(&s.path));
+            let state = if !s.exists {
+                crate::tf!("нет: `yami hypr connect` положит стартовый", "missing: `yami hypr connect` writes a starting one", "ausente: `yami hypr connect` cria uma inicial")
+            } else if s.connected {
+                crate::tf!("yami подключён", "yami is connected", "o yami está conectado")
+            } else if s.default {
+                crate::tf!("стартовый конфиг Hyprland, yami не подключён: `yami hypr connect`", "Hyprland's starting config, yami not connected: `yami hypr connect`", "configuração inicial do Hyprland, o yami não está conectado: `yami hypr connect`")
+            } else {
+                crate::tf!("твой конфиг, yami не подключён: `yami hypr connect` добавит одну строку", "your config, yami not connected: `yami hypr connect` adds one line", "sua configuração, o yami não está conectado: `yami hypr connect` adiciona uma linha")
+            };
+            println!("{} {}", y.dim(&crate::tf!("состояние", "state", "estado")), state);
+            0
+        }
+        "connect" => {
+            if args.contains(&"--unless-off") && off_mark().exists() {
+                println!("{}", crate::tf!("yami убран из конфига Hyprland, оставляю так (yami hypr connect вернёт)", "yami was taken out of Hyprland's config, leaving it so (yami hypr connect brings it back)", "o yami foi removido da configuração do Hyprland, deixando assim (yami hypr connect o traz de volta)"));
+                return 0;
+            }
+            let mode = if args.contains(&"--replace") {
+                Mode::Replace
+            } else if args.contains(&"--insert") {
+                Mode::Insert
+            } else {
+                Mode::Auto
+            };
+            report(connect(mode))
+        }
+        "disconnect" => report(disconnect()),
+        "write" => {
+            write(&Settings::load(), false);
+            0
+        }
+        _ => {
+            eprintln!("yami hypr status | connect [--replace|--insert|--unless-off] | disconnect | write");
+            2
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn niri_actions_become_hyprland_dispatchers() {
+        assert_eq!(hypr_action(r#"spawn "yami-shell" "msg" "launcher";"#).unwrap().0, r#"hl.dsp.exec_cmd("yami-shell msg launcher")"#);
+        assert_eq!(hypr_action(r#"spawn-sh "wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%+";"#).unwrap().1, "exec, wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%+");
+        assert_eq!(hypr_action(r#"spawn "kitty" "--title" "a b";"#).unwrap().1, "exec, kitty --title 'a b'");
+        assert_eq!(hypr_action("focus-workspace 3;").unwrap().0, "hl.dsp.focus({ workspace = 3 })");
+        assert_eq!(hypr_action("focus-column-left;").unwrap().1, "movefocus, l");
+        assert_eq!(hypr_action(r#"set-column-width "-10%";"#).unwrap().0, "hl.dsp.window.resize({ x = -192, y = 0, relative = true })");
+        assert!(hypr_action("toggle-overview;").is_none());
+        assert_eq!(key_parts("Mod+Shift+WheelScrollDown"), (vec!["SUPER", "SHIFT"], "mouse_down".into()));
+        assert_eq!(words(r#"spawn-sh "echo \"hi\"";"#), ("spawn-sh".into(), vec!["echo \"hi\"".into()]));
+    }
+
+    #[test]
+    fn every_part_is_written_for_both_configs() {
+        let s = Settings::default();
+        for d in [Dialect::Lua, Dialect::Legacy] {
+            let b = binds(&s, d);
+            let r = rules(&s, d, false);
+            let e = entry(&s, d);
+            assert!(b.contains("yami-shell msg launcher") && r.contains("steam_app_") && e.contains("yami-shell"), "{b}\n{r}\n{e}");
+        }
+        let lua = binds(&s, Dialect::Lua);
+        assert!(lua.contains(r#"bind("SUPER + Space", function() return hl.dsp.exec_cmd("yami-shell msg launcher") end, { description = "#), "{lua}");
+        // кавычки и переводы строк из своих команд не ломают Lua
+        let mut s = Settings::default();
+        s.custom_binds = vec![crate::keys::Custom { key: "Mod+Y".into(), cmd: "notify-send \"a\nb\"".into() }];
+        assert!(binds(&s, Dialect::Lua).contains(r#"hl.dsp.exec_cmd("notify-send \"a\nb\"")"#));
+        assert!(binds(&s, Dialect::Legacy).contains("exec, notify-send \"a; b\"\n"));
+    }
+
+    #[test]
+    fn other_programs_in_the_config() {
+        assert_eq!(started("exec-once = waybar -c x").as_deref(), Some("waybar"));
+        assert_eq!(started(r#"    hl.exec_cmd("/usr/bin/mako")"#).as_deref(), Some("mako"));
+        assert_eq!(started(r#"-- hl.exec_cmd("waybar")"#), None);
+        assert_eq!(started("bind = SUPER, Q, exec, kitty"), None);
+    }
+
+    #[test]
+    fn our_line_goes_in_and_comes_out() {
+        let mine = "-- my hyprland\n\nhl.config({})\n";
+        let t = insert_block(mine, Dialect::Lua);
+        assert!(connected(&t) && !connected(mine));
+        assert!(t.find("/yami/hypr/yami.lua").unwrap() < t.find("hl.config").unwrap());
+        assert!(connected(&start_config(Dialect::Legacy)));
+    }
+}

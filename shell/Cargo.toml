@@ -22,6 +22,8 @@ yami-px = { path = "px" }
 smithay-client-toolkit = "0.20"
 wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client", "staging", "unstable"] }
+# окна у композиторов на wlroots без своего IPC (wlr.rs); крейт уже тянет smithay-client-toolkit
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
 calloop-wayland-source = "0.4"
 calloop = "0.14"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }

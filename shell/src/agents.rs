@@ -2,7 +2,8 @@
 // и модули: окно пароля polkit, выбор экрана, автоподключение (yami-agents, его файл agents.json),
 // диалог файлов (yami-files). Каждую можно выключить и отдать другой программе (mako, waybar,
 // polkit-gnome, GTK-портал).
-// Порталы пишутся в ~/.config/xdg-desktop-portal/niri-portals.conf (только если файл наш).
+// Порталы пишутся в ~/.config/xdg-desktop-portal/niri-portals.conf (и hyprland-, sway-, если они стоят;
+// только если файл наш).
 
 use crate::app::{App, State};
 use crate::config::Settings;
@@ -21,18 +22,36 @@ pub fn portals_conf(s: &Settings) -> String {
     )
 }
 
+/// Hyprland и sway: показ экрана и снимки — их собственные порталы (xdg-desktop-portal-hyprland, -wlr;
+/// yami-agents показывает экран только у niri), диалоги файлов — yami-files, если он есть
+pub fn portals_conf_other(s: &Settings, own: &str) -> String {
+    let fc = if s.portal_files && crate::proc::have("yami-files") { "yami;gtk;" } else { "gtk;" };
+    format!("{PORTALS_HEAD}\n# file dialogs come from yami-files; screen sharing and the rest as {own} ships it\n[preferred]\ndefault={own};gtk;\norg.freedesktop.impl.portal.Secret=gnome-keyring;\norg.freedesktop.impl.portal.FileChooser={fc}\n")
+}
+
 /// переписать, если файла нет или он наш; свой (без «# yami:») — не трогаем
 pub fn write_portals(s: &Settings) {
-    let p = crate::config::config_dir().join("xdg-desktop-portal/niri-portals.conf");
-    // файл без нашей метки — свой у человека, не трогаем; тот же текст write_atomic не пишет (а зовут
-    // сюда каждое изменение настроек, каждый шаг ползунка)
-    // без наших бэкендов свой файл не заводим (порталы — как их отдаёт niri)
-    let mine = match std::fs::read_to_string(&p) {
-        Ok(t) => t.starts_with("# yami:"),
-        Err(_) => crate::proc::have("yami-files") || crate::proc::have("yami-agents"),
-    };
-    if mine {
-        let _ = crate::config::write_atomic(&p, &portals_conf(s));
+    let dir = crate::config::config_dir().join("xdg-desktop-portal");
+    // у каждого композитора свой файл (по XDG_CURRENT_DESKTOP): niri, Hyprland, sway — если он стоит
+    let mut files = vec![("niri-portals.conf", portals_conf(s))];
+    if crate::hyprcfg::wanted() {
+        files.push(("hyprland-portals.conf", portals_conf_other(s, "hyprland")));
+    }
+    if crate::comp::running() == crate::comp::Comp::Sway || crate::comp::installed("sway") {
+        files.push(("sway-portals.conf", portals_conf_other(s, "wlr")));
+    }
+    for (name, text) in files {
+        let p = dir.join(name);
+        // файл без нашей метки — свой у человека, не трогаем; тот же текст write_atomic не пишет (а зовут
+        // сюда каждое изменение настроек, каждый шаг ползунка); без наших бэкендов свой файл не заводим
+        let mine = match std::fs::read_to_string(&p) {
+            Ok(t) => t.starts_with("# yami:") && t != text,
+            Err(_) => crate::proc::have("yami-files") || crate::proc::have("yami-agents"),
+        };
+        if mine {
+            let _ = std::fs::create_dir_all(&dir);
+            let _ = crate::config::write_atomic(&p, &text);
+        }
     }
 }
 

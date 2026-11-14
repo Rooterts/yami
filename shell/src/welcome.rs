@@ -260,7 +260,9 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
     let nw = ui.text_in(PX, R::new(x, 38, COL / 2, 18), cur.chapter, t.red);
     let count = crate::tf!("шаг {} из {}", "step {} of {}", "passo {} de {}", wz.step + 1, wz.steps.len());
     ui.cv.text_in(ui.f, PX, R::new(x + nw + 12, 38, COL / 2, 18), &count, t.text_faint);
-    ui.text_in(PX24, R::new(x, 58, COL - 80, 30), cur.title, t.text_hi);
+    // шаг «подключим к niri» под Hyprland подключает к Hyprland
+    let title = if cur.id == "niri" && crate::comp::linked() == crate::comp::Comp::Hyprland { "подключим к Hyprland" } else { cur.title };
+    ui.text_in(PX24, R::new(x, 58, COL - 80, 30), title, t.text_hi);
     // начало и конец — с иероглифом, как на экране блокировки
     if matches!(cur.id, "hello" | "done") {
         // конец: искры от иероглифа, один раз
@@ -389,7 +391,9 @@ impl App {
         self.st.mods_here = Here::probe();
         let here = self.st.mods_here;
         let steam = has_steam();
-        let steps: Vec<usize> = (0..ALL.len()).filter(|&i| here.shows(ALL[i].id) && (ALL[i].id != "games" || steam)).collect();
+        // шаг «подключим к …»: niri или Hyprland; у sway и прочих конфиг остаётся их, подключать нечего
+        let linkable = matches!(crate::comp::running(), crate::comp::Comp::Niri | crate::comp::Comp::Hyprland);
+        let steps: Vec<usize> = (0..ALL.len()).filter(|&i| here.shows(ALL[i].id) && (ALL[i].id != "games" || steam) && (ALL[i].id != "niri" || linkable)).collect();
         let mut mods = modules();
         probe_mods(&mut mods);
         let step = steps.iter().position(|&i| ALL[i].id == at).unwrap_or(0);
@@ -420,8 +424,8 @@ impl App {
         self.keys_capture(None);
         match id {
             "niri" => {
-                self.st.niri_link = crate::niricfg::status();
-                let others = crate::niricfg::others();
+                self.st.niri_link = crate::comp::link_status();
+                let others = crate::comp::others();
                 if let Some(wz) = self.st.welcome.as_mut() {
                     wz.others = others;
                 }
@@ -578,11 +582,11 @@ impl App {
                 self.save_now();
                 std::thread::spawn(move || {
                     let r = match op {
-                        "disconnect" => crate::niricfg::disconnect(),
-                        "replace" => crate::niricfg::connect(crate::niricfg::Mode::Replace),
-                        _ => crate::niricfg::connect(crate::niricfg::Mode::Auto),
+                        "disconnect" => crate::comp::unlink(),
+                        "replace" => crate::comp::link(true),
+                        _ => crate::comp::link(false),
                     };
-                    let _ = tx.send(crate::app::Msg::NiriLink(crate::niricfg::status(), r.unwrap_or_else(|e| e)));
+                    let _ = tx.send(crate::app::Msg::NiriLink(crate::comp::link_status(), r.unwrap_or_else(|e| e)));
                 });
             }
             Act::WOther(i) => {
@@ -590,8 +594,8 @@ impl App {
                 // niri validate — отдельный процесс: не на нити Wayland (список обновит NiriLink)
                 let tx = self.tx.clone();
                 std::thread::spawn(move || {
-                    let note = crate::niricfg::comment_out(&o).unwrap_or_else(|e| e);
-                    let _ = tx.send(crate::app::Msg::NiriLink(crate::niricfg::status(), note));
+                    let note = crate::comp::comment_out(&o).unwrap_or_else(|e| e);
+                    let _ = tx.send(crate::app::Msg::NiriLink(crate::comp::link_status(), note));
                 });
             }
             _ => return false,
@@ -697,7 +701,9 @@ pub fn mock(st: &mut State, arg: &str) {
     } else {
         vec![]
     };
-    st.niri_link = crate::niricfg::Status { path: yami_px::paths::home().join(".config/niri/config.kdl"), exists: true, connected: state != "others", niri_default: false };
+    // под Hyprland шаг подключает его конфиг
+    let cfg = if crate::comp::linked() == crate::comp::Comp::Hyprland { ".config/hypr/hyprland.lua" } else { ".config/niri/config.kdl" };
+    st.niri_link = crate::niricfg::Status { path: yami_px::paths::home().join(cfg), exists: true, connected: state != "others", niri_default: false };
     st.niri_note = String::new();
     st.stab = ALL[steps[step]].id;
     st.sscroll = (0, st.stab);

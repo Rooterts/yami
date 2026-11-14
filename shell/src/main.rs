@@ -29,6 +29,7 @@ mod calc;
 mod cli;
 mod clean;
 mod click;
+mod comp;
 mod clock;
 mod cmd;
 mod dbus;
@@ -38,6 +39,8 @@ mod dock;
 mod fonttab;
 mod gameboost;
 mod games;
+mod hypr;
+mod hyprcfg;
 mod i18n;
 mod config;
 mod control;
@@ -88,6 +91,7 @@ mod shot;
 mod shotcfg;
 mod store;
 mod storetab;
+mod sway;
 mod sys;
 mod tick;
 mod titles;
@@ -103,6 +107,7 @@ mod welcome;
 mod widgets;
 mod wizinst;
 mod wizpages;
+mod wlr;
 
 fn main() {
     // sudo спрашивает пароль для установки модулей из первой настройки (wizinst.rs)

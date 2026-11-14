@@ -445,6 +445,11 @@ yami-shell binds list                  # keybindings: id, keys, action
   line brings `~/.config/yami/niri/yami.kdl`: the shell's keys (`binds.kdl`), window rules, blur and
   games (`rules.kdl`), colours and cursor, screens (`outputs.kdl`) and yami's niri look (`base.kdl`),
   each switched in settings → system → niri.
+- **Hyprland, sway and others**: the shell runs on them too. Under Hyprland the same keys, window rules,
+  look and screens come through one line at the top of your `hyprland.lua` (`yami hypr connect`), and
+  the installer picks Hyprland by itself when you run it there; under sway and other wlroots
+  compositors the bar and dock show their windows and you keep your own config. What needs niri and
+  what does not: [docs/CONFIG.md](docs/CONFIG.md#hyprland-sway-and-other-compositors).
 - **IPC**: `yami-shell msg <command>`, where the command is one of `launcher`, `launcher TEXT` (with TEXT typed in; `?`, `/` and `>` too), `clipboard`,
   `power`, `settings`, `lock`, `bar`, `stacking`, `minimize`, `restore`, `edit`, `reload`,
   `restart`, `quit`, `settings TAB`, `profile` (next power profile), `popup cal|sound|media|net|bt|sys|profile|tray|phone`, `screenshot [area|window|screen]`,

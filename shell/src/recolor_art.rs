@@ -245,6 +245,7 @@ pub fn cursor(cx: &Cx, p: &P) -> Res {
         if kdl.exists() {
             std::fs::remove_file(&kdl)?;
         }
+        crate::hyprcfg::cursor(&cx.cfg, None);
         return Ok(());
     }
     let name = if kind != "yami" && cx.icon_dir(kind, true).is_some() {
@@ -266,6 +267,7 @@ pub fn cursor(cx: &Cx, p: &P) -> Res {
         }
     }
     write(&kdl, &format!("// yami: written by {WHO} (shell settings → look → cursor)\ncursor {{\n    xcursor-theme \"{name}\"\n    xcursor-size {size}\n}}\nenvironment {{\n    XCURSOR_THEME \"{name}\"\n    XCURSOR_SIZE \"{size}\"\n}}\n"))?;
+    crate::hyprcfg::cursor(&cx.cfg, Some((&name, size as i32)));
     // X11-программам (xwayland-satellite) — тема по умолчанию
     write(&icons.join("default/index.theme"), &format!("[Icon Theme]\nName=default\nInherits={name}\n"))?;
     for v in ["3.0", "4.0"] {

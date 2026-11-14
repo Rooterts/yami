@@ -13,6 +13,10 @@ use wayland_client::protocol::wl_shm;
 impl App {
     // ── рисование ───────────────────────────────────────────────────────────
     pub fn flush(&mut self) {
+        // композитор без IPC: отложенные действия с окнами — здесь, на нити Wayland
+        if self.st.niri.comp == crate::comp::Comp::Other {
+            self.wlr_apply();
+        }
         // окно на весь экран (игра): что под ним, не рисуем — останется грязным до выхода из него
         let covered = if self.st.game.fullscreen { Some(self.focus_out()) } else { None };
         let under = |s: &Surf| covered.as_deref() == Some(s.output.as_str()) && matches!(s.kind, SKind::Bar | SKind::Widget(_) | SKind::Dock | SKind::Wall | SKind::Title(_) | SKind::Grip(_));

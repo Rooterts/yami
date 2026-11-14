@@ -516,7 +516,11 @@ pub fn run(args: &[String], me: &str) -> i32 {
         // запись автозапуска из пакета (/etc/xdg/autostart): первый вход, когда конфиг niri шелл ещё
         // не запускает. Подключённый конфиг запускает его сам — в цикле, который переживёт падение
         Some("autostart") => {
-            if !crate::niricfg::status().connected {
+            let started = match crate::comp::running() {
+                crate::comp::Comp::Hyprland => crate::hyprcfg::status().connected,
+                _ => crate::niricfg::status().connected,
+            };
+            if !started {
                 crate::app::run();
             }
             0
@@ -590,6 +594,7 @@ pub fn run(args: &[String], me: &str) -> i32 {
         Some("config") => crate::cli::config(&args[1..]),
         Some("binds") => crate::cli::binds(&args[1..]),
         Some("niri") => crate::niricfg::cli(&y, &a[1..]),
+        Some("hypr" | "hyprland") => crate::hyprcfg::cli(&y, &a[1..]),
         Some(c) => {
             eprintln!(" {} {}", y.bad("✕"), crate::tf!("нет такой команды: {} (yami help)", "no such command: {} (yami help)", "comando inexistente: {} (yami help)", c));
             2

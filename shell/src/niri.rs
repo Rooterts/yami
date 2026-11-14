@@ -1,4 +1,6 @@
-// niri по IPC-сокету: поток событий в отдельной нити, действия — короткими запросами.
+// niri по IPC-сокету: поток событий в отдельной нити, действия — короткими запросами. Модель окон и
+// столов здесь общая для всех композиторов: Hyprland (hypr.rs), sway (sway.rs) и прочие (wlr.rs) шлют
+// события и принимают действия словами niri (comp.rs решает, кто под шеллом).
 //
 // Сворачивание и «стол» делает шелл: свёрнутое окно уезжает на последний (пустой) стол и
 // прячется из бара, «стол» — все окна плавают, заголовки рисует шелл. yami-niri (наш форк)
@@ -79,6 +81,12 @@ pub struct Niri {
     pub floated_by_us: Vec<u64>,
     pub hidden: Vec<u64>,
     pub min_order: Vec<u64>,
+    /// свёрнутые, что были плавающими (sway: из scratchpad окно приходит плавающим)
+    pub min_float: Vec<u64>,
+    /// кто под шеллом: niri или тот, кому действия переводятся
+    pub comp: crate::comp::Comp,
+    /// действия для композитора без своего IPC: их выполнит App (wlr.rs) у себя, на нити Wayland
+    pub pending: std::cell::RefCell<Vec<Value>>,
     tx: Option<mpsc::Sender<Value>>,
 }
 
@@ -132,17 +140,20 @@ pub fn request(req: &Value) -> Option<Value> {
     serde_json::from_str(&out).ok()
 }
 
-/// в фокусе игра или окно на весь экран: перезапуск шелла и панели подождут (для CLI и
-/// обновлений — у шелла есть свой GameMode)
+/// в фокусе игра или окно на весь экран (любой композитор)
 pub fn game_focused() -> bool {
-    let Some(v) = request(&json!("FocusedWindow")) else { return false };
-    let w = &v["Ok"]["FocusedWindow"];
-    let id = w["app_id"].as_str().unwrap_or("");
-    id.starts_with("steam_app_") || id == "gamescope" || id.ends_with(".exe") || w["is_fullscreen"].as_bool().unwrap_or(false)
+    crate::comp::game_focused()
 }
 
-/// нить: читает поток событий, при обрыве переподключается
+/// нить: читает поток событий, при обрыве переподключается. Не niri — поток своего композитора
+/// (те же события словами niri); без IPC (wlr.rs) окна приходят по Wayland, нити нет
 pub fn spawn_stream(send: impl Fn(Value) + Send + 'static) {
+    match crate::comp::running() {
+        crate::comp::Comp::Hyprland => return crate::hypr::spawn_stream(send),
+        crate::comp::Comp::Sway => return crate::sway::spawn_stream(send),
+        crate::comp::Comp::Other => return,
+        crate::comp::Comp::Niri => {}
+    }
     std::thread::Builder::new()
         .name("niri-events".into())
         .spawn(move || loop {
@@ -205,10 +216,25 @@ fn parse_ws(v: &Value) -> Ws {
 
 impl Niri {
     pub fn new() -> Niri {
+        let comp = crate::comp::running();
         let (tx, rx) = mpsc::channel::<Value>();
         std::thread::Builder::new()
             .name("niri-act".into())
             .spawn(move || {
+                // переведённое для Hyprland и sway — строки их команд
+                if comp != crate::comp::Comp::Niri {
+                    while let Ok(a) = rx.recv() {
+                        let Some(c) = a.as_str() else { continue };
+                        match comp {
+                            crate::comp::Comp::Hyprland => crate::hypr::run(c),
+                            crate::comp::Comp::Sway => {
+                                crate::sway::run(c);
+                            }
+                            _ => {}
+                        }
+                    }
+                    return;
+                }
                 while let Ok(mut a) = rx.recv() {
                     // перетаскивание окна: сдвиги, набежавшие за время запроса, — одним запросом
                     let mut later = None;
@@ -238,7 +264,7 @@ impl Niri {
                 }
             })
             .ok();
-        let mut n = Niri { tx: Some(tx), ..Default::default() };
+        let mut n = Niri { tx: Some(tx), comp, ..Default::default() };
         n.stacking = std::fs::read_to_string(crate::config::state_dir().join("stacking")).map(|s| s.trim() == "1").unwrap_or(false);
         let lvl = fork_level();
         n.yami = lvl > 0;
@@ -248,8 +274,25 @@ impl Niri {
     }
 
     pub fn act(&self, a: Value) {
-        if let Some(tx) = &self.tx {
-            let _ = tx.send(a);
+        use crate::comp::Comp;
+        let Some(tx) = &self.tx else { return };
+        match self.comp {
+            // niri сам будит мониторы от ввода
+            Comp::Niri if a.get("PowerOnMonitors").is_some() => {}
+            Comp::Niri => {
+                let _ = tx.send(a);
+            }
+            Comp::Hyprland => {
+                for c in crate::hypr::translate(self, &a, crate::hypr::dialect()) {
+                    let _ = tx.send(Value::String(c));
+                }
+            }
+            Comp::Sway => {
+                if let Some(c) = crate::sway::translate(self, &a) {
+                    let _ = tx.send(Value::String(c));
+                }
+            }
+            Comp::Other => self.pending.borrow_mut().push(a),
         }
     }
 
@@ -333,6 +376,15 @@ impl Niri {
         }
         self.min_order.retain(|x| *x != id);
         self.min_order.push(id);
+        if self.comp != crate::comp::Comp::Niri {
+            // у Hyprland — спрятанный стол, у sway — scratchpad, у прочих — их собственное сворачивание
+            self.hidden.push(id);
+            if w.floating {
+                self.min_float.push(id);
+            }
+            self.act(json!({"YamiMinimize": {"id": id, "floating": w.floating}}));
+            return;
+        }
         // на последний стол этого монитора, он у niri всегда пустой
         let out = w.ws.and_then(|i| self.ws.iter().find(|x| x.id == i)).map(|x| x.output.clone()).unwrap_or_else(|| self.focused_output());
         let last = self.ws.iter().filter(|x| x.output == out).map(|x| x.idx).max().unwrap_or(1);
@@ -340,6 +392,14 @@ impl Niri {
         self.act(json!({"MoveWindowToWorkspace": {"window_id": id, "reference": {"Index": last}, "focus": false}}));
     }
     pub fn restore(&mut self, id: u64) {
+        if self.comp != crate::comp::Comp::Niri {
+            let floating = self.min_float.contains(&id);
+            self.min_order.retain(|x| *x != id);
+            self.hidden.retain(|x| *x != id);
+            self.min_float.retain(|x| *x != id);
+            self.act(json!({"YamiRestore": {"id": id, "floating": floating}}));
+            return;
+        }
         let out = self.focused_output();
         let idx = self.active_ws(&out).map(|w| w.idx).unwrap_or(1);
         self.min_order.retain(|x| *x != id);
@@ -361,6 +421,22 @@ impl Niri {
             self.minimize(id);
         } else {
             self.act(json!({"FocusWindow": {"id": id}}));
+        }
+    }
+
+    /// другие композиторы говорят, свёрнуто ли окно (is_minimized: спрятанный стол Hyprland, scratchpad
+    /// sway, minimized у wlr): свёрнутое там само — и у нас свёрнутое, вернули там — и у нас нет. niri
+    /// этого поля не шлёт: у него сворачивает только шелл
+    fn note_minimized(&mut self, v: &Value) {
+        let (Some(id), Some(min)) = (v["id"].as_u64(), v["is_minimized"].as_bool()) else { return };
+        let had = self.hidden.contains(&id);
+        if min && !had {
+            self.hidden.push(id);
+            self.min_order.push(id);
+        } else if !min && had {
+            self.hidden.retain(|x| *x != id);
+            self.min_order.retain(|x| *x != id);
+            self.min_float.retain(|x| *x != id);
         }
     }
 
@@ -414,9 +490,18 @@ impl Niri {
                 }
             }
             "WindowsChanged" => {
-                self.wins = d["windows"].as_array().map(|a| a.iter().map(parse_win).collect()).unwrap_or_default();
+                let list = d["windows"].as_array().cloned().unwrap_or_default();
+                self.wins = list.iter().map(parse_win).collect();
+                for w in &list {
+                    self.note_minimized(w);
+                }
+                // окна, которых больше нет, — и из списков свёрнутых
+                let live: Vec<u64> = self.wins.iter().map(|w| w.id).collect();
+                self.hidden.retain(|x| live.contains(x));
+                self.min_order.retain(|x| live.contains(x));
             }
             "WindowOpenedOrChanged" => {
+                self.note_minimized(&d["window"]);
                 let w = parse_win(&d["window"]);
                 let known = self.wins.iter().any(|x| x.id == w.id);
                 if w.focused {
