@@ -105,6 +105,9 @@ struct Due {
     cast: Option<bool>,
     /// сменились только заголовки (терминал, браузер, плеер — чаще всего): без запросов, по прошлому списку
     titles: Vec<(u64, String)>,
+    /// программа просит свернуть (1) или вернуть (0) окно: кнопка «свернуть» в её заголовке, чужая панель задач.
+    /// Сам Hyprland сворачивать не умеет — это делает шелл
+    min: Vec<(u64, bool)>,
 }
 
 fn classify(line: &str, due: &mut Due, urgent: &mut HashSet<u64>) {
@@ -126,13 +129,20 @@ fn classify(line: &str, due: &mut Due, urgent: &mut HashSet<u64>) {
         }
         // уже есть v2 с тем же смыслом: вторая строка того же события — без лишнего запроса
         "activewindow" | "workspace" | "focusedmon" | "createworkspace" | "destroyworkspace" | "moveworkspace" | "monitoradded" | "monitorremoved" | "movewindow" | "windowtitle" | "activespecial" => {}
+        "minimized" => {
+            if let (Some(a), Some((_, on))) = (addr(data), data.split_once(',')) {
+                due.min.retain(|(x, _)| *x != a);
+                due.min.push((a, on.trim() == "1"));
+            }
+            due.state = true;
+        }
         "windowtitlev2" => {
             if let (Some(a), Some((_, t))) = (addr(data), data.split_once(',')) {
                 due.titles.retain(|(x, _)| *x != a);
                 due.titles.push((a, t.to_string()));
             }
         }
-        "openwindow" | "closewindow" | "movewindowv2" | "changefloatingmode" | "workspacev2" | "focusedmonv2" | "createworkspacev2" | "destroyworkspacev2" | "moveworkspacev2" | "renameworkspace" | "monitoraddedv2" | "monitorremovedv2" | "activespecialv2" | "fullscreen" | "minimized" | "pin" | "togglegroup" | "moveintogroup" | "moveoutofgroup" | "configreloaded" => due.state = true,
+        "openwindow" | "closewindow" | "movewindowv2" | "changefloatingmode" | "workspacev2" | "focusedmonv2" | "createworkspacev2" | "destroyworkspacev2" | "moveworkspacev2" | "renameworkspace" | "monitoraddedv2" | "monitorremovedv2" | "activespecialv2" | "fullscreen" | "pin" | "togglegroup" | "moveintogroup" | "moveoutofgroup" | "configreloaded" => due.state = true,
         _ => {}
     }
 }
@@ -180,6 +190,9 @@ pub fn spawn_stream(send: impl Fn(Value) + Send + 'static) {
                     }
                     if due.state {
                         refresh(&send, &mut known, &urgent, &mut last);
+                        for (a, on) in due.min {
+                            send(json!({"YamiMinimizeRequest": {"id": a, "minimized": on}}));
+                        }
                     } else {
                         for (a, t) in due.titles {
                             if let Some(w) = last.iter_mut().find(|w| w["id"].as_u64() == Some(a)) {
@@ -489,5 +502,11 @@ mod tests {
         classify("windowtitlev2>>55aa,vim: a, b", &mut due, &mut u);
         assert!(due.kb && due.cast == Some(true) && !due.state);
         assert_eq!(due.titles, vec![(0x55aa, "vim: a, b".to_string())]);
+        // кнопка «свернуть» программы: последнее слово за окно — последнее событие
+        classify("minimized>>55aa,1", &mut due, &mut u);
+        classify("minimized>>0x77bb,1", &mut due, &mut u);
+        classify("minimized>>55aa,0", &mut due, &mut u);
+        assert!(due.state);
+        assert_eq!(due.min, vec![(0x77bb, true), (0x55aa, false)]);
     }
 }

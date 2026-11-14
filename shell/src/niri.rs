@@ -568,6 +568,18 @@ impl Niri {
                 self.kb_idx = d["idx"].as_u64().unwrap_or(0) as usize;
                 out.push(Ev::KbSwitched);
             }
+            // программа просит свернуть или вернуть окно (кнопка в её заголовке): Hyprland не сворачивает сам
+            "YamiMinimizeRequest" => {
+                if let Some(id) = d["id"].as_u64() {
+                    if d["minimized"].as_bool() == Some(false) {
+                        if self.hidden.contains(&id) {
+                            self.restore(id);
+                        }
+                    } else {
+                        self.minimize(id);
+                    }
+                }
+            }
             "OverviewOpenedOrClosed" => {
                 self.overview = d["is_open"].as_bool().unwrap_or(false);
             }
