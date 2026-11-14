@@ -502,6 +502,11 @@ fn sh_arg(a: &str) -> String {
     }
 }
 
+/// у этого действия niri есть пара в Hyprland (вкладка «клавиши» помечает те, что молчат)
+pub fn can(act: &str) -> bool {
+    hypr_action(act).is_some()
+}
+
 /// команда в строку старого конфига: значение там — до конца строки, а # — начало комментария (## — сам знак)
 fn conf_cmd(c: &str) -> String {
     c.replace(['\n', '\r'], "; ").replace('#', "##")

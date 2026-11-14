@@ -852,6 +852,7 @@ const PAIRS: &[(&str, &str)] = &[
     ("открыть", "open"),
     // окна
     ("app-id окна: niri msg windows · правила пишутся в ~/.config/yami/niri/rules.kdl", "window app-id: niri msg windows · rules go to ~/.config/yami/niri/rules.kdl"),
+    ("class окна: hyprctl clients · правила пишутся в ~/.config/yami/hypr/rules.lua", "window class: hyprctl clients · rules go to ~/.config/yami/hypr/rules.lua"),
     ("app-id через запятую: org.telegram.desktop, imv", "app-ids, comma separated: org.telegram.desktop, imv"),
     ("в правом нижнем углу", "in the bottom right corner"),
     ("высота", "height"),
@@ -918,6 +919,7 @@ const PAIRS: &[(&str, &str)] = &[
     ("нет power-profiles-daemon", "no power-profiles-daemon"),
     ("свои игры: app-id через запятую, osu!, minecraft*", "your games: app-ids, comma separated, osu!, minecraft*"),
     ("app-id окна видно в «niri msg windows». * в конце — по началу имени.", "a window's app-id is shown by «niri msg windows». A trailing * matches the start of the name."),
+    ("class окна видно в «hyprctl clients». * в конце — по началу имени.", "a window's class is shown by «hyprctl clients». A trailing * matches the start of the name."),
     // шрифты
     ("шрифты", "fonts"),
     ("шелл и приложения yami", "the shell and yami apps"),
@@ -1006,6 +1008,8 @@ const PAIRS: &[(&str, &str)] = &[
     ("ещё ядро, пакеты, процессор, видеокарта, память, диск, экран", "also kernel, packages, CPU, GPU, memory, disk, display"),
     ("свои", "your own"),
     ("us, gb, de, fr, es, it, pl, ru, ua… Пустое поле — авто. Свой блок input в конфиге niri главнее.", "us, gb, de, fr, es, it, pl, ru, ua… Empty: automatic. Your own input block in the niri config wins."),
+    ("us, gb, de, fr, es, it, pl, ru, ua… Пустое поле — авто. Свой input в конфиге Hyprland главнее.", "us, gb, de, fr, es, it, pl, ru, ua… Empty: automatic. Your own input in the Hyprland config wins."),
+    ("нет в Hyprland", "not in Hyprland"),
     ("на экране сразу", "on screen at once"),
     ("в истории", "kept in history"),
     ("трей и пароли", "tray and passwords"),

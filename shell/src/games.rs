@@ -158,14 +158,16 @@ pub fn tab(ui: &mut Ui, st: &State, b: R) {
     y += 46;
     // разрывы кадра: у niri — только наш форк, Hyprland умеет сам (allow_tearing + immediate)
     let hint = if st.niri.yami || !crate::comp::niri() { "меньше задержка, возможны разрывы" } else { "нужен yami-niri (наш форк)" };
-    ui.toggle(R::new(l, y, half, 40), "разрывы (tearing)", hint, s.game_tearing, Act::SBool("game_tearing"));
+    // один в ряду: на всю ширину, подсказка длинная на многих языках
+    ui.toggle(R::new(l, y, b.w, 40), "разрывы (tearing)", hint, s.game_tearing, Act::SBool("game_tearing"));
     y += 46;
     // свои игры: какие ещё окна считать играми
     let focused = st.field_focus == Some("game_apps");
     ui.field(R::new(b.x, y, b.w - 130, 26), &st.game_field, "свои игры: app-id через запятую, osu!, minecraft*", focused, false, Act::SField("game_apps"));
     ui.button(R::new(b.right() - 120, y, 120, 26), "применить", "check", crate::ui::Tone::Plain, false, true, Act::SCycle("game_apply"));
     y += 30;
-    y += ui.wrap(crate::font::PX, R::new(b.x, y, b.w, 40), "app-id окна видно в «niri msg windows». * в конце — по началу имени.", t.text_faint, 2) + 10;
+    let hint = if crate::comp::running() == crate::comp::Comp::Hyprland { "class окна видно в «hyprctl clients». * в конце — по началу имени." } else { "app-id окна видно в «niri msg windows». * в конце — по началу имени." };
+    y += ui.wrap(crate::font::PX, R::new(b.x, y, b.w, 40), hint, t.text_faint, 2) + 10;
     // пока игра в фокусе — и обратно после
     y = title(ui, b.x, y, b.w, "пока играешь");
     ui.toggle(R::new(l, y, half, 40), "не беспокоить", "уведомления — молча в историю", s.game_dnd, Act::SBool("game_dnd"));

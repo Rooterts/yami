@@ -132,6 +132,7 @@ pub fn popup(ui: &mut Ui, st: &State, b: R) {
         }
         if !st.niri.casts.is_empty() {
             let y = y + if st.niri.cast_only { 36 } else { 0 };
+            // окно щелчком выбирает только niri: у других — к полю в settings → окна
             ui.button(R::new(b.x, y + 4, b.w, 28), "спрятать окно из трансляций…", "window", Tone::Ghost, false, true, Act::CastPick);
         }
     }
@@ -223,6 +224,11 @@ impl App {
     /// (Esc — отмена). Всплывашка и настройки на это время закрываются: под ними окна
     pub fn cast_pick(&mut self) {
         if self.st.cast_pick.is_some() {
+            return;
+        }
+        if !crate::comp::niri() {
+            self.close_popup();
+            self.open_settings_tab("windows");
             return;
         }
         let back = self.st.modal == Some(crate::app::Modal::Settings);

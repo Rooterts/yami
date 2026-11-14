@@ -544,14 +544,18 @@ pub(crate) fn tab_windows(ui: &mut Ui, st: &State, b: R) {
     ui.field(R::new(b.x, y, b.w - 130, 30), &st.float_field, "app-id через запятую: org.telegram.desktop, imv", focused, false, Act::SField("float_apps"));
     ui.button(R::new(b.right() - 120, y + 2, 120, 26), "применить", "check", Tone::Primary, false, true, Act::SCycle("float_apply"));
     y += 40;
-    ui.text_in(PX, R::new(b.x, y, b.w, 20), "app-id окна: niri msg windows · правила пишутся в ~/.config/yami/niri/rules.kdl", t.text_faint);
+    let hint = if crate::comp::running() == crate::comp::Comp::Hyprland { "class окна: hyprctl clients · правила пишутся в ~/.config/yami/hypr/rules.lua" } else { "app-id окна: niri msg windows · правила пишутся в ~/.config/yami/niri/rules.kdl" };
+    ui.text_in(PX, R::new(b.x, y, b.w, 20), hint, t.text_faint);
     y += 28;
     // castHide: зрители трансляций видят на месте этих программ чёрное (правило niri block-out-from)
     y = title(ui, b.x, y, b.w, "не показывать в трансляциях");
     let focused = st.field_focus == Some("cast_hide");
     ui.field(R::new(b.x, y, b.w - 300, 30), &st.cast_field, if s.cast_hide.is_empty() { "app-id через запятую" } else { &s.cast_hide }, focused, false, Act::SField("cast_hide"));
     ui.button(R::new(b.right() - 290, y + 2, 120, 26), "применить", "check", Tone::Primary, false, true, Act::SCycle("cast_apply"));
-    ui.button(R::new(b.right() - 160, y + 2, 160, 26), "выбрать окно", "window", Tone::Plain, false, true, Act::CastPick);
+    // выбрать окно щелчком умеет только niri (PickWindow); у других — впиши app-id / class
+    if crate::comp::niri() {
+        ui.button(R::new(b.right() - 160, y + 2, 160, 26), "выбрать окно", "window", Tone::Plain, false, true, Act::CastPick);
+    }
     y += 40;
     ui.text_in(PX, R::new(b.x, y, b.w, 20), "зрители видят на их месте чёрное, у тебя на экране всё как обычно", t.text_faint);
     y += 28;
