@@ -546,6 +546,14 @@ fn binds(set: &Settings, d: Dialect) -> String {
             }
         }
     }
+    // окна мышью с зажатым Super: левая — тащить, правая — менять размер (у niri это делает он сам)
+    match d {
+        Dialect::Lua => {
+            t.push_str("bind(\"SUPER + mouse:272\", function() return hl.dsp.window.drag() end, { mouse = true, description = \"Move window\" })\n");
+            t.push_str("bind(\"SUPER + mouse:273\", function() return hl.dsp.window.resize() end, { mouse = true, description = \"Resize window\" })\n");
+        }
+        Dialect::Legacy => t.push_str("bindm = SUPER, mouse:272, movewindow\nbindm = SUPER, mouse:273, resizewindow\n"),
+    }
     match d {
         Dialect::Lua => {
             t.push_str(&format!("\nhl.config({{ input = {{ kb_layout = {}, kb_options = {} }} }})\n", lua_str(&layout), lua_str(&set.kb_switch)));
