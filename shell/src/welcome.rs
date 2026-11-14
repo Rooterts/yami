@@ -402,7 +402,7 @@ impl App {
         let here = self.st.mods_here;
         let steam = has_steam();
         // шаг «подключим к …»: niri или Hyprland; у sway и прочих конфиг остаётся их, подключать нечего
-        let linkable = matches!(crate::comp::running(), crate::comp::Comp::Niri | crate::comp::Comp::Hyprland);
+        let linkable = crate::compcfg::linkable();
         let steps: Vec<usize> = (0..ALL.len()).filter(|&i| here.shows(ALL[i].id) && (ALL[i].id != "games" || steam) && (ALL[i].id != "niri" || linkable)).collect();
         let mut mods = modules();
         probe_mods(&mut mods);

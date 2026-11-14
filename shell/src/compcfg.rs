@@ -56,6 +56,11 @@ pub fn hypr() -> bool {
     linked() == Comp::Hyprland
 }
 
+/// конфиг этого сеанса подключается кнопками: niri или Hyprland; у sway и прочих он остаётся их
+pub fn linkable() -> bool {
+    matches!(crate::comp::running(), Comp::Niri | Comp::Hyprland)
+}
+
 pub fn status() -> Status {
     if hypr() {
         crate::hyprcfg::status()

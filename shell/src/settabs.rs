@@ -360,7 +360,7 @@ pub(crate) fn tab_system(ui: &mut Ui, st: &State, b: R) {
     ui.toggle(R::new(rx, y, half, 26), "вернуть программы при входе", "", s.session_restore, Act::SBool("session_restore"));
     y += 40;
     // sway и прочие: их конфиг подключать нечем — этого раздела нет
-    if matches!(crate::comp::running(), crate::comp::Comp::Niri | crate::comp::Comp::Hyprland) {
+    if crate::compcfg::linkable() {
         // конфиг niri — человека: yami только строка include в его начале, части включаются здесь
         let hypr = crate::compcfg::hypr();
         y = title(ui, b.x, y, b.w, if hypr { "Hyprland: что приносит yami" } else { "niri: что приносит yami" });
