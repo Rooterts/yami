@@ -199,12 +199,12 @@ fn look(set: &Settings, d: Dialect) -> String {
     let mut t = head(d, "its look of Hyprland: input, gaps, borders, animations, blur");
     match d {
         Dialect::Lua => t.push_str(&format!(
-            "hl.config({{\n    input = {{ repeat_delay = 250, repeat_rate = 45, numlock_by_default = true, accel_profile = \"flat\", follow_mouse = 1,\n        touchpad = {{ tap_to_click = true, natural_scroll = true }} }},\n    general = {{ gaps_in = {gi}, gaps_out = {{ top = {top}, right = {right}, bottom = {bottom}, left = {left} }}, border_size = {border}, allow_tearing = {tear} }},\n    decoration = {{ rounding = {radius}, shadow = {{ enabled = false }}, blur = {{ enabled = {blur}, size = 4, passes = 3, noise = 0.03, vibrancy = 0.2 }} }},\n    animations = {{ enabled = {anim} }},\n    misc = {{ disable_hyprland_logo = true, disable_splash_rendering = true, force_default_wallpaper = 0 }},\n}})\n",
+            "hl.config({{\n    input = {{ repeat_delay = 250, repeat_rate = 45, numlock_by_default = true, accel_profile = \"flat\", follow_mouse = 1,\n        touchpad = {{ tap_to_click = true, natural_scroll = true }} }},\n    general = {{ gaps_in = {gi}, gaps_out = {{ top = {top}, right = {right}, bottom = {bottom}, left = {left} }}, border_size = {border}, allow_tearing = {tear} }},\n    decoration = {{ rounding = {radius}, shadow = {{ enabled = false }}, blur = {{ enabled = {blur}, size = 4, passes = 3, noise = 0.03, vibrancy = 0.2 }} }},\n    animations = {{ enabled = {anim} }},\n    misc = {{ disable_hyprland_logo = true, disable_splash_rendering = true, force_default_wallpaper = 0 }},\n    xwayland = {{ force_zero_scaling = true }},\n}})\n",
             gi = (g / 2).max(0),
             tear = set.game_tearing,
         )),
         Dialect::Legacy => t.push_str(&format!(
-            "input {{\n    repeat_delay = 250\n    repeat_rate = 45\n    numlock_by_default = true\n    accel_profile = flat\n    follow_mouse = 1\n    touchpad {{\n        tap-to-click = true\n        natural_scroll = true\n    }}\n}}\ngeneral {{\n    gaps_in = {gi}\n    gaps_out = {top},{right},{bottom},{left}\n    border_size = {border}\n    allow_tearing = {tear}\n}}\ndecoration {{\n    rounding = {radius}\n    shadow {{\n        enabled = false\n    }}\n    blur {{\n        enabled = {blur}\n        size = 4\n        passes = 3\n        noise = 0.03\n        vibrancy = 0.2\n    }}\n}}\nanimations {{\n    enabled = {anim}\n}}\nmisc {{\n    disable_hyprland_logo = true\n    disable_splash_rendering = true\n    force_default_wallpaper = 0\n}}\n",
+            "input {{\n    repeat_delay = 250\n    repeat_rate = 45\n    numlock_by_default = true\n    accel_profile = flat\n    follow_mouse = 1\n    touchpad {{\n        tap-to-click = true\n        natural_scroll = true\n    }}\n}}\ngeneral {{\n    gaps_in = {gi}\n    gaps_out = {top},{right},{bottom},{left}\n    border_size = {border}\n    allow_tearing = {tear}\n}}\ndecoration {{\n    rounding = {radius}\n    shadow {{\n        enabled = false\n    }}\n    blur {{\n        enabled = {blur}\n        size = 4\n        passes = 3\n        noise = 0.03\n        vibrancy = 0.2\n    }}\n}}\nanimations {{\n    enabled = {anim}\n}}\nmisc {{\n    disable_hyprland_logo = true\n    disable_splash_rendering = true\n    force_default_wallpaper = 0\n}}\nxwayland {{\n    force_zero_scaling = true\n}}\n",
             gi = (g / 2).max(0),
             tear = set.game_tearing,
         )),
@@ -215,26 +215,30 @@ fn look(set: &Settings, d: Dialect) -> String {
     t
 }
 
-/// анимации как у niri с yami: окна появляются и уходят быстро и коротко, столы листаются по вертикали,
-/// а панели yami (слои) Hyprland не трогает — их растворение по сетке Байера рисует сам шелл
+/// анимации: окна двигаются и меняют размер на пружинах, как у niri (плавно, без рывков на Win+F), с лёгкой
+/// отдачей, как любят у Hyprland; появляются быстро; столы листаются по вертикали; панели yami (слои)
+/// Hyprland не трогает — их растворение по сетке Байера рисует сам шелл
 fn anims(d: Dialect) -> String {
-    // (имя, x0, y0, x1, y1)
+    // кривые Безье (имя, x0, y0, x1, y1) и пружины (имя, масса, жёсткость, затухание; затухание 2·√k — без отдачи)
     const CURVES: [(&str, f32, f32, f32, f32); 2] = [("yamiOut", 0.23, 1.0, 0.32, 1.0), ("yamiLin", 0.0, 0.0, 1.0, 1.0)];
-    // (часть, вкл, скорость в 100 мс, кривая, стиль)
-    const ANIMS: [(&str, bool, f32, &str, &str); 12] = [
-        ("global", true, 2.0, "yamiOut", ""),
-        ("windowsIn", true, 1.4, "yamiOut", "popin 92%"),
+    const SPRINGS: [(&str, f32, f32, f32); 3] = [("yamiWin", 1.0, 700.0, 46.0), ("yamiPop", 1.0, 800.0, 50.0), ("yamiWs", 1.0, 1000.0, 63.0)];
+    // (часть, вкл, скорость в 100 мс, кривая или пружина, стиль)
+    const ANIMS: [(&str, bool, f32, &str, &str); 13] = [
+        ("global", true, 3.0, "yamiOut", ""),
+        ("windows", true, 4.0, "yamiWin", ""),
+        ("windowsIn", true, 3.5, "yamiPop", "popin 88%"),
         ("windowsOut", true, 1.5, "yamiLin", "popin 92%"),
-        ("windowsMove", true, 2.0, "yamiOut", ""),
-        ("fadeIn", true, 1.4, "yamiOut", ""),
+        ("windowsMove", true, 4.0, "yamiWin", ""),
+        ("fadeIn", true, 1.6, "yamiOut", ""),
         ("fadeOut", true, 1.5, "yamiLin", ""),
         ("border", true, 2.0, "yamiOut", ""),
-        ("workspaces", true, 2.2, "yamiOut", "slidevert"),
-        ("specialWorkspace", true, 1.6, "yamiOut", "fade"),
+        ("workspaces", true, 4.0, "yamiWs", "slidevert"),
+        ("specialWorkspace", true, 2.0, "yamiOut", "fade"),
         ("layers", false, 1.0, "yamiLin", ""),
         ("fadeLayers", false, 1.0, "yamiLin", ""),
         ("zoomFactor", true, 3.0, "yamiOut", ""),
     ];
+    let spring = |c: &str| SPRINGS.iter().any(|s| s.0 == c);
     let mut t = String::new();
     match d {
         Dialect::Lua => {
@@ -242,18 +246,25 @@ fn anims(d: Dialect) -> String {
             for (n, x0, y0, x1, y1) in CURVES {
                 t.push_str(&format!("curve(\"{n}\", {{ type = \"bezier\", points = {{ {{{x0}, {y0}}}, {{{x1}, {y1}}} }} }})\n"));
             }
+            for (n, m, k, c) in SPRINGS {
+                t.push_str(&format!("curve(\"{n}\", {{ type = \"spring\", mass = {m}, stiffness = {k}, damping = {c} }})\n"));
+            }
             for (leaf, on, speed, curve, style) in ANIMS {
                 let style = if style.is_empty() { String::new() } else { format!(", style = \"{style}\"") };
-                t.push_str(&format!("anim({{ leaf = \"{leaf}\", enabled = {on}, speed = {speed}, bezier = \"{curve}\"{style} }})\n"));
+                let kind = if spring(curve) { "spring" } else { "bezier" };
+                t.push_str(&format!("anim({{ leaf = \"{leaf}\", enabled = {on}, speed = {speed}, {kind} = \"{curve}\"{style} }})\n"));
             }
         }
         Dialect::Legacy => {
+            // старый конфиг пружин не знает: те же места на кривой без отдачи
             t.push_str("animations {\n");
             for (n, x0, y0, x1, y1) in CURVES {
                 t.push_str(&format!("    bezier = {n}, {x0}, {y0}, {x1}, {y1}\n"));
             }
             for (leaf, on, speed, curve, style) in ANIMS {
                 let style = if style.is_empty() { String::new() } else { format!(", {style}") };
+                // у пружин скорость — потолок, у кривой — длительность: не дольше 300 мс
+                let (curve, speed) = if spring(curve) { ("yamiOut", speed.min(3.0)) } else { (curve, speed) };
                 t.push_str(&format!("    animation = {leaf}, {}, {speed}, {curve}{style}\n", if on { 1 } else { 0 }));
             }
             t.push_str("}\n");
@@ -622,9 +633,61 @@ pub fn write(set: &Settings, curtain: bool) {
     }
 }
 
+/// экраны, как их настроили для niri (~/.config/yami/niri/outputs.kdl): режим, масштаб, место, поворот, VRR.
+/// Без них Hyprland берёт масштаб сам (на ноутбуке 1.5), и пиксельный шелл с программами мылятся
+fn niri_outputs() -> Vec<crate::displays::Out> {
+    let Ok(t) = std::fs::read_to_string(crate::dirs::niri_dir().join("outputs.kdl")) else { return vec![] };
+    let mut outs: Vec<crate::displays::Out> = vec![];
+    for l in t.lines().map(str::trim) {
+        let q = |l: &str| l.split('"').nth(1).map(str::to_string);
+        if l.starts_with("output ") {
+            if let Some(name) = q(l) {
+                outs.push(crate::displays::Out { name, on: true, scale: 1.0, transform: "normal".into(), ..Default::default() });
+            }
+            continue;
+        }
+        let Some(o) = outs.last_mut() else { continue };
+        if l == "off" {
+            o.on = false;
+        } else if l.starts_with("mode ") {
+            let Some(m) = q(l) else { continue };
+            let (wh, r) = m.split_once('@').unwrap_or((&m, "60"));
+            let Some((w, h)) = wh.split_once('x') else { continue };
+            let (Ok(w), Ok(h)) = (w.parse(), h.parse()) else { continue };
+            let mhz = (r.parse::<f64>().unwrap_or(60.0) * 1000.0).round() as i32;
+            o.modes = vec![crate::displays::Mode { w, h, mhz, pref: false }];
+            o.mode = 0;
+        } else if let Some(v) = l.strip_prefix("scale ") {
+            o.scale = v.trim().parse().unwrap_or(1.0);
+        } else if l.starts_with("transform ") {
+            o.transform = q(l).unwrap_or_else(|| "normal".into());
+        } else if let Some(v) = l.strip_prefix("position ") {
+            for kv in v.split_whitespace() {
+                match kv.split_once('=') {
+                    Some(("x", n)) => o.x = n.parse().unwrap_or(0),
+                    Some(("y", n)) => o.y = n.parse().unwrap_or(0),
+                    _ => {}
+                }
+            }
+        } else if l.starts_with("variable-refresh-rate") {
+            o.vrr = if l.contains("on-demand=true") { 2 } else { 1 };
+        }
+    }
+    // без режима Hyprland не поймёт строку: такие экраны — на его выбор
+    outs.retain(|o| !o.on || !o.modes.is_empty());
+    outs
+}
+
 fn write_parts(set: &Settings, curtain: bool) -> bool {
     let d = dir();
     let mut changed = false;
+    // своих экранов для Hyprland ещё нет (settings → screens их не писали) — как в niri
+    if !d.join("monitors.lua").exists() {
+        let outs = niri_outputs();
+        if !outs.is_empty() {
+            write_monitors(&outs);
+        }
+    }
     for dl in [Dialect::Lua, Dialect::Legacy] {
         let e = ext(dl);
         changed |= put(&d.join(format!("look.{e}")), &look(set, dl));
