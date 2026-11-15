@@ -40,6 +40,8 @@ pub struct Glyph {
 
 struct Src {
     font: FontRef<'static>,
+    /// тот же шрифт во FreeType с хинтингом (ft.rs): только у своего обычного шрифта
+    ft: Option<&'static crate::ft::Face>,
     pixel: bool,
     /// множитель кегля: свой (не пиксельный) шрифт подгоняется по высоте прописных к Tiny5,
     /// чтобы вёрстка панелей не поехала
@@ -63,7 +65,7 @@ fn cap(font: &FontRef<'static>) -> Option<f32> {
 fn embedded(srcs: &mut Vec<Src>) -> Option<usize> {
     static TINY5: &[u8] = include_bytes!("../fonts/Tiny5.ttf");
     let font = FontRef::try_from_slice(TINY5).ok()?;
-    srcs.push(Src { font, pixel: true, k: 1.0 });
+    srcs.push(Src { font, ft: None, pixel: true, k: 1.0 });
     Some(srcs.len() - 1)
 }
 #[cfg(not(feature = "tiny5"))]
@@ -123,10 +125,16 @@ static MAPPED: std::sync::Mutex<Vec<(String, &'static [u8])>> = std::sync::Mutex
 /// шрифт отображается в память, а не читается: в RSS попадают только страницы нужных
 /// глифов (CJK и эмодзи весят десятки мегабайт, а нужны из них единицы)
 fn load(file: &str, idx: u32) -> Option<FontRef<'static>> {
+    // у fontconfig в старших 16 битах — именованный вариант переменного шрифта: ab_glyph его не знает
+    FontRef::try_from_slice_and_index(mapped(file)?, idx & 0xffff).ok()
+}
+
+/// файл шрифта в памяти (отображается один раз)
+fn mapped(file: &str) -> Option<&'static [u8]> {
     use std::os::unix::io::AsRawFd;
     let mut maps = MAPPED.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((_, data)) = maps.iter().find(|(f, _)| f == file) {
-        return FontRef::try_from_slice_and_index(data, idx).ok();
+        return Some(data);
     }
     let f = std::fs::File::open(file).ok()?;
     let len = f.metadata().ok()?.len() as usize;
@@ -141,7 +149,7 @@ fn load(file: &str, idx: u32) -> Option<FontRef<'static>> {
         std::slice::from_raw_parts(p as *const u8, len)
     };
     maps.push((file.to_string(), data));
-    FontRef::try_from_slice_and_index(data, idx).ok()
+    Some(data)
 }
 
 impl Fonts {
@@ -157,12 +165,22 @@ impl Fonts {
         let add = |pat: &str, want: Option<&str>, pixel: bool, srcs: &mut Vec<Src>| -> Option<usize> {
             let (f, i) = fc_find(pat, want)?;
             let font = load(&f, i)?;
-            srcs.push(Src { font, pixel, k: 1.0 });
+            srcs.push(Src { font, ft: None, pixel, k: 1.0 });
             Some(srcs.len() - 1)
         };
         // общее семейство (sans, serif) — что fontconfig даст; имя найденного может быть любым
         let generic = matches!(family.to_lowercase().as_str(), "sans" | "sans-serif" | "serif" | "monospace");
-        let custom = if family.is_empty() || family.eq_ignore_ascii_case("tiny5") { None } else { add(family, (!generic).then_some(family), !generic && is_pixel_family(family), &mut srcs) };
+        let custom = if family.is_empty() || family.eq_ignore_ascii_case("tiny5") {
+            None
+        } else {
+            let (want, pixel) = ((!generic).then_some(family), !generic && is_pixel_family(family));
+            let c = add(family, want, pixel, &mut srcs);
+            // свой обычный шрифт рисует FreeType с хинтингом: без него на 13–14 px текст мылится
+            if let (Some(c), false, Some((f, i))) = (c, pixel, fc_find(family, want)) {
+                srcs[c].ft = mapped(&f).and_then(|d| crate::ft::face(&f, d, i));
+            }
+            c
+        };
         let tiny = add("Tiny5", Some("tiny5"), true, &mut srcs).or_else(|| embedded(&mut srcs));
         if let Some(c) = custom {
             if !srcs[c].pixel {
@@ -187,7 +205,18 @@ impl Fonts {
             }
             v
         };
-        let chain_px = chain(&[custom, tiny, mono, dot, sans, cjk, emoji]);
+        // у своего обычного шрифта недостающие буквы (кириллица у латинского) — из системного обычного того же
+        // размера и с тем же хинтингом, а не пиксельные Tiny5 посреди слова
+        let smooth = custom.filter(|&c| !srcs[c].pixel);
+        if let (Some(c), Some(s)) = (smooth, sans) {
+            if let (Some(a), Some(b)) = (cap(&srcs[c].font).map(|x| x * srcs[c].k), cap(&srcs[s].font)) {
+                srcs[s].k = (a / b).clamp(0.5, 1.5);
+            }
+            if let Some((f, i)) = fc_find("sans-serif:lang=ru", None) {
+                srcs[s].ft = mapped(&f).and_then(|d| crate::ft::face(&f, d, i));
+            }
+        }
+        let chain_px = if smooth.is_some() { chain(&[custom, sans, tiny, mono, dot, cjk, emoji]) } else { chain(&[custom, tiny, mono, dot, sans, cjk, emoji]) };
         let chain_jp = chain(&[dot, tiny, cjk, sans]);
         let mut f = Fonts {
             srcs,
@@ -211,9 +240,9 @@ impl Fonts {
     pub fn bundled(dir: &std::path::Path) -> Fonts {
         let file = |n: &str| load(&dir.join(n).to_string_lossy(), 0);
         let Some(tiny) = file("Tiny5.ttf") else { return Fonts::new() };
-        let mut srcs = vec![Src { font: tiny, pixel: true, k: 1.0 }];
+        let mut srcs = vec![Src { font: tiny, ft: None, pixel: true, k: 1.0 }];
         if let Some(d) = file("DotGothic16-Regular.ttf") {
-            srcs.push(Src { font: d, pixel: true, k: 1.0 });
+            srcs.push(Src { font: d, ft: None, pixel: true, k: 1.0 });
         }
         let chain_px: Vec<usize> = (0..srcs.len()).collect();
         let chain_jp: Vec<usize> = chain_px.iter().rev().copied().collect();
@@ -244,12 +273,14 @@ impl Fonts {
 
     pub fn ascent(&self, face: Face) -> i32 {
         match self.primary(face) {
+            Some(src) if src.ft.is_some() => src.ft.and_then(|f| f.metrics(self.em(face) * src.k)).map_or(face.px as i32, |m| m.0),
             Some(src) => src.font.as_scaled(Self::scale(&src.font, self.em(face) * src.k)).ascent().round() as i32,
             None => face.px as i32,
         }
     }
     pub fn line(&self, face: Face) -> i32 {
         match self.primary(face) {
+            Some(src) if src.ft.is_some() => src.ft.and_then(|f| f.metrics(self.em(face) * src.k)).map_or(face.px as i32 + 4, |m| m.0 + m.1),
             Some(src) => {
                 let s = src.font.as_scaled(Self::scale(&src.font, self.em(face) * src.k));
                 (s.ascent() - s.descent()).round() as i32
@@ -275,6 +306,10 @@ impl Fonts {
         let a = match self.pick(face, ch) {
             Some((i, g)) => {
                 let src = &self.srcs[i];
+                if let Some(a) = src.ft.and_then(|f| f.advance(self.em(face) * src.k, ch)) {
+                    self.adv_cache.insert((face, ch), a);
+                    return a;
+                }
                 src.font.as_scaled(Self::scale(&src.font, self.em(face) * src.k)).h_advance(g).round() as i32
             }
             None => (face.px / 2) as i32,
@@ -305,6 +340,9 @@ impl Fonts {
             }
         };
         let src = &self.srcs[i];
+        if let Some(g) = src.ft.and_then(|f| f.glyph(self.em(face) * src.k, ch)) {
+            return Some(Glyph { adv, ..g });
+        }
         let scale = Self::scale(&src.font, self.em(face) * src.k);
         let glyph = gid.with_scale_and_position(scale, ab_glyph::point(0.0, 0.0));
         let Some(og) = src.font.outline_glyph(glyph) else {

@@ -219,7 +219,7 @@ Settings → look → «pixel look» moves these keys, `iconPixel` and `cursor` 
 
 | Key | Default | Meaning |
 |---|---|---|
-| `fontShell` | `""` | the shell's font (any fontconfig family); empty: Tiny5. Non-pixel fonts are sized to Tiny5's cap height so layouts hold |
+| `fontShell` | `""` | the shell's font (any fontconfig family); empty: Tiny5. Non-pixel fonts are sized to Tiny5's cap height so layouts hold, and drawn by the system's FreeType with its auto-hinter (stems and heights on whole pixels, as crisp as GTK); letters the font lacks come from the system sans, not from Tiny5. Settings → fonts offers the regular fonts that are installed and have the letters of your language (Inter, Adwaita Sans, Noto Sans, Open Sans, Roboto, IBM Plex Sans, Cantarell…); pixel fonts other than Tiny5 do not fit the shell's layouts and are offered to apps and the terminal only |
 | `fontFiles`, `fontView` | `""` | yami-files / yami-view; empty: as the shell |
 | `fontUi` | `""` | GTK/Qt apps: empty Tiny5 on its grid, `"sans"` the system sans, or a family (the installer's default is `"sans"`) |
 | `fontPt` | `0` | size of a non-pixel `fontUi`, pt; 0: 11 |

@@ -1,33 +1,57 @@
 // Вкладка «шрифты»: свой шрифт шеллу и отдельно файлам и просмотрщику, программам (GTK, Qt),
 // терминалу; браузеру — только меню ПКМ в палитре и, по желанию, пиксельный шрифт.
-// Список — из установленных (fc-list) среди известных; любое другое семейство:
-// yami-shell config set fontShell "Имя".
+// Список — из установленных (fc-list) среди известных и с буквами языка интерфейса (Noto без кириллицы
+// не предлагается русскому); шеллу — только обычные шрифты: пиксельные, кроме Tiny5, в его вёрстку не
+// влезают (Monocraft широк, у Terminess на 16 px пропадают штрихи, у DotGothic16 кириллица во всю
+// ширину). Любое другое семейство: yami-shell config set fontShell "Имя".
 
 use crate::app::{App, State};
 use crate::gfx::R;
 use crate::settings::{opt_btn, title};
 use crate::ui::{Act, Ui};
-use std::sync::OnceLock;
 
-const SANS: &[&str] = &["Inter", "Noto Sans", "DejaVu Sans", "Cantarell", "Roboto", "Ubuntu", "IBM Plex Sans", "Fira Sans", "Source Sans 3", "Liberation Sans", "Open Sans", "Lato"];
+/// обычные шрифты для интерфейса, лучшие на 13–14 px — первыми (проверены в шелле с хинтингом yami-px ft.rs)
+const SANS: &[&str] = &[
+    "Inter", "Adwaita Sans", "Noto Sans", "Open Sans", "Roboto", "IBM Plex Sans", "Cantarell", "Fira Sans", "Ubuntu", "PT Sans", "Source Sans 3", "Rubik",
+    "Manrope", "Golos Text", "Lato", "Liberation Sans", "DejaVu Sans",
+];
 const PIXEL: &[&str] = &["Monocraft", "Terminess Nerd Font Mono", "DotGothic16", "Silkscreen", "Cozette"];
 const MONO: &[&str] = &["JetBrains Mono", "Fira Code", "DejaVu Sans Mono", "Noto Sans Mono", "Hack", "Iosevka", "Cascadia Code", "Source Code Pro", "Liberation Mono"];
 
-/// установленные семейства (один раз за жизнь шелла)
-fn installed() -> &'static Vec<String> {
-    static L: OnceLock<Vec<String>> = OnceLock::new();
-    L.get_or_init(|| {
-        let out = std::process::Command::new("fc-list").args([":", "family"]).output().map(|o| String::from_utf8_lossy(&o.stdout).to_string()).unwrap_or_default();
-        let mut v: Vec<String> = out.lines().flat_map(|l| l.split(',')).map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
-        v.sort();
-        v.dedup();
-        v
-    })
+/// установленные семейства с буквами языка fc (`:lang=ru`); "" — все. Один раз на язык за жизнь шелла
+fn installed(lang: &str) -> Vec<String> {
+    static L: std::sync::Mutex<Vec<(String, Vec<String>)>> = std::sync::Mutex::new(Vec::new());
+    let mut cache = L.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(v) = cache.iter().find(|x| x.0 == lang) {
+        return v.1.clone();
+    }
+    let pat = if lang.is_empty() { ":".to_string() } else { format!(":lang={lang}") };
+    let out = std::process::Command::new("fc-list").args([pat.as_str(), "family"]).output().map(|o| String::from_utf8_lossy(&o.stdout).to_string()).unwrap_or_default();
+    let mut v: Vec<String> = out.lines().flat_map(|l| l.split(',')).map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+    v.sort();
+    v.dedup();
+    cache.push((lang.to_string(), v.clone()));
+    v
+}
+
+/// язык fontconfig для букв интерфейса: кириллица русскому и украинскому, польские знаки, остальным латиница
+fn ui_lang() -> &'static str {
+    match yami_px::i18n::code() {
+        "ru" => "ru",
+        "uk" => "uk",
+        "pl" => "pl",
+        "de" => "de",
+        "fr" => "fr",
+        "es" => "es",
+        "pt-BR" => "pt",
+        _ => "en",
+    }
 }
 
 /// варианты для поля: "" (по умолчанию), особые значения, известные установленные, текущее
 fn options(key: &str, cur: &str) -> Vec<String> {
-    let have = installed();
+    // программам и терминалу недостающие буквы подставит fontconfig, шеллу — нет
+    let have = installed(if matches!(key, "font_ui" | "font_mono") { "" } else { ui_lang() });
     let pick = |xs: &[&str]| xs.iter().filter(|x| have.iter().any(|h| h.eq_ignore_ascii_case(x))).map(|x| x.to_string()).collect::<Vec<_>>();
     let mut v: Vec<String> = vec![String::new()];
     match key {
@@ -40,8 +64,9 @@ fn options(key: &str, cur: &str) -> Vec<String> {
             v.extend(pick(PIXEL).into_iter().filter(|x| x != "DotGothic16"));
             v.extend(pick(MONO));
         }
+        // шелл, файлы, просмотрщик: Tiny5 или обычный шрифт (см. шапку)
         _ => {
-            v.extend(pick(PIXEL));
+            v.push("sans".into());
             v.extend(pick(SANS));
         }
     }

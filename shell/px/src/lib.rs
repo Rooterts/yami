@@ -4,6 +4,7 @@
 
 pub mod face;
 pub mod font;
+mod ft;
 pub mod gfx;
 pub mod i18n;
 pub mod icons;
