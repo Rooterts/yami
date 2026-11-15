@@ -2,17 +2,107 @@
 // подписку на сокет службы ($XDG_RUNTIME_DIR/yami-connect.sock, команда watch) и шлёт состояние
 // целиком (Msg::Phone) при каждом его изменении; сокета нет — ждёт его появления через inotify, без
 // опроса. Здесь же модуль бара `phone`, всплывашка `phone` и виджет `phone`; вкладка — phonetab.rs.
+// Кнопки всплывашки и виджета — из настроек (`phoneButtons`, `phoneWidget`): встроенные (`BUTTONS`)
+// и свои (`phoneCustom`: подпись, значок, команда для sh -c с YAMI_PHONE = id устройства).
 
 use crate::app::{App, Msg, State};
 use crate::font::{PX, PX24};
 use crate::gfx::{C, R};
 use crate::ui::{Act, Cur, Tone, Ui};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
+
+/// своя кнопка телефона (настройки → телефон)
+#[derive(Serialize, Deserialize, Default, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct PhoneBtn {
+    pub name: String,
+    /// значок из `ICONS`
+    pub icon: String,
+    /// команда для sh -c; в окружении YAMI_PHONE (id устройства) и YAMI_PHONE_NAME
+    pub cmd: String,
+}
+
+/// встроенные кнопки: id (Act::Phone), подпись, значок
+pub const BUTTONS: &[(&str, &str, &str)] = &[
+    ("send", "отправить файлы", "send"),
+    ("clip", "отправить буфер", "copy"),
+    ("ring", "найти телефон", "bell"),
+    ("browse", "файлы телефона", "folder"),
+    ("link", "ссылку из буфера", "link"),
+    ("ping", "пинг", "phone"),
+    ("play-pause", "пауза / играть", "play"),
+    ("previous", "прошлый трек", "prev"),
+    ("next-track", "следующий трек", "next"),
+    ("notes-clear", "смахнуть уведомления", "bellx"),
+    ("settings", "настройки телефона", "gear"),
+];
+/// значки своих кнопок
+pub const ICONS: &[&str] = &["bolt", "term", "lock", "screen", "moon", "sun", "music", "camera", "link", "send", "folder", "bell", "power", "keys", "text", "phone"];
+/// кнопок во всплывашке, не больше (три ряда по две)
+pub const MAX_POPUP: usize = 6;
+/// кнопок в виджете, не больше
+pub const MAX_WIDGET: usize = 4;
+/// своих кнопок, не больше
+pub const MAX_CUSTOM: usize = 8;
+
+/// кнопки из файла: только известные и свои, что есть, без повторов, не больше ряда
+pub fn sanitize(s: &mut crate::config::Settings) {
+    s.phone_custom.truncate(MAX_CUSTOM);
+    for b in &mut s.phone_custom {
+        b.name.retain(|c| !c.is_control());
+        b.name = b.name.chars().take(32).collect();
+        b.cmd.retain(|c| c != '\0');
+        if !ICONS.contains(&b.icon.as_str()) {
+            b.icon = ICONS[0].into();
+        }
+    }
+    let n = s.phone_custom.len();
+    let ok = |id: &str| BUTTONS.iter().any(|b| b.0 == id) || id.strip_prefix("c:").and_then(|i| i.parse::<usize>().ok()).is_some_and(|i| i < n);
+    for (list, max) in [(&mut s.phone_buttons, MAX_POPUP), (&mut s.phone_widget, MAX_WIDGET)] {
+        let mut seen = std::collections::HashSet::new();
+        list.retain(|id| ok(id) && seen.insert(id.clone()));
+        list.truncate(max);
+    }
+}
+
+/// кнопка по id для устройства d: подпись, значок, можно ли нажать, действие
+pub fn button(st: &State, d: &PDev, id: &str) -> Option<(String, &'static str, bool, Act)> {
+    if let Some(i) = id.strip_prefix("c:").and_then(|i| i.parse::<usize>().ok()) {
+        let b = st.set.phone_custom.get(i)?;
+        let icon = ICONS.iter().find(|x| **x == b.icon).copied().unwrap_or(ICONS[0]);
+        let name = if b.name.is_empty() { b.cmd.chars().take(24).collect() } else { b.name.clone() };
+        return Some((name, icon, !b.cmd.trim().is_empty(), Act::PhoneRun(i)));
+    }
+    let &(id, label, icon) = BUTTONS.iter().find(|b| b.0 == id)?;
+    let media = d.media.as_ref().is_some_and(|m| !m.title.is_empty());
+    let (label, icon, on) = match id {
+        "send" => (label, icon, d.can.share),
+        "clip" => (label, icon, d.can.clip),
+        "ring" => (label, icon, d.can.ring),
+        // смонтированы — та же кнопка отключает
+        "browse" if d.mount.is_some() => ("отключить файлы", icon, true),
+        "browse" => (label, icon, d.can.browse),
+        "link" => (label, icon, d.can.share),
+        "play-pause" => (label, if d.media.as_ref().is_some_and(|m| m.playing) { "pause" } else { icon }, media),
+        "previous" | "next-track" => (label, icon, media),
+        "notes-clear" => (label, icon, d.notes.iter().any(|n| n.clearable)),
+        _ => (label, icon, true),
+    };
+    Some((label.to_string(), icon, on, Act::Phone(id)))
+}
+
+/// подпись кнопки для настроек (без устройства; переводит тот, кто рисует)
+pub fn button_name(st: &State, id: &str) -> String {
+    if let Some(i) = id.strip_prefix("c:").and_then(|i| i.parse::<usize>().ok()) {
+        return st.set.phone_custom.get(i).map(|b| if b.name.is_empty() { b.cmd.chars().take(24).collect() } else { b.name.clone() }).unwrap_or_default();
+    }
+    BUTTONS.iter().find(|b| b.0 == id).map(|b| b.1.to_string()).unwrap_or_default()
+}
 
 #[derive(Deserialize, Default, Clone, Debug)]
 #[serde(default)]
@@ -141,6 +231,10 @@ pub struct Phone {
     pub mute_f: crate::ui::Field,
     pub cmd_name_f: crate::ui::Field,
     pub cmd_f: crate::ui::Field,
+    /// новая своя кнопка: подпись, команда, значок (номер в ICONS)
+    pub btn_name_f: crate::ui::Field,
+    pub btn_cmd_f: crate::ui::Field,
+    pub btn_icon: usize,
 }
 
 impl Phone {
@@ -298,6 +392,19 @@ impl App {
                 }
             }
             "announce" => self.phone_cmd(json!({"cmd": "announce"})),
+            "ping" => self.phone_cmd(json!({"cmd": "poke", "dev": dev})),
+            "link" => {
+                // текст из буфера (первая строка): ссылка откроется на телефоне
+                let tx = self.tx.clone();
+                std::thread::spawn(move || {
+                    let out = std::process::Command::new("wl-paste").args(["--no-newline", "--type", "text"]).output();
+                    let text: String = out.ok().map(|o| String::from_utf8_lossy(&o.stdout).lines().next().unwrap_or("").trim().chars().take(4000).collect()).unwrap_or_default();
+                    let r = if text.is_empty() { Err(crate::i18n::tr("в буфере нет текста").to_string()) } else { call(&json!({"cmd": "text", "dev": dev, "text": text})) };
+                    if let Err(e) = r {
+                        let _ = tx.send(Msg::PhoneErr(e));
+                    }
+                });
+            }
             "settings" => self.open_settings_tab("phone"),
             c @ ("ring" | "clip" | "browse" | "accept" | "reject" | "unpair" | "notes-clear" | "mute" | "unmount") => self.phone_cmd(json!({"cmd": c, "dev": dev})),
             m @ ("previous" | "play-pause" | "next-track" | "player") => {
@@ -306,6 +413,20 @@ impl App {
             }
             _ => {}
         }
+    }
+
+    /// своя кнопка: её команда, в окружении — какое устройство показано
+    pub fn phone_run(&mut self, i: usize) {
+        let Some(b) = self.st.set.phone_custom.get(i) else { return };
+        let (id, name) = self.st.phone.dev().map(|d| (d.id.clone(), d.name.clone())).unwrap_or_default();
+        let _ = std::process::Command::new("setsid")
+            .args(["-f", "sh", "-c", &b.cmd])
+            .env("YAMI_PHONE", id)
+            .env("YAMI_PHONE_NAME", name)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
     }
 
     pub fn phone_msg(&mut self, s: Option<Box<PState>>) {
@@ -508,7 +629,10 @@ fn sections(st: &State) -> Vec<(Sec, i32)> {
             if d.call.is_some() {
                 v.push((Sec::Call, 36));
             }
-            v.push((Sec::Actions, 76));
+            let n = st.set.phone_buttons.len().min(MAX_POPUP) as i32;
+            if n > 0 {
+                v.push((Sec::Actions, (n + 1) / 2 * 34 + 8));
+            }
             if d.media.as_ref().is_some_and(|m| !m.title.is_empty()) {
                 v.push((Sec::Media, 62));
             }
@@ -602,7 +726,7 @@ pub fn popup(ui: &mut Ui, st: &State, b: R) {
             }
             Sec::Actions => {
                 if let Some(d) = d {
-                    actions(ui, d, r);
+                    actions(ui, st, d, r);
                 }
             }
             Sec::Media => {
@@ -671,17 +795,18 @@ fn card(ui: &mut Ui, d: &PDev, r: R, c: C) {
     }
 }
 
-/// кнопки: отправить файлы, буфер, найти телефон, файлы телефона
-fn actions(ui: &mut Ui, d: &PDev, r: R) {
+/// кнопки из настроек (`phoneButtons`) по две в ряд; нечётная последняя — во всю ширину
+fn actions(ui: &mut Ui, st: &State, d: &PDev, r: R) {
     let bw = (r.w - 8) / 2;
-    let row = |i: i32| R::new(r.x + (i % 2) * (bw + 8), r.y + (i / 2) * 34, bw, 28);
-    ui.button(row(0), "отправить файлы", "send", Tone::Plain, false, d.can.share, Act::Phone("send"));
-    ui.button(row(1), "отправить буфер", "copy", Tone::Plain, false, d.can.clip, Act::Phone("clip"));
-    ui.button(row(2), "найти телефон", "bell", Tone::Plain, false, d.can.ring, Act::Phone("ring"));
-    if d.mount.is_some() {
-        ui.button(row(3), "отключить файлы", "folder", Tone::Ghost, true, true, Act::Phone("unmount"));
-    } else {
-        ui.button(row(3), "файлы телефона", "folder", Tone::Plain, false, d.can.browse, Act::Phone("browse"));
+    let list: Vec<&String> = st.set.phone_buttons.iter().take(MAX_POPUP).collect();
+    let n = list.len() as i32;
+    for (i, id) in list.into_iter().enumerate() {
+        let Some((label, icon, on, act)) = button(st, d, id) else { continue };
+        let i = i as i32;
+        let w = if i == n - 1 && n % 2 == 1 { r.w } else { bw };
+        let b = R::new(r.x + (i % 2) * (bw + 8), r.y + (i / 2) * 34, w, 28);
+        let mounted = id == "browse" && d.mount.is_some();
+        ui.button(b, &label, icon, if mounted { Tone::Ghost } else { Tone::Plain }, mounted, on, act);
     }
 }
 
@@ -819,11 +944,11 @@ pub fn widget(ui: &mut Ui, st: &State, size: &str, r: R, c: C) {
         return;
     }
     let by = r.y + 50;
-    let n = if size == "l" { 4 } else { 3 };
+    let btns: Vec<_> = st.set.phone_widget.iter().filter_map(|id| button(st, d, id)).take(if size == "l" { 4 } else { 3 }).collect();
+    let n = (btns.len() as i32).max(3);
     let bw = ((w - (n - 1) * 6) / n).max(28);
-    let icons: [(&str, &str, bool); 4] = [("send", "send", d.can.share), ("copy", "clip", d.can.clip), ("bell", "ring", d.can.ring), ("folder", "browse", d.can.browse)];
-    for (i, (icon, act, on)) in icons.iter().take(n as usize).enumerate() {
-        ui.button(R::new(x + i as i32 * (bw + 6), by, bw, 28), "", icon, Tone::Ghost, false, *on, Act::Phone(act));
+    for (i, (_, icon, on, act)) in btns.into_iter().enumerate() {
+        ui.button(R::new(x + i as i32 * (bw + 6), by, bw, 28), "", icon, Tone::Ghost, false, on, act);
     }
     if size == "l" {
         let y = by + 40;
@@ -839,9 +964,15 @@ pub fn widget(ui: &mut Ui, st: &State, size: &str, r: R, c: C) {
 }
 
 /// образцы для `shot`: телефон на связи; pair — просит сопряжения; new — рядом несопряжённый и файрвол;
-/// none — служба работает, а устройств нет; off — не на связи
+/// none — служба работает, а устройств нет; off — не на связи; buttons — свои кнопки на местах
 pub fn mock(st: &mut State, variant: &str) {
     st.mods_here.connect = true;
+    if variant == "buttons" {
+        let b = |name: &str, icon: &str, cmd: &str| PhoneBtn { name: name.into(), icon: icon.into(), cmd: cmd.into() };
+        st.set.phone_custom = vec![b("lights", "bolt", "hass-cli state toggle light.room"), b("mirror", "screen", "scrcpy")];
+        st.set.phone_buttons = ["send", "ring", "c:0", "c:1", "play-pause", "link"].map(String::from).to_vec();
+        st.set.phone_widget = ["c:0", "ring", "play-pause", "c:1"].map(String::from).to_vec();
+    }
     let p = &mut st.phone;
     p.up = variant != "down";
     p.at = Some(Instant::now());

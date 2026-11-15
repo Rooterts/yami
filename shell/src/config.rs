@@ -271,6 +271,12 @@ pub struct Settings {
     pub control_tiles: Vec<String>,
     /// кубики рабочих столов в баре, свои у каждого композитора: ключ niri, hyprland, sway, wlr (workspaces.rs)
     pub workspaces: std::collections::BTreeMap<String, crate::workspaces::WsCfg>,
+    /// кнопки всплывашки телефона по порядку: встроенные (phone.rs `BUTTONS`) и свои `c:N`
+    pub phone_buttons: Vec<String>,
+    /// кнопки виджета телефона (средний — три первые, большой — четыре)
+    pub phone_widget: Vec<String>,
+    /// свои кнопки телефона: подпись, значок, команда для sh -c (YAMI_PHONE — id устройства)
+    pub phone_custom: Vec<crate::phone::PhoneBtn>,
     pub screen_off_after: u32,
     pub dnd: bool,
     pub notif_timeout: u32,
@@ -618,6 +624,9 @@ impl Default for Settings {
             osd_bright: true,
             control_tiles: ["wifi", "bt", "dnd", "night", "mic", "theme"].map(String::from).to_vec(),
             workspaces: Default::default(),
+            phone_buttons: v(&["send", "clip", "ring", "browse"]),
+            phone_widget: v(&["send", "clip", "ring", "browse"]),
+            phone_custom: vec![],
             screen_off_after: 15,
             dnd: false,
             notif_timeout: 7,
@@ -757,6 +766,7 @@ impl Settings {
         for c in self.workspaces.values_mut() {
             c.sanitize();
         }
+        crate::phone::sanitize(self);
         if !self.accent.is_empty() && crate::theme::parse_hex(&self.accent).is_none() {
             self.accent.clear();
         }

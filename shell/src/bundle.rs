@@ -139,7 +139,7 @@ pub fn export(y: &Sty, file: &str, theme: bool) -> i32 {
 }
 
 /// ключи настроек, что запускают команды: только с --yes
-const RUNS: &[&str] = &["customBinds", "binds"];
+const RUNS: &[&str] = &["customBinds", "binds", "phoneCustom"];
 
 /// какие файлы бывают в полном файле (ровно то, что пишет export) и запускает ли файл команды
 /// имена файлов до 3.0 → нынешние (старый файл настроек тоже импортируется)
@@ -169,6 +169,9 @@ fn risky(b: &Value) -> Vec<String> {
     }
     if b["settings"]["binds"].as_object().is_some_and(|a| !a.is_empty()) {
         v.push(crate::tf!("переназначенные клавиши (binds)", "reassigned keys (binds)", "atalhos redefinidos (binds)"));
+    }
+    if b["settings"]["phoneCustom"].as_array().is_some_and(|a| !a.is_empty()) {
+        v.push(crate::tf!("свои кнопки телефона с командами (phoneCustom)", "own phone buttons with commands (phoneCustom)", "botões próprios do celular com comandos (phoneCustom)"));
     }
     if let Some(f) = b["files"].as_object() {
         for k in f.keys() {

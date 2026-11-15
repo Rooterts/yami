@@ -525,5 +525,13 @@ open through `sshfs`. The phone reaches UDP 1716 and TCP 1716–1764: a firewall
 | `sendBattery`, `lowBattery` | `true`, `15` | this laptop's battery to the phone; a warning when the phone's battery falls to this (0: never) |
 | `commands` | lock, suspend | commands the phone may run: `{"name": …, "command": …}` (`sh -c`) |
 
+The buttons of the popup and the widget are the shell's settings (shell.json, settings → phone):
+
+| Key | Default | Meaning |
+|---|---|---|
+| `phoneButtons` | `["send", "clip", "ring", "browse"]` | the popup's buttons in order, up to 6: `send` `clip` `ring` `browse` `link` (the clipboard's first line, a link opens on the phone) `ping` `play-pause` `previous` `next-track` `notes-clear` `settings`, or `c:N` for your own button N |
+| `phoneWidget` | the same | the widget's buttons: a medium widget shows the first three, a large one four |
+| `phoneCustom` | `[]` | your own buttons, up to 8: `{"name": …, "icon": …, "cmd": …}`; `cmd` runs through `sh -c` with `YAMI_PHONE` (the id of the phone shown) and `YAMI_PHONE_NAME`, e.g. `yami-connect send ~/file --to "$YAMI_PHONE"`. They run commands, so a theme never carries them and a backup or file from elsewhere comes back without them (`yami import --yes` brings them) |
+
 The keys and the paired devices are data, not settings: `~/.local/share/yami/connect` (0700),
 never in backups or themes.

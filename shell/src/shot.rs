@@ -84,6 +84,7 @@ const TARGETS: &[&str] = &[
     "popup:phone-new",
     "popup:phone-off",
     "popup:phone-none",
+    "popup:phone-buttons",
     "walls",
     "menu:widget",
     "widget:clock",
@@ -100,6 +101,7 @@ const TARGETS: &[&str] = &[
     "widget:phone",
     "widget:phone-s",
     "widget:phone-l",
+    "widget:phone-buttons",
     "widget:script",
     "widget:script-none",
     "popup:weather",
@@ -373,6 +375,10 @@ fn shoot(st: &mut State, res: &mut Res, target: &str, path: &Path) {
             if arg == "phone" {
                 crate::phone::mock(st, "pair");
                 st.phone.s.devices.push(crate::phone::PDev { id: "c".repeat(32), name: "Galaxy Tab".into(), kind: "tablet".into(), paired: true, ..Default::default() });
+                // свои кнопки в списке и на местах
+                let pair = std::mem::take(&mut st.phone.s.devices);
+                crate::phone::mock(st, "buttons");
+                st.phone.s.devices = pair;
             }
             if arg == "bt" {
                 // образец, а не адаптер этой машины: подключённые с зарядом, сопряжённое, новое рядом
@@ -655,7 +661,7 @@ fn shoot(st: &mut State, res: &mut Res, target: &str, path: &Path) {
                 mock_bt(st);
             }
             if k == "phone" {
-                crate::phone::mock(st, "");
+                crate::phone::mock(st, if var == "buttons" { var } else { "" });
             }
             let mut w = Widget { on: true, ..Widget::new(900, k) };
             if matches!(var, "s" | "l") {

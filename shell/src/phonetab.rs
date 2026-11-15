@@ -1,12 +1,13 @@
 // Настройки → телефон (модуль yami-connect): служба, имя этого компьютера, устройства (сопряжённые,
-// просящие, рядом, по адресу), что пускать с телефона и на него, команды с телефона. Настройки — файл
-// службы ~/.config/yami/connect.json: шелл правит ключ и зовёт `yami-connect reload`.
+// просящие, рядом, по адресу), что пускать с телефона и на него, кнопки всплывашки и виджета, команды с
+// телефона. Настройки службы — её файл ~/.config/yami/connect.json: шелл правит ключ и зовёт
+// `yami-connect reload`; кнопки — настройки шелла (`phoneButtons`, `phoneWidget`, `phoneCustom`).
 
 use crate::app::{App, SKind, State};
 use crate::font::PX;
 use crate::gfx::R;
-use crate::phone::{cfg_bool, PDev};
-use crate::settings::title;
+use crate::phone::{cfg_bool, PDev, PhoneBtn, BUTTONS, ICONS, MAX_CUSTOM, MAX_POPUP, MAX_WIDGET};
+use crate::settings::{opt_btn, title};
 use crate::ui::{Act, Field, Tone, Ui};
 use serde_json::{json, Value};
 
@@ -123,6 +124,7 @@ pub fn tab(ui: &mut Ui, st: &State, b: R) {
         }
     }
 
+    y = buttons(ui, st, b, y);
     y = title(ui, b.x, y, b.w, "команды с телефона");
     let cmds = c["commands"].as_array().cloned().unwrap_or_else(default_commands);
     for (i, cmd) in cmds.iter().enumerate().take(16) {
@@ -139,6 +141,53 @@ pub fn tab(ui: &mut Ui, st: &State, b: R) {
     ui.button(R::new(b.right() - 100, y, 100, 26), "добавить", "plus", Tone::Plain, false, !p.cmd_f.text.trim().is_empty(), Act::PhoneCmdAdd);
     y += 36;
     ui.wrap(PX, R::new(b.x, y, b.w, 40), "команды видны на телефоне в «Выполнить команду»; запускаются как sh -c от твоего имени", t.text_faint, 2);
+}
+
+/// кнопки всплывашки (слева) и виджета (справа) по местам, свои кнопки и строка для новой
+fn buttons(ui: &mut Ui, st: &State, b: R, y: i32) -> i32 {
+    let t = ui.t;
+    let p = &st.phone;
+    let s = &st.set;
+    let half = (b.w - 20) / 2;
+    let x2 = b.x + half + 20;
+    let mut y = title(ui, b.x, y, b.w, "кнопки всплывашки и виджета");
+    ui.text_in(PX, R::new(b.x, y, half, 20), "всплывашка", t.red);
+    ui.text_in(PX, R::new(x2, y, half, 20), "виджет", t.red);
+    y += 24;
+    let name = |id: Option<&String>| id.map(|i| crate::phone::button_name(st, i)).filter(|n| !n.is_empty()).unwrap_or_else(|| "—".into());
+    for i in 0..MAX_POPUP {
+        let r = R::new(b.x, y + i as i32 * 32, half, 26);
+        opt_btn(ui, r, &(i + 1).to_string(), &name(s.phone_buttons.get(i)), Act::PhoneSlot(0, i));
+        if i < MAX_WIDGET {
+            let r = R::new(x2, y + i as i32 * 32, half, 26);
+            opt_btn(ui, r, &(i + 1).to_string(), &name(s.phone_widget.get(i)), Act::PhoneSlot(1, i));
+        }
+    }
+    let wy = y + MAX_WIDGET as i32 * 32;
+    ui.wrap(PX, R::new(x2, wy + 2, half, 60), "средний виджет — три первые, большой — четыре; «—» убирает кнопку", t.text_faint, 3);
+    y += MAX_POPUP as i32 * 32 + 8;
+    ui.text_in(PX, R::new(b.x, y, b.w, 20), "свои кнопки", t.red);
+    y += 26;
+    for (i, c) in s.phone_custom.iter().enumerate() {
+        let r = R::new(b.x, y, b.w, 30);
+        ui.cv.fill(r, t.surface);
+        ui.ghost(R::new(r.x + 4, r.y + 4, 24, 22), &c.icon, Act::PhoneBtnIcon(i));
+        let nw = ui.cv.text_in(ui.f, PX, R::new(r.x + 36, r.y, half - 44, r.h), &c.name, t.text);
+        ui.cv.text_in(ui.f, PX, R::new(r.x + 48 + nw.max(half / 2), r.y, r.w - nw.max(half / 2) - 90, r.h), &c.cmd, t.text_faint);
+        ui.ghost(R::new(r.right() - 28, r.y + 4, 24, 22), "trash", Act::PhoneBtnDel(i));
+        y += 34;
+    }
+    if s.phone_custom.len() < MAX_CUSTOM {
+        let icon = ICONS.get(p.btn_icon).copied().unwrap_or(ICONS[0]);
+        ui.button(R::new(b.x, y, 30, 26), "", icon, Tone::Plain, false, true, Act::PhoneBtnIcon(usize::MAX));
+        let (nf, cf) = (st.field_focus == Some("ph_btn_name"), st.field_focus == Some("ph_btn_cmd"));
+        ui.field(R::new(b.x + 36, y, half - 96, 26), &p.btn_name_f, "подпись: свет", nf, false, Act::SField("ph_btn_name"));
+        ui.field(R::new(b.x + half - 50, y, half + 50 - 110, 26), &p.btn_cmd_f, "команда для sh -c", cf, false, Act::SField("ph_btn_cmd"));
+        ui.button(R::new(b.right() - 100, y, 100, 26), "добавить", "plus", Tone::Plain, false, !p.btn_cmd_f.text.trim().is_empty(), Act::PhoneBtnAdd);
+        y += 34;
+    }
+    y += ui.wrap(PX, R::new(b.x, y, b.w, 60), "своя кнопка запускает команду через sh -c от твоего имени; $YAMI_PHONE — какой телефон показан: yami-connect send ~/file --to \"$YAMI_PHONE\"", t.text_faint, 3);
+    y + 16
 }
 
 fn default_commands() -> Vec<Value> {
@@ -244,6 +293,54 @@ impl App {
                 }
                 self.phone_cfg_save();
             }
+            Act::PhoneSlot(which, i) => self.phone_slot(which, i, 1),
+            Act::PhoneBtnIcon(i) => {
+                let next = |cur: &str| ICONS[(ICONS.iter().position(|x| *x == cur).map_or(0, |k| k + 1)) % ICONS.len()];
+                if i == usize::MAX {
+                    self.st.phone.btn_icon = (self.st.phone.btn_icon + 1) % ICONS.len();
+                    self.dirty(&SKind::Modal);
+                } else if let Some(b) = self.st.set.phone_custom.get_mut(i) {
+                    b.icon = next(&b.icon).into();
+                    self.settings_changed();
+                }
+            }
+            Act::PhoneBtnAdd => {
+                let p = &mut self.st.phone;
+                let cmd = p.btn_cmd_f.text.trim().to_string();
+                if cmd.is_empty() || self.st.set.phone_custom.len() >= MAX_CUSTOM {
+                    return;
+                }
+                let name: String = p.btn_name_f.text.trim().chars().take(32).collect();
+                let icon = ICONS.get(p.btn_icon).copied().unwrap_or(ICONS[0]).to_string();
+                p.btn_cmd_f.clear();
+                p.btn_name_f.clear();
+                self.st.field_focus = None;
+                let s = &mut self.st.set;
+                s.phone_custom.push(PhoneBtn { name, icon, cmd });
+                // новая кнопка сразу во всплывашке, если там есть место
+                let id = format!("c:{}", s.phone_custom.len() - 1);
+                if s.phone_buttons.len() < MAX_POPUP {
+                    s.phone_buttons.push(id);
+                }
+                self.settings_changed();
+            }
+            Act::PhoneBtnDel(i) => {
+                let s = &mut self.st.set;
+                if i >= s.phone_custom.len() {
+                    return;
+                }
+                s.phone_custom.remove(i);
+                // ссылки c:N на места: удалённая уходит, следующие сдвигаются
+                for list in [&mut s.phone_buttons, &mut s.phone_widget] {
+                    list.retain(|x| *x != format!("c:{i}"));
+                    for x in list.iter_mut() {
+                        if let Some(j) = x.strip_prefix("c:").and_then(|j| j.parse::<usize>().ok()).filter(|j| *j > i) {
+                            *x = format!("c:{}", j - 1);
+                        }
+                    }
+                }
+                self.settings_changed();
+            }
             Act::PhoneCmdDel(i) => {
                 let mut list = self.st.phone.cfg["commands"].as_array().cloned().unwrap_or_else(default_commands);
                 if i < list.len() {
@@ -303,10 +400,34 @@ impl App {
                 self.phone_click(Act::PhoneCmdAdd);
                 return;
             }
+            "ph_btn_name" | "ph_btn_cmd" => {
+                self.phone_click(Act::PhoneBtnAdd);
+                return;
+            }
             _ => return,
         }
         self.st.field_focus = None;
         self.phone_cfg_save();
+    }
+
+    /// место кнопки: следующая из тех, что ещё не стоят в этом ряду; «—» убирает место (d = ±1)
+    pub fn phone_slot(&mut self, which: u8, i: usize, d: i32) {
+        let s = &mut self.st.set;
+        let n = s.phone_custom.len();
+        let max = if which == 0 { MAX_POPUP } else { MAX_WIDGET };
+        let list = if which == 0 { &mut s.phone_buttons } else { &mut s.phone_widget };
+        let cur = list.get(i).cloned().unwrap_or_default();
+        let mut opts: Vec<String> = vec![String::new()];
+        opts.extend(BUTTONS.iter().map(|b| b.0.to_string()).chain((0..n).map(|k| format!("c:{k}"))).filter(|id| *id == cur || !list.contains(id)));
+        let k = opts.iter().position(|x| *x == cur).unwrap_or(0) as i32;
+        let next = opts[(k + d).rem_euclid(opts.len() as i32) as usize].clone();
+        match (next.is_empty(), i < list.len()) {
+            (true, true) => drop(list.remove(i)),
+            (false, true) => list[i] = next,
+            (false, false) if list.len() < max => list.push(next),
+            _ => return,
+        }
+        self.settings_changed();
     }
 
     /// выбранная папка для присланного
@@ -343,6 +464,8 @@ pub fn field<'a>(st: &'a mut State, f: &str) -> Option<&'a mut Field> {
         "ph_mute" => &mut p.mute_f,
         "ph_cmd_name" => &mut p.cmd_name_f,
         "ph_cmd" => &mut p.cmd_f,
+        "ph_btn_name" => &mut p.btn_name_f,
+        "ph_btn_cmd" => &mut p.btn_cmd_f,
         _ => return None,
     })
 }

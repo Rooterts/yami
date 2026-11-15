@@ -75,6 +75,7 @@ impl App {
             Act::Curtain => self.curtain_cmd(""),
             Act::Ws(id) => self.ws_click(Some(id), 0, button, &out),
             Act::WsAt(idx) => self.ws_click(None, idx, button, &out),
+            Act::PhoneRun(i) => self.phone_run(i),
             Act::Task(id) => match button {
                 RMB => {
                     let (x, y) = if kind == Some(SKind::Bar) { self.bar_menu_at(&out, zone, ax, ay) } else { (ax - 20, ay + 2) };
@@ -207,7 +208,18 @@ impl App {
                 self.open_settings_tab(tab);
             }
             a @ (Act::BakSave | Act::BakAuto | Act::BakKeep | Act::BakSure(_) | Act::BakRestore(_) | Act::BakExport(_) | Act::BakDelete(_) | Act::BakImport) => self.bak_click(a),
-            a @ (Act::Phone(_) | Act::PhonePair(_) | Act::PhoneNote(..) | Act::PhoneCancel(_) | Act::PhoneForget(_) | Act::PhoneCfg(_) | Act::PhoneCmdDel(_) | Act::PhoneCmdAdd) => self.phone_click(a),
+            a @ (Act::Phone(_)
+            | Act::PhonePair(_)
+            | Act::PhoneNote(..)
+            | Act::PhoneCancel(_)
+            | Act::PhoneForget(_)
+            | Act::PhoneCfg(_)
+            | Act::PhoneCmdDel(_)
+            | Act::PhoneCmdAdd
+            | Act::PhoneSlot(..)
+            | Act::PhoneBtnAdd
+            | Act::PhoneBtnDel(_)
+            | Act::PhoneBtnIcon(_)) => self.phone_click(a),
             Act::BtSettings => {
                 self.close_popup();
                 self.open_settings_tab("bt");
@@ -317,6 +329,7 @@ impl App {
             }
             Act::KeyScroll | Act::KeyRec(_) | Act::KeyReset(_) | Act::KeyDel(_) => self.keys_wheel(d),
             Act::Ws(_) | Act::WsAt(_) => self.ws_wheel(up),
+            Act::PhoneSlot(w, i) => self.phone_slot(w, i, if up { -1 } else { 1 }),
             Act::SWs(k, _) if !matches!(k, "icons" | "scroll" | "rmb_move" | "blink" | "reset" | "labels_apply") => self.ws_set(k, if up { 1 } else { -1 }),
             Act::DockItem(i) => self.dock_wheel(i, up),
             Act::Popup("profile") | Act::Prof(_) => self.prof_step(if up { -1 } else { 1 }),
