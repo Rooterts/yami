@@ -41,7 +41,7 @@ fn main() {
     }
     match args.first().map(String::as_str) {
         Some("--version") => return println!("yami-agents {}", env!("CARGO_PKG_VERSION")),
-        Some("-h") | Some("--help") => return println!("{HELP}"),
+        Some("-h") | Some("--help") | Some("help") => return println!("{HELP}"),
         Some("--reload") => std::process::exit(reload::signal()),
         Some("status") => std::process::exit(status()),
         Some("shot") => std::process::exit(shot(&args[1..])),
