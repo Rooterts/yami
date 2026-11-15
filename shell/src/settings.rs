@@ -225,17 +225,22 @@ pub fn title(ui: &mut Ui, x: i32, y: i32, w: i32, s: &str) -> i32 {
 
 /// число в пикселях: ‹ значение › — щелчок по стрелке или колесо меняют на шаг
 pub fn num_btn(ui: &mut Ui, r: R, label: &str, v: i32, key: &'static str) {
+    num_act(ui, r, label, v, Act::SNum(key, -1), Act::SNum(key, 1));
+}
+
+/// то же со своими действиями «меньше» и «больше» (щелчок по полю и колесо — «больше»)
+pub fn num_act(ui: &mut Ui, r: R, label: &str, v: i32, minus: Act, plus: Act) {
     let t = ui.t;
     let hov = ui.hover(r);
     ui.cv.pxbox(r, &BoxStyle::new(if hov { t.surface_hi } else { t.surface }, if hov { t.red } else { t.border }).bevel(true));
     ui.text_in(PX, R::new(r.x + 8, r.y, r.w - 84, r.h), label, t.text_dim);
-    ui.zone(r, Act::SNum(key, 1), Cur::Pointer);
+    ui.zone(r, plus.clone(), Cur::Pointer);
     let (l, rr) = (R::new(r.right() - 72, r.y + 2, 16, r.h - 4), R::new(r.right() - 18, r.y + 2, 16, r.h - 4));
     for (b, icon) in [(l, "left"), (rr, "right")] {
         ui.cv.icon(icon, b.x + 1, b.cy() - 7, 2, if ui.hover(b) { t.ember } else { t.red });
     }
-    ui.zone(l, Act::SNum(key, -1), Cur::Pointer);
-    ui.zone(rr, Act::SNum(key, 1), Cur::Pointer);
+    ui.zone(l, minus, Cur::Pointer);
+    ui.zone(rr, plus, Cur::Pointer);
     ui.cv.text_center(ui.f, PX, R::new(l.right(), r.y, rr.x - l.right(), r.h), &format!("{v}"), t.text);
 }
 
@@ -314,6 +319,8 @@ impl App {
                         self.phone_field_apply(f);
                     } else if f == "bak_label" {
                         self.bak_click(Act::BakSave);
+                    } else if f == "ws_labels" {
+                        self.ws_set("labels_apply", 1);
                     } else {
                         self.settings_click(&Act::SCycle("wall_apply"));
                     }
@@ -336,6 +343,7 @@ impl App {
                         "night_geo" => &mut self.st.geo_field,
                         "weather_city" => &mut self.st.weather_field,
                         "bak_label" => &mut self.st.bak.label,
+                        "ws_labels" => &mut self.st.bar_ed.labels,
                         "kb_layout" => &mut self.st.keys.lay,
                         "w_pass" => match self.st.welcome.as_mut() {
                             Some(w) => &mut w.pass,

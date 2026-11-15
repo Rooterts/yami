@@ -16,6 +16,8 @@ pub enum Act {
     Power,
     Settings,
     Ws(u64),
+    /// пустое место под стол с этим номером (кубики «всегда N», workspaces.rs)
+    WsAt(u32),
     Task(u64),
     Tray(String),
     Mode,
@@ -101,6 +103,9 @@ pub enum Act {
     SEdit,
     SResetPos,
     SField(&'static str),
+    /// настройки → бар → столы: поле и шаг (±1), чей набор правим (workspaces.rs)
+    SWs(&'static str, i32),
+    SWsComp(&'static str),
     // меню
     Menu(usize),
     MenuBack,

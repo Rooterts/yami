@@ -248,35 +248,7 @@ fn module(ui: &mut Ui, st: &State, out: &str, m: &str, x: i32, measure: bool) ->
             }
             26
         }
-        "workspaces" => {
-            let list = st.niri.bar_ws(out);
-            let w = list.len() as i32 * 26 - 4;
-            if measure {
-                return w.max(0);
-            }
-            let mut wx = x;
-            for ws in list {
-                let r = R::new(wx, cy - 11, 22, 22);
-                let busy = st.niri.has_windows(ws.id);
-                let hov = ui.hover(r);
-                let fill = if ws.active { t.red } else if hov { t.surface_hi } else if busy { t.surface } else { CLEAR };
-                let outline = if ws.urgent || ws.active { t.ember } else if busy { t.border } else { t.border.fade(0.5) };
-                // срочный стол мигает
-                let blink = ws.urgent && !ws.active && (st.started.elapsed().as_millis() / 400) % 2 == 1;
-                if !blink {
-                    ui.cv.pxbox(r, &BoxStyle::new(fill, outline).bevel(ws.active || busy).shadow(if ws.active { 2 } else { 0 }));
-                    let label = ws.name.as_ref().and_then(|n| n.chars().next()).map(|c| c.to_string()).unwrap_or_else(|| ws.idx.to_string());
-                    let c = if ws.active { t.on_accent } else if busy { t.text } else { t.text_faint };
-                    ui.text_center(PX, r, &label, c);
-                }
-                if ws.urgent && !ws.active {
-                    ui.anim = true;
-                }
-                ui.zone(r, Act::Ws(ws.id), Cur::Pointer);
-                wx += 26;
-            }
-            w
-        }
+        "workspaces" => crate::workspaces::draw(ui, st, out, x, cy, measure),
         "mode" => {
             let label = if st.niri.stacking { "стол" } else { "лента" };
             let w = ui.w(PX, label) + 14 + 7 + 14;
@@ -809,32 +781,7 @@ fn vmodule(ui: &mut Ui, st: &State, out: &str, m: &str, y: i32, measure: bool) -
             }
             26
         }
-        "workspaces" => {
-            let list = st.niri.bar_ws(out);
-            let h = (list.len() as i32 * 26 - 4).max(0);
-            if measure {
-                return h;
-            }
-            for (i, ws) in list.into_iter().enumerate() {
-                let r = R::new(cx - 11, y + i as i32 * 26, 22, 22);
-                let busy = st.niri.has_windows(ws.id);
-                let hov = ui.hover(r);
-                let fill = if ws.active { t.red } else if hov { t.surface_hi } else if busy { t.surface } else { CLEAR };
-                let outline = if ws.urgent || ws.active { t.ember } else if busy { t.border } else { t.border.fade(0.5) };
-                let blink = ws.urgent && !ws.active && (st.started.elapsed().as_millis() / 400) % 2 == 1;
-                if !blink {
-                    ui.cv.pxbox(r, &BoxStyle::new(fill, outline).bevel(ws.active || busy).shadow(if ws.active { 2 } else { 0 }));
-                    let label = ws.name.as_ref().and_then(|n| n.chars().next()).map(|c| c.to_string()).unwrap_or_else(|| ws.idx.to_string());
-                    let c = if ws.active { t.on_accent } else if busy { t.text } else { t.text_faint };
-                    ui.text_center(PX, r, &label, c);
-                }
-                if ws.urgent && !ws.active {
-                    ui.anim = true;
-                }
-                ui.zone(r, Act::Ws(ws.id), Cur::Pointer);
-            }
-            h
-        }
+        "workspaces" => crate::workspaces::draw_v(ui, st, out, cx, y, measure),
         "mode" => {
             if !measure {
                 ui.button(R::new(cx - 11, y, 22, 22), "", if st.niri.stacking { "float" } else { "tile" }, Tone::Plain, st.niri.stacking, true, Act::Mode);

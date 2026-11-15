@@ -269,6 +269,8 @@ pub struct Settings {
     pub osd_bright: bool,
     /// плитки панели управления (control.rs TILES), по порядку
     pub control_tiles: Vec<String>,
+    /// кубики рабочих столов в баре, свои у каждого композитора: ключ niri, hyprland, sway, wlr (workspaces.rs)
+    pub workspaces: std::collections::BTreeMap<String, crate::workspaces::WsCfg>,
     pub screen_off_after: u32,
     pub dnd: bool,
     pub notif_timeout: u32,
@@ -615,6 +617,7 @@ impl Default for Settings {
             lock_sleep: true,
             osd_bright: true,
             control_tiles: ["wifi", "bt", "dnd", "night", "mic", "theme"].map(String::from).to_vec(),
+            workspaces: Default::default(),
             screen_off_after: 15,
             dnd: false,
             notif_timeout: 7,
@@ -749,6 +752,11 @@ impl Settings {
         let mut seen = std::collections::HashSet::new();
         self.control_tiles.retain(|k| crate::control::TILES.iter().any(|t| t.0 == k) && seen.insert(k.clone()));
         self.control_tiles.truncate(crate::control::MAX);
+        // кубики столов: известные композиторы, числа в пределах
+        self.workspaces.retain(|k, _| matches!(k.as_str(), "niri" | "hyprland" | "sway" | "wlr"));
+        for c in self.workspaces.values_mut() {
+            c.sanitize();
+        }
         if !self.accent.is_empty() && crate::theme::parse_hex(&self.accent).is_none() {
             self.accent.clear();
         }

@@ -230,10 +230,12 @@ pub fn translate(n: &crate::niri::Niri, a: &Value) -> Option<String> {
         "ToggleWindowFloating" => format!("{} floating toggle", con()?),
         "CenterWindow" => format!("{} move position center", con()?),
         "FullscreenWindow" => format!("{} fullscreen toggle", con()?),
-        "FocusWorkspace" => {
-            let id = v["reference"]["Id"].as_u64()?;
-            format!("workspace {}", quote(&ws_name(n.ws.iter().find(|w| w.id == id)?)))
-        }
+        "FocusWorkspace" => match v["reference"]["Id"].as_u64() {
+            Some(id) => format!("workspace {}", quote(&ws_name(n.ws.iter().find(|w| w.id == id)?))),
+            // пустое место «всегда N»: стол с этим номером, sway заведёт его сам
+            None => format!("workspace number {}", v["reference"]["Index"].as_u64()?),
+        },
+        "FocusWorkspacePrevious" => "workspace back_and_forth".into(),
         "FocusWorkspaceUp" => "workspace prev_on_output".into(),
         "FocusWorkspaceDown" => "workspace next_on_output".into(),
         "FocusMonitor" => format!("focus output {}", quote(v["output"].as_str()?)),
@@ -279,6 +281,8 @@ mod tests {
         n.ws = vec![crate::niri::Ws { id: 4, idx: 2, name: None, output: "DP-1".into(), active: true, focused: true, urgent: false }];
         assert_eq!(translate(&n, &json!({"FocusWindow": {"id": 9}})).as_deref(), Some("[con_id=9] focus"));
         assert_eq!(translate(&n, &json!({"FocusWorkspace": {"reference": {"Id": 4}}})).as_deref(), Some("workspace \"2\""));
+        assert_eq!(translate(&n, &json!({"FocusWorkspace": {"reference": {"Index": 5}}})).as_deref(), Some("workspace number 5"));
+        assert_eq!(translate(&n, &json!({"FocusWorkspacePrevious": {}})).as_deref(), Some("workspace back_and_forth"));
         assert_eq!(translate(&n, &json!({"SetWindowWidth": {"id": 9, "change": {"AdjustFixed": -12.0}}})).as_deref(), Some("[con_id=9] resize shrink width 12 px"));
         assert_eq!(translate(&n, &json!({"YamiRestore": {"id": 9, "floating": false}})).as_deref(), Some("[con_id=9] move container to workspace current, [con_id=9] floating disable, [con_id=9] focus"));
         let tree = json!({"type": "root", "nodes": [{"type": "output", "nodes": [

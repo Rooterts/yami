@@ -33,6 +33,8 @@ impl App {
                 self.st.hex.set(&format!("#{:06x}", PRESETS[*i].accent));
                 self.settings_changed();
             }
+            Act::SWs(k, d) => self.ws_set(k, *d),
+            Act::SWsComp(k) => self.ws_comp(k),
             Act::SNum(k, d) => {
                 s.step_num(k, *d);
                 self.settings_changed();
@@ -324,8 +326,13 @@ impl App {
                     App::open_dir(d.display().to_string());
                 }
                 "theme_save" => self.theme_do("save", 0),
-                "bar_page_mods" | "bar_page_look" => {
-                    self.st.bar_ed.look = *k == "bar_page_look";
+                "bar_page_mods" | "bar_page_look" | "bar_page_ws" => {
+                    self.st.bar_ed.page = match *k {
+                        "bar_page_look" => 1,
+                        "bar_page_ws" => 2,
+                        _ => 0,
+                    };
+                    self.st.field_focus = None;
                     self.dirty(&SKind::Modal);
                 }
                 "bar_center_align" => {
@@ -658,6 +665,12 @@ impl App {
                     if let Some(f) = crate::phonetab::field(&mut self.st, k).filter(|f| f.text.is_empty()) {
                         f.set(&cur);
                     }
+                }
+                if *k == "ws_labels" && self.st.bar_ed.labels.text.is_empty() {
+                    let k = crate::workspaces::key(self.st.niri.comp);
+                    let k = if self.st.bar_ed.comp.is_empty() { k } else { self.st.bar_ed.comp };
+                    let cur = crate::workspaces::cfg(&self.st.set, k).labels.join(" ");
+                    self.st.bar_ed.labels.set(&cur);
                 }
                 if *k == "weather_city" && self.st.weather_field.text.is_empty() {
                     let p = self.st.set.weather_city.clone();

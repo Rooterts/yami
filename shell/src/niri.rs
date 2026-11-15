@@ -323,22 +323,12 @@ impl Niri {
         }
     }
     /// столы монитора для бара: занятые и активный; спрятанные (только свёрнутые) — нет
-    pub fn bar_ws(&self, output: &str) -> Vec<Ws> {
-        let mut v: Vec<Ws> = self
-            .ws
-            .iter()
-            .filter(|ws| {
-                if ws.output != output {
-                    return false;
-                }
-                let live = self.wins.iter().any(|w| w.ws == Some(ws.id) && !self.is_min(w));
-                let hidden = self.wins.iter().any(|w| w.ws == Some(ws.id) && self.hidden.contains(&w.id));
-                ws.active || live || (!hidden && ws.name.is_some())
-            })
-            .cloned()
-            .collect();
-        v.sort_by_key(|w| w.idx);
-        v
+    /// стол «занят» для бара: активный, с окнами (не свёрнутыми) или именованный, если он не
+    /// только склад свёрнутых
+    pub fn ws_busy(&self, ws: &Ws) -> bool {
+        let live = self.wins.iter().any(|w| w.ws == Some(ws.id) && !self.is_min(w));
+        let hidden = self.wins.iter().any(|w| w.ws == Some(ws.id) && self.hidden.contains(&w.id));
+        ws.active || live || (!hidden && ws.name.is_some())
     }
     pub fn has_windows(&self, ws: u64) -> bool {
         self.wins.iter().any(|w| w.ws == Some(ws) && !self.is_min(w))

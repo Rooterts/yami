@@ -7,7 +7,7 @@ use crate::ui::Act;
 use crate::{audio, net};
 
 const LMB: u32 = 0x110;
-const RMB: u32 = 0x111;
+pub const RMB: u32 = 0x111;
 const MMB: u32 = 0x112;
 
 impl App {
@@ -73,11 +73,8 @@ impl App {
             Act::Power => self.toggle_modal(Modal::Power, false),
             Act::Settings => self.toggle_modal(Modal::Settings, false),
             Act::Curtain => self.curtain_cmd(""),
-            Act::Ws(id) => {
-                if let Some(ws) = self.st.niri.ws.iter().find(|w| w.id == id).cloned() {
-                    self.st.niri.focus_ws(&ws);
-                }
-            }
+            Act::Ws(id) => self.ws_click(Some(id), 0, button, &out),
+            Act::WsAt(idx) => self.ws_click(None, idx, button, &out),
             Act::Task(id) => match button {
                 RMB => {
                     let (x, y) = if kind == Some(SKind::Bar) { self.bar_menu_at(&out, zone, ax, ay) } else { (ax - 20, ay + 2) };
@@ -205,7 +202,7 @@ impl App {
             Act::OpenTab(tab) => {
                 self.close_popup();
                 if tab == "bar" {
-                    self.st.bar_ed.look = true;
+                    self.st.bar_ed.page = 1;
                 }
                 self.open_settings_tab(tab);
             }
@@ -319,9 +316,8 @@ impl App {
                 }
             }
             Act::KeyScroll | Act::KeyRec(_) | Act::KeyReset(_) | Act::KeyDel(_) => self.keys_wheel(d),
-            Act::Ws(_) => {
-                self.st.niri.act(if up { serde_json::json!({"FocusWorkspaceUp": {}}) } else { serde_json::json!({"FocusWorkspaceDown": {}}) });
-            }
+            Act::Ws(_) | Act::WsAt(_) => self.ws_wheel(up),
+            Act::SWs(k, _) if !matches!(k, "icons" | "scroll" | "rmb_move" | "blink" | "reset" | "labels_apply") => self.ws_set(k, if up { 1 } else { -1 }),
             Act::DockItem(i) => self.dock_wheel(i, up),
             Act::Popup("profile") | Act::Prof(_) => self.prof_step(if up { -1 } else { 1 }),
             Act::Kb => self.st.niri.act(serde_json::json!({"SwitchLayout": {"layout": if up { "Prev" } else { "Next" }}})),

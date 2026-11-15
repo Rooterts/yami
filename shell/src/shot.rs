@@ -37,6 +37,8 @@ const TARGETS: &[&str] = &[
     "settings:color",
     "settings:bar",
     "settings:bar-look",
+    "settings:bar-ws",
+    "settings:bar-ws-fixed",
     "settings:color-themes",
     "settings:color-apps",
     "settings:color-apps-scroll",
@@ -381,7 +383,11 @@ fn shoot(st: &mut State, res: &mut Res, target: &str, path: &Path) {
                 st.sel_widget = st.set.widgets.first().map(|w| w.id).unwrap_or(0);
             }
             // вкладка «бар», раздел «вид»: форма бара, отступы
-            st.bar_ed.look = arg == "bar-look";
+            st.bar_ed.page = match arg {
+                "bar-look" => 1,
+                "bar-ws" | "bar-ws-fixed" => 2,
+                _ => 0,
+            };
             // вкладка «цвет», раздел «темы» (#8): свои темы карточками
             st.color_page = match arg {
                 "color-themes" => 1,
@@ -420,8 +426,13 @@ fn shoot(st: &mut State, res: &mut Res, target: &str, path: &Path) {
                 st.set.wall_skwd = false;
                 st.skwd.pick = None;
             }
-            if arg == "bar-look" {
+            if matches!(arg, "bar-look" | "bar-ws" | "bar-ws-fixed") {
                 st.stab = "bar";
+            }
+            // «всегда пять», римские, значки окон, плоские: то, что в баре даёт настройка столов
+            if arg == "bar-ws-fixed" {
+                let k = crate::workspaces::key(st.niri.comp).to_string();
+                st.set.workspaces.insert(k, crate::workspaces::WsCfg { show: "fixed".into(), label: "roman".into(), icons: true, style: "flat".into(), click_active: "back".into(), ..Default::default() });
             }
             if arg == "bar-drag" {
                 // фишка «часы» в руке над правым рядом, щель раскрыта

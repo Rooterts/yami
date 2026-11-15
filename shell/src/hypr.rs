@@ -485,10 +485,19 @@ pub fn translate(n: &crate::niri::Niri, a: &Value, d: Dialect) -> Vec<String> {
         // у niri — колонка с фокусом: здесь развернуть окно с фокусом
         "MaximizeColumn" => one("hl.dsp.window.fullscreen({ mode = \"maximized\", action = \"toggle\" })".into(), "fullscreen 1".into()),
         "FocusWorkspace" => {
-            let Some(id) = v["reference"]["Id"].as_u64() else { return vec![] };
-            let sel = n.ws.iter().find(|w| w.id == id).map(ws_sel).unwrap_or_else(|| (id as i64).to_string());
+            let sel = if let Some(id) = v["reference"]["Id"].as_u64() {
+                n.ws.iter().find(|w| w.id == id).map(ws_sel).unwrap_or_else(|| (id as i64).to_string())
+            } else if let Some(idx) = v["reference"]["Index"].as_u64() {
+                // номер у Hyprland общий: такого стола нет — Hyprland заведёт его на мониторе с фокусом
+                let out = n.focused_output();
+                let idx = idx as u32;
+                n.ws.iter().find(|w| w.idx == idx && w.output == out).or_else(|| n.ws.iter().find(|w| w.idx == idx)).map(ws_sel).unwrap_or_else(|| idx.to_string())
+            } else {
+                return vec![];
+            };
             one(format!("hl.dsp.focus({{ workspace = {} }})", lua_ws(&sel)), format!("workspace {sel}"))
         }
+        "FocusWorkspacePrevious" => one("hl.dsp.focus({ workspace = \"previous\" })".into(), "workspace previous".into()),
         "FocusWorkspaceUp" | "FocusWorkspaceDown" => {
             let rel = if k == "FocusWorkspaceUp" { "m-1" } else { "m+1" };
             one(format!("hl.dsp.focus({{ workspace = \"{rel}\" }})"), format!("workspace {rel}"))
@@ -577,6 +586,11 @@ mod tests {
         assert_eq!(translate(&n, &json!({"FocusWindow": {"id": 0x55aa}}), Dialect::Legacy), vec!["dispatch focuswindow address:0x55aa"]);
         assert_eq!(translate(&n, &json!({"FocusWorkspace": {"reference": {"Id": 7}}}), Dialect::Lua), vec!["dispatch hl.dsp.focus({ workspace = \"name:web \\\"x\\\"\" })"]);
         assert_eq!(translate(&n, &json!({"FocusWorkspace": {"reference": {"Id": 1}}}), Dialect::Legacy), vec!["dispatch workspace 1"]);
+        // пустое место «всегда N»: номер, которого нет, и прошлый стол
+        assert_eq!(translate(&n, &json!({"FocusWorkspace": {"reference": {"Index": 4}}}), Dialect::Lua), vec!["dispatch hl.dsp.focus({ workspace = 4 })"]);
+        assert_eq!(translate(&n, &json!({"FocusWorkspace": {"reference": {"Index": 1001}}}), Dialect::Legacy), vec!["dispatch workspace name:web \"x\""]);
+        assert_eq!(translate(&n, &json!({"FocusWorkspacePrevious": {}}), Dialect::Lua), vec!["dispatch hl.dsp.focus({ workspace = \"previous\" })"]);
+        assert_eq!(translate(&n, &json!({"ToggleOverview": {}}), Dialect::Lua), Vec::<String>::new());
         assert_eq!(translate(&n, &json!({"YamiMinimize": {"id": 16}}), Dialect::Lua), vec!["dispatch hl.dsp.window.move({ window = \"address:0x10\", workspace = \"special:yami\", follow = false })"]);
         assert_eq!(translate(&n, &json!({"YamiMinimize": {"id": 16}}), Dialect::Legacy), vec!["dispatch movetoworkspacesilent special:yami,address:0x10"]);
         assert_eq!(translate(&n, &json!({"MoveFloatingWindow": {"id": 16, "x": {"AdjustFixed": -3.0}, "y": {"AdjustFixed": 4.0}}}), Dialect::Legacy), vec!["dispatch movewindowpixel -3 4,address:0x10"]);

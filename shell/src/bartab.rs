@@ -25,8 +25,11 @@ pub struct BarEd {
     pub rects: std::cell::RefCell<Vec<(usize, usize, R)>>,
     /// ряды сторон (куда можно бросить)
     pub areas: std::cell::Cell<[R; 3]>,
-    /// раздел вкладки: false — модули, true — вид (форма, отступы, разделители)
-    pub look: bool,
+    /// раздел вкладки: 0 — модули, 1 — вид (форма, отступы, разделители), 2 — рабочие столы
+    pub page: u8,
+    /// раздел «столы»: чей набор правим ("" — композитора этого сеанса), поле своих подписей
+    pub comp: &'static str,
+    pub labels: crate::ui::Field,
 }
 
 pub struct BDrag {
@@ -99,15 +102,26 @@ pub(crate) fn tab_bar(ui: &mut Ui, st: &State, b: R) {
     let s = &st.set;
     let ed = &st.bar_ed;
     let drag = ed.drag.as_ref();
-    // два раздела: модули (перетаскивание) и вид (форма бара, отступы, разделители)
-    let bw = 86;
-    ui.button(R::new(b.right() - 2 * bw - 6, b.y - 3, bw, 22), "модули", "menu", Tone::Ghost, !ed.look, true, Act::SCycle("bar_page_mods"));
-    ui.button(R::new(b.right() - bw, b.y - 3, bw, 22), "вид", "eye", Tone::Ghost, ed.look, true, Act::SCycle("bar_page_look"));
-    if ed.look {
-        tab_bar_look(ui, st, b);
-        return;
+    // три раздела: модули (перетаскивание), вид (форма бара, отступы, разделители), рабочие столы;
+    // кнопки — по ширине надписи на языке интерфейса, заголовку раздела — что осталось
+    let pages = [("модули", "menu", "bar_page_mods"), ("вид", "eye", "bar_page_look"), ("столы", "grid", "bar_page_ws")];
+    let ws: Vec<i32> = pages.iter().map(|p| (ui.w(PX, p.0) + 14 + 7 + 20).max(72)).collect();
+    let total = ws.iter().sum::<i32>() + 6 * (pages.len() as i32 - 1);
+    let mut x = b.right() - total;
+    for (i, ((label, icon, act), w)) in pages.iter().zip(&ws).enumerate() {
+        ui.button(R::new(x, b.y - 3, *w, 22), label, icon, Tone::Ghost, ed.page as usize == i, true, Act::SCycle(act));
+        x += w + 6;
     }
-    let mut y = title(ui, b.x, b.y, b.w - 2 * bw - 12, "модули бара — тащи мышкой, × убрать");
+    let tw = b.w - total - 12;
+    match ed.page {
+        1 => return tab_bar_look(ui, st, b, tw),
+        2 => return crate::workspaces::tab(ui, st, b, tw),
+        _ => {}
+    }
+    let mut y = title(ui, b.x, b.y, tw, "модули бара");
+    // подсказка — строкой ниже: рядом с кнопками разделов ей тесно на любом языке
+    ui.text_in(PX, R::new(b.x, y - 6, b.w, 20), "тащи мышкой между рядами, × убирает", t.text_faint);
+    y += 18;
     let sides = [&s.bar_left, &s.bar_center, &s.bar_right];
     let mut areas = [R::new(0, 0, 0, 0); 3];
     let mut hit = vec![];
@@ -188,11 +202,11 @@ pub(crate) fn tab_bar(ui: &mut Ui, st: &State, b: R) {
 }
 
 /// вкладка «бар» → вид: форма бара, отступы, разделители, вид часов и процессора
-fn tab_bar_look(ui: &mut Ui, st: &State, b: R) {
+fn tab_bar_look(ui: &mut Ui, st: &State, b: R, tw: i32) {
     let t = ui.t;
     let s = &st.set;
     // где и какой: слева схема экрана (край — щелчком прямо по ней), справа форма
-    let mut y = title(ui, b.x, b.y, b.w - 2 * 86 - 12, "где бар и какой");
+    let mut y = title(ui, b.x, b.y, tw, "где бар и какой");
     let cw = (b.w - 24) / 3;
     let col = |i: i32| b.x + i * (cw + 12);
     let mw = cw + 12 + cw / 2;
