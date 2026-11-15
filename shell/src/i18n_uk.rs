@@ -1542,4 +1542,11 @@ const UK: &[(&str, &str)] = &[
     ("top edge", "верхній край"),
     ("where on the screen: click a spot on the map", "де на екрані — клацни місце на схемі"),
     ("not connected: yami hypr connect (the shell's keys are missing)", "не під'єднано: yami hypr connect (бракує клавіш оболонки)"),
+    ("  the screen is locked: the shell restarts at the next login (or: yami restart)", "  екран заблоковано: оболонка перезапуститься при наступному вході (або: yami restart)"),
+    ("; without the commands of a file from elsewhere ({}): yami import FILE --yes", "; без команд чужого файлу ({}): yami import FILE --yes"),
+    ("missing: `yami {} connect` writes a starting one", "немає: `yami {} connect` запише початковий"),
+    ("not one of your own backups, so without commands:", "це не твоя копія, тому без команд:"),
+    ("read the file, then bring them back: yami import {} --yes", "прочитай файл, потім поверни їх: yami import {} --yes"),
+    ("your config, yami not connected: `yami {} connect` adds one line", "твій конфіг, yami не під'єднано: `yami {} connect` додає один рядок"),
+    ("{}'s starting config, yami not connected: `yami {} connect`", "початковий конфіг {}, yami не під'єднано: `yami {} connect`"),
 ];

@@ -1542,4 +1542,11 @@ const PL: &[(&str, &str)] = &[
     ("top edge", "górna krawędź"),
     ("where on the screen: click a spot on the map", "gdzie na ekranie: kliknij miejsce na schemacie"),
     ("not connected: yami hypr connect (the shell's keys are missing)", "niepołączone: yami hypr connect (brakuje klawiszy powłoki)"),
+    ("  the screen is locked: the shell restarts at the next login (or: yami restart)", "  ekran jest zablokowany: powłoka uruchomi się ponownie przy następnym logowaniu (albo: yami restart)"),
+    ("; without the commands of a file from elsewhere ({}): yami import FILE --yes", "; bez poleceń z obcego pliku ({}): yami import FILE --yes"),
+    ("missing: `yami {} connect` writes a starting one", "brak: `yami {} connect` zapisze startowy"),
+    ("not one of your own backups, so without commands:", "to nie twoja kopia, więc bez poleceń:"),
+    ("read the file, then bring them back: yami import {} --yes", "przeczytaj plik, potem przywróć je: yami import {} --yes"),
+    ("your config, yami not connected: `yami {} connect` adds one line", "twoja konfiguracja, yami niepodłączone: `yami {} connect` dodaje jedną linię"),
+    ("{}'s starting config, yami not connected: `yami {} connect`", "startowa konfiguracja {}, yami niepodłączone: `yami {} connect`"),
 ];
