@@ -6,8 +6,9 @@
 // - Hyprland: hyprland.rs (его протокол глобальных клавиш и привязка на лету, тоже без перехвата);
 // - другие композиторы: интерфейс не берём (screencast::serve), клавиши остаются их порталу.
 // Новое приложение разрешает человек кнопкой в уведомлении; разрешённое — ~/.config/yami/shortcuts.json
-// ({"приложение": {"id": "ALT+z"}}): новую клавишу уже разрешённого приложения не спрашиваем, забыть
-// приложение — настройки шелла → службы. Под замком нажатия не передаются. `--reload` сеансы не рвёт:
+// ({"приложение": {"id": "ALT+z"}}): новую клавишу уже разрешённого приложения не спрашиваем, кроме
+// клавиш печати (`typing`: по ним из всех окон видно набираемое) — за них спрашиваем всякий раз, и их у
+// приложения не больше MAX_TYPING на все его сеансы. Забыть приложение — настройки шелла → службы. Под замком нажатия не передаются. `--reload` сеансы не рвёт:
 // перед exec они ложатся в $XDG_RUNTIME_DIR/yami-agents.keys.json (keep), новый процесс поднимает их
 // снова (restore) — приложению не нужно перезапускаться после обновления.
 
@@ -148,6 +149,22 @@ fn key_code(k: &str) -> Option<u32> {
 }
 
 /// «ALT+z» → «Alt+Z»: как клавишу пишут люди
+/// клавиш печати у одного приложения, на все его сеансы: рация — одна-две, не клавиатура целиком
+const MAX_TYPING: usize = 3;
+
+/// клавиша печати: буква, цифра, знак, пробел, Enter, Tab, Backspace, цифровой блок — без модификаторов
+/// или с одним Shift. Такую приложение получает из всех окон, то есть видит, что набирают
+fn typing(code: u32, mods: u32) -> bool {
+    mods & !1 == 0 && matches!(code, 2..=28 | 30..=41 | 43..=53 | 55 | 57 | 71..=83 | 86 | 96 | 98)
+}
+
+/// текст приложения в уведомлении: одной строкой, без разметки, коротко (не спрятать клавишу за переносами)
+fn plain(s: &str, max: usize) -> String {
+    let t: String = s.chars().map(|c| if c.is_control() || matches!(c, '<' | '>' | '&') { ' ' } else { c }).collect();
+    let t = t.split_whitespace().collect::<Vec<_>>().join(" ");
+    if t.chars().count() > max { t.chars().take(max - 1).collect::<String>() + "…" } else { t }
+}
+
 pub fn pretty(trigger: &str) -> String {
     trigger.split('+').map(str::trim).filter(|p| !p.is_empty()).map(|p| match p.to_ascii_uppercase().as_str() {
         "CTRL" | "CONTROL" => "Ctrl".to_string(),
@@ -408,13 +425,24 @@ impl Shortcuts {
             let tr = text(m, "preferred_trigger");
             (id.clone(), text(m, "description"), tr.clone(), parse(&tr))
         }).collect();
+        let is_typing = |p: &Option<(u32, u32)>| p.is_some_and(|(c, m)| typing(c, m));
+        // клавиши печати: эти и уже привязанные в других сеансах того же приложения
+        let others = {
+            let s = self.st.lock().unwrap();
+            s.binds.iter().filter(|b| b.session != key && s.apps.get(&b.session) == Some(&app) && typing(b.code, b.mods)).count()
+        };
+        if others + want.iter().filter(|w| is_typing(&w.3)).count() > MAX_TYPING {
+            eprintln!("yami-agents: shortcuts: {app} asked for more than {MAX_TYPING} typing keys for every window: refused");
+            return (2, HashMap::new());
+        }
         let mut ok = allowed();
         let known = ok.get(&app).cloned().unwrap_or_default();
         let new: Vec<&(String, String, String, Option<(u32, u32)>)> = want.iter().filter(|w| w.3.is_some() && known.get(&w.0) != Some(&w.2)).collect();
-        // приложение уже разрешали: смена клавиши в его настройках не спрашивает снова
-        if !new.is_empty() && known.is_empty() {
-            let body = new.iter().map(|w| format!("{} — {}", if w.1.is_empty() { &w.0 } else { &w.1 }, pretty(&w.2))).collect::<Vec<_>>().join("\n");
-            let summary = crate::tf!("{}: клавиша для всех окон", "{}: a key for every window", "{}: uma tecla para todas as janelas", app);
+        // приложение уже разрешали: смена клавиши в его настройках не спрашивает снова — кроме клавиши печати
+        if !new.is_empty() && (known.is_empty() || new.iter().any(|w| is_typing(&w.3))) {
+            let body = new.iter().map(|w| format!("{} — {}", plain(if w.1.is_empty() { &w.0 } else { &w.1 }, 60), pretty(&w.2))).collect::<Vec<_>>().join("\n");
+            let app_t = plain(&app, 40);
+            let summary = crate::tf!("{}: клавиша для всех окон", "{}: a key for every window", "{}: uma tecla para todas as janelas", app_t);
             let allow = crate::tf!("разрешить", "allow", "permitir");
             let yes = blocking::unblock(move || crate::notify::send_ex(&summary, &body, "input-keyboard", Some(&allow), 120, 0)).await;
             if !yes {
@@ -485,6 +513,15 @@ mod tests {
         assert_eq!(super::parse("KP_Add"), Some((78, 0)));
         assert_eq!(super::parse("ALT+"), None);
         assert_eq!(super::parse("ALT+nosuchkey"), None);
+    }
+
+    #[test]
+    fn typing_keys() {
+        // z, Shift+z, пробел, цифровой блок — печать; Alt+z, F13, Ctrl+Shift+z — нет
+        assert!(super::typing(44, 0) && super::typing(44, 1) && super::typing(57, 0) && super::typing(79, 0));
+        assert!(!super::typing(44, 8) && !super::typing(183, 0) && !super::typing(44, 5) && !super::typing(29, 0));
+        assert_eq!(super::plain("Push\n\n\nto <b>talk</b>", 60), "Push to b talk /b");
+        assert_eq!(super::plain(&"x".repeat(80), 10).chars().count(), 10);
     }
 
     #[test]
