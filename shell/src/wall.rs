@@ -304,7 +304,7 @@ fn shrink(img: &Img, max: i32) -> Img {
                     b += p & 255;
                 }
             }
-            px.push((a / n) << 24 | (r / n) << 16 | (g / n) << 8 | b / n);
+            px.push(((a / n) << 24) | ((r / n) << 16) | ((g / n) << 8) | (b / n));
         }
     }
     Img { w, h, px }

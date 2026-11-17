@@ -138,10 +138,10 @@ fn lib() -> Option<&'static Lib> {
             let init: unsafe extern "C" fn(*mut P) -> c_int = std::mem::transmute(sym("FT_Init_FreeType\0")?);
             let l = Lib {
                 lib: std::ptr::null_mut(),
-                new_memory_face: std::mem::transmute::<P, _>(sym("FT_New_Memory_Face\0")?),
-                set_char_size: std::mem::transmute::<P, _>(sym("FT_Set_Char_Size\0")?),
-                get_char_index: std::mem::transmute::<P, _>(sym("FT_Get_Char_Index\0")?),
-                load_glyph: std::mem::transmute::<P, _>(sym("FT_Load_Glyph\0")?),
+                new_memory_face: std::mem::transmute::<P, unsafe extern "C" fn(P, *const u8, c_long, c_long, *mut *mut FaceRec) -> c_int>(sym("FT_New_Memory_Face\0")?),
+                set_char_size: std::mem::transmute::<P, unsafe extern "C" fn(*mut FaceRec, c_long, c_long, c_uint, c_uint) -> c_int>(sym("FT_Set_Char_Size\0")?),
+                get_char_index: std::mem::transmute::<P, unsafe extern "C" fn(*mut FaceRec, c_ulong) -> c_uint>(sym("FT_Get_Char_Index\0")?),
+                load_glyph: std::mem::transmute::<P, unsafe extern "C" fn(*mut FaceRec, c_uint, i32) -> c_int>(sym("FT_Load_Glyph\0")?),
             };
             let mut lib: P = std::ptr::null_mut();
             if init(&mut lib) != 0 || lib.is_null() {
