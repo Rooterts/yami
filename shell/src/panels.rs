@@ -166,7 +166,7 @@ impl App {
             return;
         }
         self.close_modal();
-        self.st.popup = Some(Popup { kind, at: (out.to_string(), at.0, at.1) });
+        self.st.popup = Some(Popup { kind, at: (out.to_string(), at.0, at.1), back: None });
         self.lyrics_want();
         // модули бара рисуют, открыта ли их всплывашка (стрелка трея, календарь)
         self.dirty(&SKind::Bar);
@@ -175,6 +175,7 @@ impl App {
             "bt" => net::refresh_bt(self.tx.clone()),
             "profile" => crate::profile::refresh(None, self.tx.clone()),
             "cal" => self.st.cal_month = 0,
+            "bright" | "control" => self.ddc_want(true),
             _ => {}
         }
         self.viz_sync();

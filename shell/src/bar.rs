@@ -583,6 +583,26 @@ fn module(ui: &mut Ui, st: &State, out: &str, m: &str, x: i32, measure: bool) ->
             }
             w
         }
+        // яркость (#38): подсветка или монитор этого экрана по DDC/CI; управлять нечем — модуля нет
+        "bright" => {
+            let Some(v) = crate::ddc::level(st, out) else { return 0 };
+            let w = 14 + 5 + ui.w(PX, "100");
+            if !measure {
+                let r = R::new(x, 0, w, H - 1);
+                let hov = ui.hover(r) || st.popup_is("bright");
+                ui.cv.icon("sun", x, cy - 7, 2, if hov { t.text_hi } else { t.text });
+                ui.text_in(PX, R::new(x + 19, 0, w - 19, H - 1), &format!("{}", (v * 100.0).round()), t.text);
+                ui.zone(r, Act::Popup("bright"), Cur::Pointer);
+            }
+            w
+        }
+        // центр управления (#39): одна кнопка
+        "control" => {
+            if !measure {
+                ui.button(R::new(x, cy - 11, 26, 22), "", "sliders", Tone::Ghost, st.popup_is("control") || st.popup.as_ref().is_some_and(|p| p.back.is_some()), true, Act::Popup("control"));
+            }
+            26
+        }
         "settings" => {
             if !measure {
                 ui.button(R::new(x, cy - 11, 26, 22), "", "gear", Tone::Ghost, st.modal == Some(crate::app::Modal::Settings), true, Act::Settings);
@@ -1058,6 +1078,18 @@ fn vmodule(ui: &mut Ui, st: &State, out: &str, m: &str, y: i32, measure: bool) -
             let hov = !measure && ui.hover(R::new(x0, y - 2, W, 34));
             let c = if st.set.dnd { t.text_faint } else if hov { t.text_hi } else if n > 0 { t.red } else { t.text_dim };
             vstack(ui, st, y, if st.set.dnd { "bellx" } else { "bell" }, c, &if n > 0 { n.min(99).to_string() } else { String::new() }, t.text, Act::Popup("cal"), measure)
+        }
+        "bright" => {
+            let Some(v) = crate::ddc::level(st, out) else { return 0 };
+            let hov = !measure && (ui.hover(R::new(x0, y - 2, W, 34)) || st.popup_is("bright"));
+            let c = if hov { t.text_hi } else { t.text };
+            vstack(ui, st, y, "sun", c, &format!("{}", (v * 100.0).round()), t.text, Act::Popup("bright"), measure)
+        }
+        "control" => {
+            if !measure {
+                ui.button(R::new(cx - 12, y, 24, 22), "", "sliders", Tone::Ghost, st.popup_is("control") || st.popup.as_ref().is_some_and(|p| p.back.is_some()), true, Act::Popup("control"));
+            }
+            22
         }
         "settings" => {
             if !measure {

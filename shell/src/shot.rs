@@ -76,6 +76,9 @@ const TARGETS: &[&str] = &[
     "popup:privacy",
     "popup:control",
     "popup:control-media",
+    "popup:control-net",
+    "popup:bright",
+    "popup:bright-none",
     "popup:sys",
     "popup:profile",
     "popup:tray",
@@ -596,6 +599,18 @@ fn shoot(st: &mut State, res: &mut Res, target: &str, path: &Path) {
                 st.bright = Some(0.4);
                 st.set.dnd = true;
             }
+            // яркость (#38): подсветка ноутбука и два монитора по DDC/CI; -none — ddcutil нет, подсветки нет
+            if arg == "bright" || arg == "control-net" {
+                st.bright = Some(0.7);
+                st.ddc.why = crate::ddc::Why::Ok;
+                st.ddc.mons = vec![
+                    crate::ddc::Mon { bus: 4, out: "DP-2".into(), name: "KG241Y P3".into(), val: 0.55 },
+                    crate::ddc::Mon { bus: 7, out: "HDMI-A-1".into(), name: "DELL U2415".into(), val: 0.8 },
+                ];
+            }
+            if arg == "bright-none" {
+                st.ddc.why = crate::ddc::Why::NoTool;
+            }
             if arg == "sound" {
                 // два выхода и два микрофона: видны оба списка выбора (#10); у выхода два разъёма
                 use crate::audio::{AudioState, Dev, Port, Stream};
@@ -642,9 +657,11 @@ fn shoot(st: &mut State, res: &mut Res, target: &str, path: &Path) {
                 let (lines, synced) = crate::lyrics::parse(if v == "none" { "" } else { &text });
                 st.lyrics = crate::lyrics::Lyrics { key: crate::lyrics::key(&st.media), lines, synced, done: true, shown: None };
             }
-            let arg = if arg.starts_with("media") { "media" } else if arg.starts_with("control") { "control" } else if arg.starts_with("phone") { "phone" } else { arg };
+            // страница панели управления (#39): Wi-Fi со стрелкой назад
+            let page = arg == "control-net";
+            let arg = if page { "net" } else if arg.starts_with("media") { "media" } else if arg.starts_with("control") { "control" } else if arg.starts_with("phone") { "phone" } else if arg.starts_with("bright") { "bright" } else { arg };
             let k = crate::popups::KINDS.iter().copied().find(|k| *k == arg).unwrap_or(if arg == "wifi" { "net" } else { "cal" });
-            st.popup = Some(Popup { kind: k, at: (String::new(), 0, 0) });
+            st.popup = Some(Popup { kind: k, at: (String::new(), 0, 0), back: page.then_some("control") });
             crate::popups::size(k, st)
         }
         "menu" => {

@@ -146,7 +146,9 @@ impl App {
             Act::CalMonth(d) => {
                 self.st.cal_month = if d == 0 { 0 } else { self.st.cal_month + d };
             }
-            Act::VolSlider | Act::MicSlider | Act::AppVol(_) | Act::CtlVol | Act::CtlBright => {}
+            Act::VolSlider | Act::MicSlider | Act::AppVol(_) | Act::CtlVol | Act::CtlBright | Act::Bright(_) => {}
+            Act::CtlPage(k) => self.control_page(k),
+            Act::CtlBack => self.control_back(),
             Act::BarBg => match button {
                 RMB => {
                     // у бокового бара панель встаёт напротив щелчка, а не у начала бара
@@ -313,9 +315,16 @@ impl App {
             Act::WallPick(_) | Act::WallsScroll => self.walls_scroll(if up { -1 } else { 1 }),
             // ползунки панели управления: шаг 5 %
             Act::CtlVol => audio::step_volume(if up { 1 } else { -1 }),
-            Act::CtlBright => {
+            // яркость: колёсико над модулем бара, ползунками панели и всплывашки — шаг 5 %
+            Act::CtlBright | Act::Popup("bright") => self.bright_cmd(if up { "up" } else { "down" }),
+            Act::Bright(-1) => {
                 if let Some(v) = self.st.bright {
                     self.control_drag(&Act::CtlBright, (v + if up { 0.05 } else { -0.05 }).clamp(0.0, 1.0));
+                }
+            }
+            Act::Bright(i) => {
+                if let Some(v) = self.st.ddc.mons.get(i as usize).map(|m| m.val) {
+                    self.ddc_drag(i as usize, v + if up { 0.05 } else { -0.05 });
                 }
             }
             Act::MicSlider | Act::MicMute => {

@@ -158,6 +158,9 @@ pub enum Msg {
     Mic(Vec<String>),
     /// яркость подсветки 0..1 (bright.rs); true — сменилась, показать OSD
     Bright(f32, bool),
+    /// внешние мониторы по DDC/CI (ddc.rs): найдены / яркость одного перечитана
+    Ddc(crate::ddc::Ddc),
+    DdcVal(u32, f32),
     Camera(Vec<String>),
     CastWho(u64, String),
     /// прицел niri: app-id выбранного окна (пусто — отменили)
@@ -228,6 +231,8 @@ pub struct Popup {
     pub kind: &'static str,
     /// откуда открыта: монитор и точка у модуля бара (panels.rs `popup_place`)
     pub at: (String, i32, i32),
+    /// страница панели управления (#39): Wi-Fi, bluetooth, звук, яркость открыты из неё — «назад» ведёт туда
+    pub back: Option<&'static str>,
 }
 
 pub struct State {
@@ -269,6 +274,9 @@ pub struct State {
     pub mic: Vec<String>,
     /// доля яркости экрана (ноутбук; None — подсветки нет или ещё не менялась)
     pub bright: Option<f32>,
+    /// внешние мониторы (ddc.rs) и команда клавиши, ждущая их поиска
+    pub ddc: crate::ddc::Ddc,
+    pub ddc_pending: Option<String>,
     pub camera: Vec<String>,
     pub cast_asked: Vec<(u64, u32)>,
     pub audio: audio::AudioState,
@@ -507,6 +515,8 @@ impl State {
             curtain: None,
             mic: vec![],
             bright: None,
+            ddc: Default::default(),
+            ddc_pending: None,
             camera: vec![],
             cast_asked: vec![],
             audio: audio::AudioState::default(),
@@ -736,6 +746,7 @@ pub fn run() {
     media::spawn(tx.clone());
     net::spawn_bt(tx.clone());
     crate::bright::spawn(tx.clone());
+    crate::ddc::init(tx.clone());
     app.sleep_ack = Some(crate::sleep::spawn(tx.clone()));
     app.write_palette();
     crate::prefs::write_style(&app.st.set);

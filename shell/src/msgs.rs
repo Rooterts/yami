@@ -131,12 +131,17 @@ impl App {
             }
             Msg::Bright(v, show) => {
                 self.st.bright = Some(v);
-                if self.st.popup_is("control") {
-                    self.dirty(&SKind::Popup);
-                }
-                // в панели управления ползунок и так на виду — OSD поверх лишний
-                if show && self.st.set.osd_bright && !self.st.popup_is("control") {
+                self.dirty_where(|k| matches!(k, SKind::Popup | SKind::Bar));
+                // в панели управления и во всплывашке яркости ползунок и так на виду — OSD поверх лишний
+                if show && self.st.set.osd_bright && !self.st.popup_is("control") && !self.st.popup_is("bright") {
                     self.show_osd("bright");
+                }
+            }
+            Msg::Ddc(d) => self.ddc_found(d),
+            Msg::DdcVal(bus, v) => {
+                if let Some(m) = self.st.ddc.mons.iter_mut().find(|m| m.bus == bus) {
+                    m.val = v;
+                    self.dirty_where(|k| matches!(k, SKind::Popup | SKind::Bar));
                 }
             }
             Msg::Mic(v) => {

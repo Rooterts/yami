@@ -11,7 +11,7 @@ use crate::widgets;
 use smithay_client_toolkit::seat::keyboard::{KeyEvent, Keysym};
 
 /// виды всплывашек: `popup KIND`, `yami open KIND`, shot
-pub const KINDS: &[&str] = &["cal", "sound", "media", "net", "bt", "sys", "profile", "tray", "weather", "privacy", "control", "phone"];
+pub const KINDS: &[&str] = &["cal", "sound", "media", "net", "bt", "sys", "profile", "tray", "weather", "privacy", "control", "phone", "bright"];
 
 impl State {
     /// открыта всплывашка этого вида
@@ -80,6 +80,7 @@ pub fn size(kind: &str, st: &State) -> (i32, i32) {
         }
         "privacy" => (380, crate::privacy::popup_h(st)),
         "control" => crate::control::size(st),
+        "bright" => crate::control::bright_size(st),
         "phone" => crate::phone::popup_size(st),
         "bt" => (380, 44 + 40 + if st.bt.msg.is_empty() { 0 } else { 24 } + if st.bt.powered { st.bt.devices.len().clamp(1, 8) as i32 * 34 } else { 30 } + 50),
         "sys" => (440, 44 + 4 * 74 + 40 + 50),
@@ -110,12 +111,17 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
         "bt" => bt(ui, st, body),
         "privacy" => crate::privacy::popup(ui, st, body),
         "control" => crate::control::draw(ui, st, body),
+        "bright" => crate::control::bright(ui, st, body),
         "phone" => crate::phone::popup(ui, st, body),
         "sys" => sys(ui, st, body),
         "profile" => profile(ui, st, body),
         "tray" => tray(ui, st, body),
         "weather" => weather(ui, st, body),
         _ => {}
+    }
+    // страница панели управления (#39): стрелка назад на месте значка заголовка
+    if p.back.is_some() {
+        ui.button(R::new(body.x - 4, body.y - 2, 22, 22), "", "left", Tone::Plain, false, true, Act::CtlBack);
     }
 }
 
@@ -648,7 +654,11 @@ impl App {
             return;
         }
         if e.keysym == Keysym::Escape {
-            self.close_popup();
+            if self.st.popup.as_ref().is_some_and(|p| p.back.is_some()) {
+                self.control_back();
+            } else {
+                self.close_popup();
+            }
         }
     }
 

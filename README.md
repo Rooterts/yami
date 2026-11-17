@@ -57,8 +57,11 @@ Everything it does and its flags: [Installation](#installation).
   with DBusMenu), calendar, sound/music/network/Bluetooth/system popups, a power profile switch
   (power-profiles-daemon), Bluetooth devices paired, connected and forgotten right in settings, and its
   own **polkit password window** instead of a Qt/GTK agent. A privacy light on the bar says which
-  program records the microphone, holds the camera or shares the screen. Right-click the bar for a
-  control panel: clock, volume and brightness sliders, what is playing, quick tiles and the bar's edge.
+  program records the microphone, holds the camera or shares the screen. A control center (`Mod+A`, the
+  `control` bar module or a right click on the bar): clock, volume and brightness sliders, what is
+  playing, quick tiles and the bar's edge; Wi-Fi, Bluetooth, sound and brightness open in it as pages.
+  Brightness of a laptop screen and of external monitors over DDC/CI (ddcutil): the `bright` bar module
+  with a slider per screen, the wheel and the brightness keys.
   Notification cards and the volume OSD go to whichever corner you click on a screen map.
 - **Desktop widgets.** Clock, calendar, weather, Bluetooth devices with their battery, the output of your own script, music card with an
   audio-reactive equalizer, and graphs
@@ -347,6 +350,7 @@ program has stopped running (its start-up, a closed settings window) goes back t
 | `Mod+V` | clipboard: `Ctrl+P` pin, `Del` delete |
 | `Mod+S` | shell settings |
 | `Mod+T` | terminal (kitty, else the one the system has) |
+| `Mod+A` | control center |
 | `Mod+Shift+Space` | desk mode ↔ tiling |
 | `Mod+N`, `Mod+Shift+N` | minimize window, restore the last one |
 | `Mod+Q`, `Alt+F4` | close window |
@@ -368,7 +372,7 @@ These are the defaults: change any of them in settings → keys (`yami-shell bin
 current set).
 
 In the bar: right click on an empty spot opens the control panel; left click on a task focuses,
-minimizes and restores it, middle click closes, right click opens the window menu; scroll over workspaces to switch, over the volume to change it. The
+minimizes and restores it, middle click closes, right click opens the window menu; scroll over workspaces to switch, over the volume or the brightness to change it. The
 track opens the player (drag its position bar to seek), right click pauses, middle click skips;
 the button in the player's header switches it between the cover with the equalizer, the cover
 with lyrics, lyrics alone (the sung line lit when the lyrics have timestamps) and a short view.
@@ -459,7 +463,7 @@ yami-shell binds list                  # keybindings: id, keys, action
   what does not: [docs/CONFIG.md](docs/CONFIG.md#hyprland-sway-and-other-compositors).
 - **IPC**: `yami-shell msg <command>`, where the command is one of `launcher`, `launcher TEXT` (with TEXT typed in; `?`, `/` and `>` too), `clipboard`,
   `power`, `settings`, `lock`, `bar`, `stacking`, `minimize`, `restore`, `edit`, `reload`,
-  `restart`, `quit`, `settings TAB`, `profile` (next power profile), `popup cal|sound|media|net|bt|sys|profile|tray|phone`, `screenshot [area|window|screen]`,
+  `restart`, `quit`, `settings TAB`, `profile` (next power profile), `popup cal|sound|media|net|bt|sys|profile|tray|phone|bright|control`, `control` (the control center), `bright up|down|+N|-N|N` (the laptop screen, else the monitor in focus over DDC/CI), `screenshot [area|window|screen]`,
   `walls` (the wallpaper picker), `wallpaper [PATH]` (no path: the generated pixel wallpaper), `curtain [on|off]` (privacy curtain), `cast-hide` (click a window: its app turns black in screen sharing, or visible again), `night` (night light on/off),
   `media play-pause|next|previous|player` (to the player the bar shows; `player` switches to the next one, as a click on its name in the music popup does).
 - **yami-files**: `~/.config/yami/files.json` (also from its ≡ menu → settings). `yami-files

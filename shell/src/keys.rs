@@ -224,6 +224,7 @@ pub const BINDS: &[Bind] = &[
     // без yami-files — файловый менеджер по умолчанию (kdl подменяет действие)
     b("files", "shell", "Mod+E", "", r#"spawn "yami-files";"#, "файлы", "Files", true),
     b("clipboard", "shell", "Mod+V", NR, r#"spawn "yami-shell" "msg" "clipboard";"#, "буфер обмена", "Clipboard", true),
+    b("control", "shell", "Mod+A", NR, r#"spawn "yami-shell" "msg" "control";"#, "панель управления", "Control center", true),
     b("settings", "shell", "Mod+S", NR, r#"spawn "yami-shell" "msg" "settings";"#, "настройки шелла", "Shell settings", true),
     // без клавиши по умолчанию: назначается в настройках → клавиши, ничьё сочетание не занимает
     b("walls", "shell", "", NR, r#"spawn "yami-shell" "msg" "walls";"#, "выбор обоев", "Wallpaper picker", true),
@@ -318,8 +319,8 @@ pub const BINDS: &[Bind] = &[
     b("play", "media", "XF86AudioPlay", LK, r#"spawn-sh "yami-shell msg media play-pause || playerctl play-pause";"#, "пауза / играть", "Play / pause", false),
     b("next", "media", "XF86AudioNext", LK, r#"spawn-sh "yami-shell msg media next || playerctl next";"#, "следующий трек", "Next track", false),
     b("prev", "media", "XF86AudioPrev", LK, r#"spawn-sh "yami-shell msg media previous || playerctl previous";"#, "предыдущий трек", "Previous track", false),
-    b("bright-up", "media", "XF86MonBrightnessUp", LK, r#"spawn "brightnessctl" "set" "5%+";"#, "ярче", "Brightness up", false),
-    b("bright-down", "media", "XF86MonBrightnessDown", LK, r#"spawn "brightnessctl" "set" "5%-";"#, "темнее", "Brightness down", false),
+    b("bright-up", "media", "XF86MonBrightnessUp", LK, r#"spawn-sh "yami-shell msg bright up || brightnessctl set 5%+";"#, "ярче", "Brightness up", false),
+    b("bright-down", "media", "XF86MonBrightnessDown", LK, r#"spawn-sh "yami-shell msg bright down || brightnessctl set 5%-";"#, "темнее", "Brightness down", false),
     b("monitors-off", "media", "Mod+Shift+P", "", "power-off-monitors;", "погасить мониторы", "Power off monitors", false),
     b("inhibit", "media", "Mod+Ctrl+Escape", "allow-inhibiting=false", "toggle-keyboard-shortcuts-inhibit;", "отдать все клавиши окну", "Pass all keys to the window", false),
     b("quit", "media", "Mod+Shift+Ctrl+Q", "", "quit;", "выйти из niri", "Quit niri", false),

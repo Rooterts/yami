@@ -34,6 +34,7 @@ mod compcfg;
 mod clock;
 mod cmd;
 mod dbus;
+mod ddc;
 mod dirs;
 mod doctor;
 mod dock;

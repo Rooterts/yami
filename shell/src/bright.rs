@@ -1,8 +1,8 @@
 // Яркость экрана для OSD (из yami-lite: там нить опрашивает sysfs раз в 150 мс). Здесь опроса нет:
 // ядро шлёт событие udev при каждой смене подсветки (клавиши, brightnessctl, сама прошивка), фильтр в
 // ядре пропускает только подсистему backlight — в простое нить спит. Без подсветки (настольный
-// монитор) нить не заводится вовсе. Поставить яркость (ползунок панели управления) — через logind
-// SetBrightness: без root и без brightnessctl.
+// монитор) нить не заводится вовсе. Поставить яркость (ползунок, клавиши) — через logind SetBrightness:
+// без root и без brightnessctl (он — запасной путь, когда logind нет). Внешние мониторы — ddc.rs.
 
 use crate::app::Msg;
 use calloop::channel::Sender;
@@ -64,14 +64,21 @@ pub fn set(v: f32) {
             }
             return;
         };
-        let (Some((name, dir)), Some(c)) = (device(), crate::net::system()) else { continue };
+        let Some((name, dir)) = device() else { continue };
         let max = std::fs::read_to_string(dir.join("max_brightness")).ok().and_then(|s| s.trim().parse::<u32>().ok()).unwrap_or(0);
         if max == 0 {
             continue;
         }
         let val = ((v * max as f32).round() as u32).clamp(1, max);
-        if let Ok(p) = zbus::blocking::Proxy::new(&c, "org.freedesktop.login1", "/org/freedesktop/login1/session/auto", "org.freedesktop.login1.Session") {
-            let _ = p.call_method("SetBrightness", &("backlight", name.as_str(), val));
+        let logind = crate::net::system().is_some_and(|c| {
+            zbus::blocking::Proxy::new(&c, "org.freedesktop.login1", "/org/freedesktop/login1/session/auto", "org.freedesktop.login1.Session")
+                .is_ok_and(|p| p.call_method("SetBrightness", &("backlight", name.as_str(), val)).is_ok())
+        });
+        // без logind (или он не дал) — brightnessctl, если стоит: у него своё правило udev
+        if !logind && crate::proc::have("brightnessctl") {
+            let mut c = std::process::Command::new("brightnessctl");
+            c.args(["--device", &name, "set", &val.to_string()]).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+            let _ = crate::proc::owned(&mut c).status();
         }
     });
 }

@@ -201,6 +201,8 @@ impl App {
                 self.slider_set(key, from + f * (to - from));
             }
             Act::VolSlider => audio::set_volume(frac as f64 * 1.0),
+            Act::Bright(-1) => self.control_drag(&Act::CtlBright, frac),
+            Act::Bright(i) => self.ddc_drag(i as usize, frac),
             // панель управления: ползунки стоят, клетки снизу вверх
             Act::CtlVol | Act::CtlBright => {
                 let fy = (1.0 - (y - zone.y as f64) / zone.h.max(1) as f64).clamp(0.0, 1.0) as f32;

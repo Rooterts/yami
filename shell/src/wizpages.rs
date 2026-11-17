@@ -343,8 +343,8 @@ pub fn bar(ui: &mut Ui, st: &State, b: R) {
 }
 
 type Mods = (&'static [&'static str], &'static [&'static str], &'static [&'static str]);
-const MODS_FULL: Mods = (&["launcher", "sep", "workspaces", "sep", "mode"], &["tasks"], &["tray", "sep", "net", "kb", "cpu", "ram", "bat", "profile", "sep", "vol", "sep", "clock", "sep", "settings", "power"]);
-const MODS_STD: Mods = (&["launcher", "sep", "workspaces"], &["tasks"], &["tray", "sep", "net", "kb", "vol", "bat", "sep", "clock", "power"]);
+const MODS_FULL: Mods = (&["launcher", "sep", "workspaces", "sep", "mode"], &["tasks"], &["tray", "sep", "net", "kb", "cpu", "ram", "bat", "profile", "sep", "vol", "bright", "sep", "clock", "sep", "control", "settings", "power"]);
+const MODS_STD: Mods = (&["launcher", "sep", "workspaces"], &["tasks"], &["tray", "sep", "net", "kb", "vol", "bat", "sep", "clock", "control", "power"]);
 const MODS_MIN: Mods = (&["workspaces"], &["clock"], &["tray", "kb", "vol", "bat"]);
 
 pub fn dock(ui: &mut Ui, st: &State, b: R) {

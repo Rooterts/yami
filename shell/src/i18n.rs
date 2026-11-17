@@ -1212,4 +1212,12 @@ const PAIRS: &[(&str, &str)] = &[
     ("мигать срочным", "blink when urgent"),
     ("свои подписи через пробел: web код чат музыка", "own labels, space-separated: web code chat music"),
     ("как было", "reset"),
+    ("панель управления", "control center"),
+    ("экран ноутбука", "laptop screen"),
+    ("яркостью здесь управлять нечем", "nothing here has adjustable brightness"),
+    ("внешние мониторы — через ddcutil: поставь пакет ddcutil", "external monitors go through ddcutil: install the ddcutil package"),
+    ("ddcutil не видит шин i2c: загрузи модуль i2c-dev", "ddcutil sees no i2c buses: load the i2c-dev module"),
+    ("нет доступа к /dev/i2c-*: нужна группа i2c или правило udev ddcutil", "no access to /dev/i2c-*: needs the i2c group or ddcutil's udev rule"),
+    ("мониторы не ответили: включи DDC/CI в меню монитора", "the monitors did not answer: turn on DDC/CI in the monitor's menu"),
+    ("ищу мониторы…", "looking for monitors…"),
 ];

@@ -149,6 +149,14 @@ impl crate::app::App {
             }
             // следующий профиль питания (для хоткея)
             "profile" => self.prof_step(1),
+            // яркость (клавиши XF86MonBrightness*): подсветка ноутбука или мониторы по DDC/CI (#38)
+            c if c.starts_with("bright ") => self.bright_cmd(&c[7..]),
+            // панель управления (#39): Mod+A, модуль бара `control`, ПКМ по бару
+            "control" => {
+                let out = self.focus_out();
+                let (ow, _) = self.output_size(&out);
+                self.toggle_control(&out, (ow - 260, 0));
+            }
             c if c.starts_with("popup ") => {
                 let kind = crate::popups::KINDS.iter().copied().find(|k| *k == &c[6..]).unwrap_or("sys");
                 // из терминала или хоткея: у правого (бокового — у нижнего) конца бара
