@@ -1350,4 +1350,6 @@ const PT_BR: &[(&str, &str)] = &[
     ("brightness: the laptop screen, else a monitor over DDC/CI", "brilho: a tela do notebook, senão um monitor por DDC/CI"),
     ("brightness without logind", "brilho sem logind"),
     ("brightness of external monitors (DDC/CI)", "brilho de monitores externos (DDC/CI)"),
+    ("focus follows the mouse", "foco segue o mouse"),
+    ("the window under the pointer gets the keyboard; without it, a click does", "a janela sob o ponteiro recebe o teclado; sem isso, um clique faz"),
 ];

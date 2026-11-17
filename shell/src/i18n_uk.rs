@@ -1606,4 +1606,6 @@ const UK: &[(&str, &str)] = &[
     ("brightness: the laptop screen, else a monitor over DDC/CI", "яскравість: екран ноутбука, інакше монітор через DDC/CI"),
     ("brightness without logind", "яскравість без logind"),
     ("brightness of external monitors (DDC/CI)", "яскравість зовнішніх моніторів (DDC/CI)"),
+    ("focus follows the mouse", "фокус за мишею"),
+    ("the window under the pointer gets the keyboard; without it, a click does", "вікно під курсором отримує клавіатуру; без цього — клацанням"),
 ];

@@ -1606,4 +1606,6 @@ const PL: &[(&str, &str)] = &[
     ("brightness: the laptop screen, else a monitor over DDC/CI", "jasność: ekran laptopa, inaczej monitor przez DDC/CI"),
     ("brightness without logind", "jasność bez logind"),
     ("brightness of external monitors (DDC/CI)", "jasność monitorów zewnętrznych (DDC/CI)"),
+    ("focus follows the mouse", "fokus podąża za myszą"),
+    ("the window under the pointer gets the keyboard; without it, a click does", "okno pod kursorem dostaje klawiaturę; bez tego — kliknięciem"),
 ];

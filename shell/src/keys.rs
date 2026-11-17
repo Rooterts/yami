@@ -461,7 +461,7 @@ pub fn kdl(set: &crate::config::Settings) -> String {
     // фокус за мышью — только в ленте. На «столе» niri по наведению делает окно активным, но
     // не поднимает: клавиатура уходит окну, которое под другим, а заголовки (они по порядку
     // фокуса) лезли поверх переднего окна. На столе — как в DE: щелчок фокусирует и поднимает
-    if !set.stacking {
+    if !set.stacking && set.focus_follows_mouse {
         l.push("    focus-follows-mouse max-scroll-amount=\"0%\"".into());
     }
     l.push("}".into());

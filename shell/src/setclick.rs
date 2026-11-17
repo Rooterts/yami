@@ -171,6 +171,7 @@ impl App {
                     "clock_date" => s.clock_date = !s.clock_date,
                     "dnd" => s.dnd = !s.dnd,
                     "float_media" => s.float_media = !s.float_media,
+                    "focus_follows_mouse" => s.focus_follows_mouse = !s.focus_follows_mouse,
                     "dock" => s.dock = !s.dock,
                     "dock_bounce" => s.dock_bounce = !s.dock_bounce,
                     "dock_running" => s.dock_running = !s.dock_running,

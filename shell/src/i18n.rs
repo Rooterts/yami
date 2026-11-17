@@ -1220,4 +1220,6 @@ const PAIRS: &[(&str, &str)] = &[
     ("нет доступа к /dev/i2c-*: нужна группа i2c или правило udev ddcutil", "no access to /dev/i2c-*: needs the i2c group or ddcutil's udev rule"),
     ("мониторы не ответили: включи DDC/CI в меню монитора", "the monitors did not answer: turn on DDC/CI in the monitor's menu"),
     ("ищу мониторы…", "looking for monitors…"),
+    ("фокус за мышью", "focus follows the mouse"),
+    ("окно под курсором получает клавиатуру; без него — по щелчку", "the window under the pointer gets the keyboard; without it, a click does"),
 ];
