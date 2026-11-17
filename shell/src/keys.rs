@@ -57,9 +57,8 @@ pub const SWITCHES: &[(&str, &str)] = &[
 ];
 
 /// раскладки по языкам системы: LANG и все LC_* (из окружения и /etc/locale.conf). Английский —
-/// us (en_GB — gb), любой другой язык добавляет свою; нелатинские идут после us, чтобы сочетания
-/// и пароли набирались. Американец получит «us», русский — «us,ru», немец — «de»
-pub fn auto_layout() -> String {
+/// us (en_GB — gb), любой другой язык добавляет свою
+fn locale_layouts() -> Vec<&'static str> {
     let mut locs: Vec<String> = ["LC_ALL", "LANG", "LC_MESSAGES", "LC_TIME", "LC_ADDRESS", "LC_NAME", "LC_TELEPHONE", "LC_MONETARY", "LC_PAPER", "LC_MEASUREMENT", "LC_NUMERIC"]
         .iter()
         .filter_map(|k| std::env::var(k).ok())
@@ -100,35 +99,121 @@ pub fn auto_layout() -> String {
             ("et", _) => "ee",
             ("ja", _) => "jp",
             ("ko", _) => "kr",
-            ("ru" | "de" | "fr" | "it" | "pt" | "pl" | "sk" | "hr" | "hu" | "ro" | "fi" | "lv" | "lt" | "tr" | "bg" | "th", _) => lang,
-            _ => continue,
+            // у этих языков раскладка зовётся так же
+            _ => match ["ru", "de", "fr", "it", "pt", "pl", "sk", "hr", "hu", "ro", "fi", "lv", "lt", "tr", "bg", "th"].into_iter().find(|x| *x == lang) {
+                Some(x) => x,
+                None => continue,
+            },
         };
         if !out.contains(&lay) {
             out.push(lay);
         }
     }
-    const NON_LATIN: &[&str] = &["ru", "ua", "by", "kz", "bg", "rs", "gr", "il", "ara", "ir", "in", "th", "ge", "am", "jp", "kr"];
-    if out.iter().any(|l| NON_LATIN.contains(l)) && !out.iter().any(|l| !NON_LATIN.contains(l)) {
-        out.insert(0, "us");
-    }
-    // латинская раскладка — первой (по ней набираются пароли и сочетания)
-    out.sort_by_key(|l| NON_LATIN.contains(l));
-    if out.is_empty() {
-        "us".into()
-    } else {
-        out.join(",")
-    }
+    out
 }
 
-/// раскладки, которые уйдут в niri: своё значение (только буквы, цифры, _ - ( ) и запятые) или авто
-pub fn layouts(set: &crate::config::Settings) -> String {
+/// раскладка и вариант через запятую → пары; лишнее из имён убрано (они уходят в конфиг niri)
+fn pairs(lay: &str, var: &str) -> Vec<(String, String)> {
+    let clean = |s: &str| s.trim().chars().filter(|c| c.is_ascii_alphanumeric() || "_-".contains(*c)).collect::<String>();
+    let vars: Vec<&str> = var.split(',').collect();
+    lay.split(',').enumerate().map(|(i, l)| (clean(l), clean(vars.get(i).copied().unwrap_or("")))).filter(|(l, _)| !l.is_empty()).collect()
+}
+
+/// `Option "XkbLayout" "de"` из файла localed (/etc/X11/xorg.conf.d/00-keyboard.conf)
+fn xorg_opt(t: &str, name: &str) -> Option<String> {
+    t.lines().find_map(|l| {
+        let w: Vec<&str> = l.split('"').collect();
+        (w.len() >= 4 && w[0].trim() == "Option" && w[1] == name).then(|| w[3].to_string())
+    })
+}
+
+/// `XKBLAYOUT="de"` из /etc/default/keyboard (Debian) и /etc/vconsole.conf (systemd ≥ 255)
+fn shell_var(t: &str, name: &str) -> Option<String> {
+    t.lines().find_map(|l| l.trim().strip_prefix(name)?.strip_prefix('=').map(|v| v.trim().trim_matches(['"', '\'']).to_string()))
+}
+
+/// раскладка, которую выбрали для системы (localectl, установщик дистрибутива), с вариантами: dvorak,
+/// colemak, azerty не теряются (#40). Окружение XKB_DEFAULT_* главнее файлов
+pub fn system_layouts() -> Vec<(String, String)> {
+    let env = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
+    if let Some(l) = env("XKB_DEFAULT_LAYOUT") {
+        return pairs(&l, &env("XKB_DEFAULT_VARIANT").unwrap_or_default());
+    }
+    if let Ok(t) = std::fs::read_to_string("/etc/X11/xorg.conf.d/00-keyboard.conf") {
+        if let Some(l) = xorg_opt(&t, "XkbLayout").filter(|l| !l.trim().is_empty()) {
+            return pairs(&l, &xorg_opt(&t, "XkbVariant").unwrap_or_default());
+        }
+    }
+    for f in ["/etc/default/keyboard", "/etc/vconsole.conf"] {
+        let Ok(t) = std::fs::read_to_string(f) else { continue };
+        if let Some(l) = shell_var(&t, "XKBLAYOUT").filter(|l| !l.trim().is_empty()) {
+            return pairs(&l, &shell_var(&t, "XKBVARIANT").unwrap_or_default());
+        }
+    }
+    vec![]
+}
+
+const NON_LATIN: &[&str] = &["ru", "ua", "by", "kz", "bg", "rs", "gr", "il", "ara", "ir", "in", "th", "ge", "am", "jp", "kr"];
+
+/// «авто»: раскладка системы, а если там просто us (так ставят почти все установщики) или ничего —
+/// ещё и по языкам системы. Нелатинские идут после латинской, чтобы сочетания и пароли набирались.
+/// Американец получит «us», русский — «us,ru», немец — «de», а у кого в системе dvorak — dvorak
+fn auto_pairs(system: Vec<(String, String)>, locale: &[&str]) -> Vec<(String, String)> {
+    let plain = system.iter().all(|(l, v)| l == "us" && v.is_empty());
+    let mut out = system;
+    if plain {
+        for l in locale {
+            if !out.iter().any(|(x, _)| x == l) {
+                out.push((l.to_string(), String::new()));
+            }
+        }
+    }
+    if !out.is_empty() && out.iter().all(|(l, _)| NON_LATIN.contains(&l.as_str())) {
+        out.insert(0, ("us".into(), String::new()));
+    }
+    // латинская раскладка — первой (по ней набираются пароли и сочетания); порядок остальных — как был
+    out.sort_by_key(|(l, _)| NON_LATIN.contains(&l.as_str()));
+    if out.is_empty() {
+        out.push(("us".into(), String::new()));
+    }
+    out
+}
+
+fn auto() -> Vec<(String, String)> {
+    auto_pairs(system_layouts(), &locale_layouts())
+}
+
+/// раскладки «авто» для подсказки во вкладке: «us, de(nodeadkeys)»
+pub fn auto_layout() -> String {
+    auto().iter().map(|(l, v)| if v.is_empty() { l.clone() } else { format!("{l}({v})") }).collect::<Vec<_>>().join(",")
+}
+
+/// своё значение раскладок (только буквы, цифры, _ - ( ) и запятые); пусто — авто
+fn own_layouts(set: &crate::config::Settings) -> String {
     let own: String = set.kb_layout.chars().filter(|c| c.is_ascii_alphanumeric() || "_-(),".contains(*c)).collect();
-    let own = own.split(',').filter(|s| !s.is_empty()).collect::<Vec<_>>().join(",");
+    own.split(',').filter(|s| !s.is_empty()).collect::<Vec<_>>().join(",")
+}
+
+/// раскладки, которые уйдут в niri и Hyprland: свои или авто
+pub fn layouts(set: &crate::config::Settings) -> String {
+    let own = own_layouts(set);
     if own.is_empty() {
-        auto_layout()
+        auto().into_iter().map(|(l, _)| l).collect::<Vec<_>>().join(",")
     } else {
         own
     }
+}
+
+/// варианты к ним (xkb variant через запятую): только у «авто» из системы; нет ни одного — пусто
+pub fn variants(set: &crate::config::Settings) -> String {
+    if !own_layouts(set).is_empty() {
+        return String::new();
+    }
+    let a = auto();
+    if a.iter().all(|(_, v)| v.is_empty()) {
+        return String::new();
+    }
+    a.into_iter().map(|(_, v)| v).collect::<Vec<_>>().join(",")
 }
 
 #[rustfmt::skip]
@@ -320,12 +405,14 @@ pub fn entries(set: &crate::config::Settings) -> Vec<Entry> {
         let desk_max = set.stacking && b.id == "maximize";
         let title = if desk_max { crate::tf!("развернуть окно", "Maximize window", "Maximizar janela") } else { title_of(b).to_string() };
         // yami-files не выбран при установке: домашняя папка в файловом менеджере по умолчанию
+        // терминал — какой есть: kitty не у всех (#40)
         let act = match b.id {
-            _ if desk_max => "maximize-window-to-edges;",
-            "files" if !crate::proc::have("yami-files") => r#"spawn-sh "xdg-open ~";"#,
-            _ => b.act,
+            _ if desk_max => "maximize-window-to-edges;".to_string(),
+            "files" if !crate::proc::have("yami-files") => r#"spawn-sh "xdg-open ~";"#.to_string(),
+            "terminal" => format!("spawn {};", kdl_str(crate::proc::terminal())),
+            _ => b.act.to_string(),
         };
-        out.push(Entry { key, opts: b.opts, act: act.to_string(), title, overlay: b.overlay });
+        out.push(Entry { key, opts: b.opts, act, title, overlay: b.overlay });
     }
     for c in &set.custom_binds {
         if !key_ok(&c.key) || c.cmd.trim().is_empty() || out.iter().any(|u| same_key(&u.key, &c.key)) {
@@ -361,6 +448,10 @@ pub fn kdl(set: &crate::config::Settings) -> String {
     l.push("    keyboard {".into());
     l.push("        xkb {".into());
     l.push(format!("            layout {}", kdl_str(&layouts(set))));
+    let var = variants(set);
+    if !var.is_empty() {
+        l.push(format!("            variant {}", kdl_str(&var)));
+    }
     if !set.kb_switch.is_empty() {
         l.push(format!("            options {}", kdl_str(&set.kb_switch)));
     }
@@ -761,6 +852,25 @@ mod tests {
         assert_eq!(super::latin_letter(&ev(52, Keysym::v)), Some('V'), "Dvorak: V where QWERTY has the period");
         assert_eq!(super::latin_letter(&ev(30, Keysym::A)), Some('A'), "Caps Lock");
         assert_eq!(super::latin_letter(&ev(2, Keysym::_1)), None);
+    }
+
+    /// раскладка системы главнее языков: у кого dvorak или azerty, тому их и пишем (#40)
+    #[test]
+    fn layouts_from_the_system() {
+        let p = |v: &[(&str, &str)]| v.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect::<Vec<_>>();
+        let xorg = "Section \"InputClass\"\n        Option \"XkbLayout\" \"us,ru\"\n        Option \"XkbVariant\" \"dvorak,\"\nEndSection\n";
+        assert_eq!(super::pairs(&super::xorg_opt(xorg, "XkbLayout").unwrap(), &super::xorg_opt(xorg, "XkbVariant").unwrap()), p(&[("us", "dvorak"), ("ru", "")]));
+        assert_eq!(super::shell_var("XKBMODEL=\"pc105\"\nXKBLAYOUT=\"de\"\nXKBVARIANT=\"nodeadkeys\"\n", "XKBLAYOUT").as_deref(), Some("de"));
+        assert_eq!(super::pairs("de;rm -rf", ""), p(&[("derm-rf", "")]), "only xkb name characters reach niri");
+        // в системе просто us — как у всех установщиков: языки добавляют свои
+        assert_eq!(super::auto_pairs(p(&[("us", "")]), &["us", "ru"]), p(&[("us", ""), ("ru", "")]));
+        assert_eq!(super::auto_pairs(vec![], &["ru"]), p(&[("us", ""), ("ru", "")]));
+        assert_eq!(super::auto_pairs(vec![], &[]), p(&[("us", "")]));
+        // своя раскладка системы — как есть, языки её не трогают
+        assert_eq!(super::auto_pairs(p(&[("us", "dvorak")]), &["us", "ru"]), p(&[("us", "dvorak")]));
+        assert_eq!(super::auto_pairs(p(&[("fr", "")]), &["us"]), p(&[("fr", "")]));
+        assert_eq!(super::auto_pairs(p(&[("ru", ""), ("de", "")]), &["ru"]), p(&[("de", ""), ("ru", "")]));
+        assert_eq!(super::auto_pairs(p(&[("ru", "")]), &["ru"]), p(&[("us", ""), ("ru", "")]));
     }
 
     #[test]

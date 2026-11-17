@@ -1270,7 +1270,7 @@ const DE: &[(&str, &str)] = &[
     ("the shell did not start: yami run in a terminal shows why", "die Shell ist nicht gestartet: yami run im Terminal zeigt warum"),
     ("the shell draws the picture", "die Shell zeichnet das Bild"),
     ("the shell has no such command: {} (yami help msg)", "die Shell kennt diesen Befehl nicht: {} (yami help msg)"),
-    ("the shell is not running (yami run, or log into a niri session)", "die Shell läuft nicht (yami run oder in einer niri-Sitzung anmelden)"),
+    ("the shell is not running (yami run, or log into your session)", "die Shell läuft nicht (yami run oder in deiner Sitzung anmelden)"),
     ("the signature fails the «{}» rule: it will not be installed", "die Signatur verletzt die Regel «{}»: sie wird nicht installiert"),
     ("the stream shows the desktop", "der Stream zeigt den Desktop"),
     ("the tray is empty", "das Tray ist leer"),

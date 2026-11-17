@@ -346,7 +346,7 @@ program has stopped running (its start-up, a closed settings window) goes back t
 | `Mod+Space`, `Mod+D` | launcher (`Tab` switches to the clipboard) |
 | `Mod+V` | clipboard: `Ctrl+P` pin, `Del` delete |
 | `Mod+S` | shell settings |
-| `Mod+T` | kitty |
+| `Mod+T` | terminal (kitty, else the one the system has) |
 | `Mod+Shift+Space` | desk mode ↔ tiling |
 | `Mod+N`, `Mod+Shift+N` | minimize window, restore the last one |
 | `Mod+Q`, `Alt+F4` | close window |

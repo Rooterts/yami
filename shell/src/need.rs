@@ -117,7 +117,7 @@ fn sq(s: &str) -> String {
 /// открыть команду в терминале; после успеха файл убирается
 pub fn run_in_term(n: &Need) {
     let script = format!("{} && rm -f {}; printf '\\n[Enter]'; read _", n.line(), sq(&path().to_string_lossy()));
-    crate::app::App::spawn(&crate::launcher::in_term(vec!["sh".into(), "-c".into(), script]));
+    crate::app::App::spawn(&crate::proc::in_term(vec!["sh".into(), "-c".into(), script]));
 }
 
 impl crate::app::App {

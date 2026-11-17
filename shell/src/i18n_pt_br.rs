@@ -1074,7 +1074,7 @@ const PT_BR: &[(&str, &str)] = &[
     ("the shell and yami apps", "o shell e os aplicativos yami"),
     ("the shell draws the picture", "o shell renderiza a imagem"),
     ("the shell has no such command: {} (yami help msg)", "o shell não tem esse comando: {} (yami help msg)"),
-    ("the shell is not running (yami run, or log into a niri session)", "o shell não está em execução (yami run ou entre numa sessão niri)"),
+    ("the shell is not running (yami run, or log into your session)", "o shell não está em execução (yami run ou entre na sua sessão)"),
     ("the signature fails the «{}» rule: it will not be installed", "a assinatura não atende à regra «{}»: não será instalado"),
     ("the stream shows the desktop", "a transmissão mostra a área de trabalho"),
     ("the tray is empty", "a bandeja está vazia"),

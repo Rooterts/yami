@@ -169,7 +169,6 @@ fn help_update(y: &Sty) {
     println!();
 }
 
-/// шелл не отвечает — понятная ошибка вместо молчания
 /// команда шеллу понятна ему (App::ipc): опечатка — ошибка здесь, а не молчаливое «ok»
 pub fn msg_ok(cmd: &str) -> bool {
     let mut w = cmd.split_whitespace();
@@ -191,11 +190,12 @@ pub fn msg_ok(cmd: &str) -> bool {
     }
 }
 
+/// шелл не отвечает — понятная ошибка вместо молчания (код 1: клавиша яркости тогда берёт brightnessctl)
 fn send(y: &Sty, cmd: &str) -> i32 {
     if crate::ipc::send(cmd) {
         0
     } else {
-        eprintln!(" {} {}", y.bad("✕"), crate::tf!("шелл не запущен (yami run или войди в сеанс niri)", "the shell is not running (yami run, or log into a niri session)", "o shell não está em execução (yami run ou entre numa sessão niri)"));
+        eprintln!(" {} {}", y.bad("✕"), crate::tf!("шелл не запущен (yami run или войди в свой сеанс)", "the shell is not running (yami run, or log into your session)", "o shell não está em execução (yami run ou entre na sua sessão)"));
         1
     }
 }

@@ -152,7 +152,7 @@ fn hypr_action(act: &str) -> Option<(String, String, bool)> {
 
 pub fn binds(set: &Settings, d: Dialect) -> String {
     let mut t = head(d, "keybindings and keyboard layouts (settings → keys)");
-    let layout = crate::keys::layouts(set);
+    let (layout, variant) = (crate::keys::layouts(set), crate::keys::variants(set));
     match d {
         Dialect::Lua => {
             t.push_str("-- yours go in hyprland.lua after yami's line: a key you bind there replaces yami's on the same keys\n");
@@ -203,13 +203,13 @@ pub fn binds(set: &Settings, d: Dialect) -> String {
     }
     match d {
         Dialect::Lua => {
-            t.push_str(&format!("\nhl.config({{ input = {{ kb_layout = {}, kb_options = {} }} }})\n", lua_str(&layout), lua_str(&set.kb_switch)));
+            t.push_str(&format!("\nhl.config({{ input = {{ kb_layout = {}, kb_variant = {}, kb_options = {} }} }})\n", lua_str(&layout), lua_str(&variant), lua_str(&set.kb_switch)));
             t.push_str("if #bad > 0 then hl.notification.create({ text = \"yami: these keys are not set: \" .. table.concat(bad, \", \"), timeout = 10000 }) end\n");
             // у Hyprland вторая клавиша на том же сочетании не заменяет первую, а срабатывает вместе с ней:
             // своя (ниже строки yami) убирает нашу, как у niri. Lua при каждой перезагрузке конфига новый
             t.push_str("\n-- what you write below yami's line wins for keys too: your bind on the same keys removes yami's\nlocal real = hl.bind\nhl.bind = function(keys, ...)\n    if type(keys) == \"string\" then\n        local k = ours[norm(keys)]\n        if k then\n            pcall(function() k:remove() end)\n            ours[norm(keys)] = nil\n        end\n    end\n    return real(keys, ...)\nend\n");
         }
-        Dialect::Legacy => t.push_str(&format!("\ninput {{\n    kb_layout = {layout}\n    kb_options = {}\n}}\n", set.kb_switch)),
+        Dialect::Legacy => t.push_str(&format!("\ninput {{\n    kb_layout = {layout}\n    kb_variant = {variant}\n    kb_options = {}\n}}\n", set.kb_switch)),
     }
     t
 }

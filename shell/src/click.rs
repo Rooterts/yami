@@ -373,13 +373,7 @@ impl App {
             return true;
         }
         let Some(bin) = tui.iter().find(|b| crate::doctor::which(b)) else { return false };
-        let term = crate::launcher::term();
-        let mut v = vec![term.clone()];
-        if !term.ends_with("kitty") {
-            v.push("-e".into());
-        }
-        v.push(bin.to_string());
-        App::spawn(&v);
+        App::spawn(&crate::proc::in_term(vec![bin.to_string()]));
         true
     }
 

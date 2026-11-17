@@ -1270,7 +1270,7 @@ const PL: &[(&str, &str)] = &[
     ("the shell did not start: yami run in a terminal shows why", "powłoka nie wystartowała: yami run w terminalu pokaże dlaczego"),
     ("the shell draws the picture", "obraz rysuje powłoka"),
     ("the shell has no such command: {} (yami help msg)", "powłoka nie ma takiego polecenia: {} (yami help msg)"),
-    ("the shell is not running (yami run, or log into a niri session)", "powłoka nie działa (yami run lub zaloguj się do sesji niri)"),
+    ("the shell is not running (yami run, or log into your session)", "powłoka nie działa (yami run lub zaloguj się do swojej sesji)"),
     ("the signature fails the «{}» rule: it will not be installed", "podpis łamie regułę «{}»: nie zostanie zainstalowany"),
     ("the stream shows the desktop", "transmisja pokazuje pulpit"),
     ("the tray is empty", "zasobnik jest pusty"),

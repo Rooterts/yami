@@ -1270,7 +1270,7 @@ const UK: &[(&str, &str)] = &[
     ("the shell did not start: yami run in a terminal shows why", "оболонка не запустилася: yami run у терміналі покаже чому"),
     ("the shell draws the picture", "зображення малює оболонка"),
     ("the shell has no such command: {} (yami help msg)", "в оболонки немає такої команди: {} (yami help msg)"),
-    ("the shell is not running (yami run, or log into a niri session)", "оболонку не запущено (yami run або увійди в сесію niri)"),
+    ("the shell is not running (yami run, or log into your session)", "оболонку не запущено (yami run або увійди у свою сесію)"),
     ("the signature fails the «{}» rule: it will not be installed", "підпис порушує правило «{}»: його не буде встановлено"),
     ("the stream shows the desktop", "трансляція показує стільницю"),
     ("the tray is empty", "трей порожній"),

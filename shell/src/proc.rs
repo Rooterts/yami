@@ -46,6 +46,31 @@ pub fn have(bin: &str) -> bool {
     std::env::split_paths(&path).chain(std::iter::once(local)).any(|d| d.join(bin).metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0))
 }
 
+/// терминалы по порядку: kitty (его yami красит), потом выбранный в системе (xdg-terminal-exec), потом
+/// какие бывают. Mod+T, «>» в поиске, программы с Terminal=true и установка пакетов идут сюда (#40:
+/// без kitty Mod+T молчал)
+const TERMS: &[&str] = &["kitty", "xdg-terminal-exec", "foot", "alacritty", "wezterm", "ghostty", "ptyxis", "kgx", "gnome-terminal", "konsole", "xfce4-terminal", "xterm"];
+
+/// терминал, который есть в системе
+pub fn terminal() -> &'static str {
+    TERMS.iter().copied().find(|t| have(t)).unwrap_or("xterm")
+}
+
+/// команда в терминале: у каждого свой способ сказать «выполни это»
+pub fn in_term(argv: Vec<String>) -> Vec<String> {
+    let t = terminal();
+    let mut pre = vec![t.to_string()];
+    match t {
+        "kitty" | "xdg-terminal-exec" => {}
+        "wezterm" => pre.extend(["start".into(), "--".into()]),
+        "gnome-terminal" | "ptyxis" | "kgx" => pre.push("--".into()),
+        "xfce4-terminal" => pre.push("-x".into()),
+        _ => pre.push("-e".into()),
+    }
+    pre.extend(argv);
+    pre
+}
+
 /// окно выбора yami-files (`--pick MODE`, папка, свои ключи): первая строка ответа или None
 /// (отмена). Ждёт, пока окно открыто, — только из нити; окно закрывается вместе с нитью (owned)
 pub fn files_pick(mode: &str, folder: &std::path::Path, args: &[&str]) -> Option<String> {

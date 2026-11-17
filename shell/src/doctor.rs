@@ -200,10 +200,22 @@ fn services(y: &Sty, problems: &mut u32) {
 pub fn run(y: &Sty) -> i32 {
     let mut problems = 0u32;
     y.section(&crate::tf!("программы", "programs", "programas"));
-    // композитор — тот, под которым сеанс (или niri из консоли); Hyprland вместо niri — тоже основа
+    // композитор — тот, под которым сеанс (или niri из консоли); Hyprland, sway и другие вместо niri —
+    // тоже основа: niri им не нужен
     let hypr = crate::compcfg::hypr();
+    let other = match crate::comp::running() {
+        crate::comp::Comp::Sway => Some("sway".to_string()),
+        crate::comp::Comp::Other => Some(crate::comp::name(crate::comp::Comp::Other)),
+        _ => None,
+    };
     for (c, ru, en, req) in DEPS {
         let what = crate::i18n::select(ru, en);
+        if *c == "niri" && !hypr {
+            if let Some(o) = &other {
+                line(y, &y.ok("✓"), o, what);
+                continue;
+            }
+        }
         let c: &str = if *c == "niri" && hypr { if which("Hyprland") { "Hyprland" } else { "hyprland" } } else { c };
         if which(c) {
             line(y, &y.ok("✓"), c, what);

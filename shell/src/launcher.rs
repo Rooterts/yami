@@ -415,19 +415,6 @@ pub fn find_files(tx: Sender<Msg>, gen: Arc<AtomicU64>, q: String) {
     });
 }
 
-/// команда в терминале (Terminal=true в .desktop и «>» в поиске)
-pub fn in_term(argv: Vec<String>) -> Vec<String> {
-    let t = term();
-    let mut pre = vec![t.clone()];
-    match t.as_str() {
-        "kitty" => {}
-        "wezterm" => pre.extend(["start".into(), "--".into()]),
-        _ => pre.push("-e".into()),
-    }
-    pre.extend(argv);
-    pre
-}
-
 pub fn load_clip(tx: Sender<Msg>) {
     std::thread::spawn(move || {
         let o = std::process::Command::new("cliphist").arg("list").output();
@@ -488,7 +475,7 @@ impl App {
                     let _ = config::write_atomic(&config::state_dir().join("launch.json"), &serde_json::to_string(&self.st.launcher.counts).unwrap_or_default());
                     let mut argv = exec_argv(&a.exec);
                     if a.terminal {
-                        argv = in_term(argv);
+                        argv = crate::proc::in_term(argv);
                     }
                     App::spawn(&argv);
                 }
@@ -530,7 +517,7 @@ impl App {
             Kind::Cmd(cmd) => {
                 // окно не закрывается само: ответ команды виден, Enter закрывает
                 let line = format!("{cmd}; printf '\\n[Enter]'; read _");
-                App::spawn(&in_term(vec!["sh".into(), "-c".into(), line]));
+                App::spawn(&crate::proc::in_term(vec!["sh".into(), "-c".into(), line]));
             }
             Kind::File(p) => {
                 App::spawn(&["xdg-open".into(), p.to_string_lossy().to_string()]);
@@ -690,16 +677,6 @@ impl App {
         l.refresh(&self.st.apps, &self.st.niri.wins);
     }
 }
-
-pub fn term() -> String {
-    for t in ["kitty", "foot", "alacritty", "wezterm", "ghostty", "konsole", "xterm"] {
-        if std::env::var_os("PATH").map(|p| std::env::split_paths(&p).any(|d| d.join(t).exists())).unwrap_or(false) {
-            return t.into();
-        }
-    }
-    "xterm".into()
-}
-
 
 pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
     let t = ui.t;

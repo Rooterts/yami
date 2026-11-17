@@ -60,6 +60,7 @@ pub fn look(set: &Settings) -> String {
         }
     }
     o.insert("kbLayout".into(), crate::keys::layouts(set).into());
+    o.insert("kbVariant".into(), crate::keys::variants(set).into());
     o.insert("kbSwitch".into(), set.kb_switch.clone().into());
     let outs = std::fs::read_to_string(crate::dirs::niri_dir().join("outputs.kdl")).unwrap_or_default();
     o.insert("outputs".into(), outs.chars().take(64 * 1024).collect::<String>().into());

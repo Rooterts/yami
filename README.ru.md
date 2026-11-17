@@ -352,7 +352,7 @@ install -Dm755 target/release/yami-shell ~/.local/bin/yami-shell
 | `Mod+Space`, `Mod+D` | меню программ (`Tab` — буфер обмена) |
 | `Mod+V` | буфер: `Ctrl+P` — закрепить, `Del` — удалить |
 | `Mod+S` | настройки шелла |
-| `Mod+T` | kitty |
+| `Mod+T` | терминал (kitty, иначе тот, что есть в системе) |
 | `Mod+Shift+Space` | режим «стол» ↔ лента |
 | `Mod+N`, `Mod+Shift+N` | свернуть окно, вернуть последнее |
 | `Mod+Q`, `Alt+F4` | закрыть окно |
