@@ -81,7 +81,8 @@ fn strip_markup(s: &str) -> String {
             _ => {}
         }
     }
-    out.replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&#39;", "'")
+    // &amp; — последним: «&amp;lt;» — это текст «&lt;», а не «<»
+    out.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&#39;", "'").replace("&amp;", "&")
 }
 
 fn image_data(v: &Value) -> Option<Img> {
