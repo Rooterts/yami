@@ -168,7 +168,7 @@ fn old_yami(text: &str) -> bool {
 pub fn write_yami(set: &Settings) {
     let d = niri_dir();
     let _ = std::fs::create_dir_all(&d);
-    put(&d.join("base.kdl"), BASE);
+    put(&d.join("base.kdl"), &base(set));
     let mut t = String::from(
         "// yami: written by yami-shell at every start and when its settings change, do not edit.\n\
          // Your niri config.kdl includes this file; what you write there after the include wins.\n\
@@ -194,6 +194,13 @@ pub fn write_yami(set: &Settings) {
             }
         }
     }
+}
+
+/// base.kdl из своей копии; флаги тачпада — по настройкам: свой config.kdl их не снимет
+/// (niri не принимает «tap false»)
+fn base(set: &Settings) -> String {
+    let off = |l: &str| (!set.touchpad_tap && l.trim() == "tap") || (!set.touchpad_natural && l.trim() == "natural-scroll");
+    BASE.lines().filter(|l| !off(l)).map(|l| format!("{l}\n")).collect()
 }
 
 fn put(p: &Path, text: &str) {
@@ -365,6 +372,17 @@ mod tests {
         assert_eq!(parse_version("niri 26.04-yami.6 (78cbb03a)"), Some((26, 4)));
         assert_eq!(parse_version("niri 25.11 (abc)"), Some((25, 11)));
         assert_eq!(relative(Path::new("/h/.config/niri"), Path::new("/h/.config/yami/niri/yami.kdl")), "../yami/niri/yami.kdl");
+    }
+
+    #[test]
+    fn touchpad_flags_follow_the_settings() {
+        let mut set = crate::config::Settings::default();
+        assert_eq!(super::base(&set), super::BASE);
+        set.touchpad_tap = false;
+        set.touchpad_natural = false;
+        let b = super::base(&set);
+        assert!(!b.lines().any(|l| matches!(l.trim(), "tap" | "natural-scroll")));
+        assert_eq!(b.lines().count() + 2, super::BASE.lines().count());
     }
 
     #[test]

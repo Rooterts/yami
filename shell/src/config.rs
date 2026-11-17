@@ -161,6 +161,9 @@ pub struct Settings {
     pub stacking: bool,
     /// фокус за мышью в ленте (у niri флаг из include своим конфигом не выключить — потому настройка)
     pub focus_follows_mouse: bool,
+    /// тачпад: касание = щелчок, «естественная» прокрутка (флаги niri из include тоже не снять)
+    pub touchpad_tap: bool,
+    pub touchpad_natural: bool,
     pub titlebars: bool,
     pub icon_theme: String,
     /// значки программ пиксельными: чистая сетка 16–30 клеток (yami-px pixelate)
@@ -569,6 +572,8 @@ impl Default for Settings {
             niri_screens: true,
             stacking: false,
             focus_follows_mouse: true,
+            touchpad_tap: true,
+            touchpad_natural: true,
             titlebars: true,
             icon_theme: String::new(),
             icon_pixel: true,

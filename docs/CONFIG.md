@@ -266,6 +266,8 @@ Settings → look → «pixel look» moves these keys, `iconPixel` and `cursor` 
 |---|---|---|
 | `stacking` | `false` | «desk» mode: every window floats, the shell draws title bars |
 | `focusFollowsMouse` | `true` | the window under the pointer gets the keyboard (settings → windows): niri's `focus-follows-mouse` in tiling (never in desk mode), Hyprland's `follow_mouse`. A flag set in yami's niri part cannot be switched off in your own config.kdl, so it is a setting |
+| `touchpadTap` | `true` | a light touch on the touchpad clicks (settings → windows): niri's `tap`, Hyprland's `tap-to-click` |
+| `touchpadNatural` | `true` | natural scrolling on the touchpad: niri's `natural-scroll`, Hyprland's `natural_scroll` |
 | `titlebars` | `true` | title bars and the resize corner in desk mode. Desk mode focuses a window on click (and raises it); focus follows the mouse only in tiling |
 | `floatMedia`, `floatPip` | `true` | photo/video viewers and picture-in-picture open floating |
 | `floatApps` | `""` | more app-ids to open floating, comma separated |

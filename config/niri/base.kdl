@@ -15,6 +15,7 @@ input {
         accel-profile "flat"
     }
     touchpad {
+        // both follow settings → windows → mouse and touchpad: niri has no «tap false» for your config
         tap
         natural-scroll
     }

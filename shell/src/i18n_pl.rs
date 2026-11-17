@@ -1608,4 +1608,9 @@ const PL: &[(&str, &str)] = &[
     ("brightness of external monitors (DDC/CI)", "jasność monitorów zewnętrznych (DDC/CI)"),
     ("focus follows the mouse", "fokus podąża za myszą"),
     ("the window under the pointer gets the keyboard; without it, a click does", "okno pod kursorem dostaje klawiaturę; bez tego — kliknięciem"),
+    ("mouse and touchpad", "mysz i touchpad"),
+    ("tap to click", "stuknięcie = klik"),
+    ("a light touch on the touchpad", "lekkie dotknięcie touchpada"),
+    ("natural scrolling", "naturalne przewijanie"),
+    ("the touchpad scrolls like a phone", "touchpad przewija jak telefon"),
 ];

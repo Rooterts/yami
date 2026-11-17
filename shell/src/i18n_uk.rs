@@ -1608,4 +1608,9 @@ const UK: &[(&str, &str)] = &[
     ("brightness of external monitors (DDC/CI)", "яскравість зовнішніх моніторів (DDC/CI)"),
     ("focus follows the mouse", "фокус за мишею"),
     ("the window under the pointer gets the keyboard; without it, a click does", "вікно під курсором отримує клавіатуру; без цього — клацанням"),
+    ("mouse and touchpad", "миша і тачпад"),
+    ("tap to click", "дотик — клацання"),
+    ("a light touch on the touchpad", "легкий дотик до тачпада"),
+    ("natural scrolling", "природна прокрутка"),
+    ("the touchpad scrolls like a phone", "тачпад гортає, як телефон"),
 ];
