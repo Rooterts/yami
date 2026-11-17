@@ -371,9 +371,9 @@ impl App {
         self.dirty_where(|k| matches!(k, SKind::Popup | SKind::Bar));
     }
 
-    /// ПКМ по пустому месту бара, `msg control`: открыть панель (открыта — закрыть)
+    /// ПКМ по пустому месту бара: открыть панель (открыта она или её страница — закрыть)
     pub fn toggle_control(&mut self, out: &str, at: (i32, i32)) {
-        if self.st.popup_is("control") {
+        if self.st.popup_is("control") || self.st.popup.as_ref().is_some_and(|p| p.back.is_some()) {
             self.close_popup();
         } else {
             self.open_popup("control", out, at);

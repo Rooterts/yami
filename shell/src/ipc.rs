@@ -153,9 +153,12 @@ impl crate::app::App {
             c if c.starts_with("bright ") => self.bright_cmd(&c[7..]),
             // панель управления (#39): Mod+A, модуль бара `control`, ПКМ по бару
             "control" => {
-                let out = self.focus_out();
-                let (ow, _) = self.output_size(&out);
-                self.toggle_control(&out, (ow - 260, 0));
+                // открыта она или её страница — закрыть; иначе — как `popup control`, у бара на любом краю
+                if self.st.popup_is("control") || self.st.popup.as_ref().is_some_and(|p| p.back.is_some()) {
+                    self.close_popup();
+                } else {
+                    self.ipc("popup control");
+                }
             }
             c if c.starts_with("popup ") => {
                 let kind = crate::popups::KINDS.iter().copied().find(|k| *k == &c[6..]).unwrap_or("sys");

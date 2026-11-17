@@ -124,6 +124,8 @@ impl App {
                 }
                 ("sys", RMB) => self.open_sysmon(),
                 ("profile", RMB) => self.prof_step(1),
+                // кнопка центра управления закрывает его и с любой его страницы
+                ("control", _) => self.toggle_control(&out, (ax, ay - zone.h / 2)),
                 _ => self.open_popup(k, &out, (ax, ay - zone.h / 2)),
             },
             // ── лаунчер и питание ───────────────────────────────────────────
