@@ -13,7 +13,7 @@ Source0:        https://github.com/Trendorin/yami/releases/download/v%{version}/
 ExclusiveArch:  x86_64
 
 %description
-The yami shell for niri and its modules, each its own package.
+The yami desktop shell for Wayland (niri, Hyprland, sway) and its modules, each its own package.
 
 %package shell
 Summary:        Bar, launcher, dock, lock screen, notifications and widgets for Wayland compositors

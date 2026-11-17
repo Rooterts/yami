@@ -27,7 +27,7 @@ let
 in
 {
   options.programs.yami = {
-    enable = lib.mkEnableOption "yami, the pixel-art shell for niri";
+    enable = lib.mkEnableOption "yami, the pixel-art desktop shell for Wayland (niri, Hyprland, sway)";
 
     package = lib.mkOption {
       type = lib.types.package;
