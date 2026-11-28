@@ -466,7 +466,7 @@ t_privacy() {
 }
 # the release's archive as tools/dist.sh makes it, from what this run built; signed by the given key
 make_archive() { # folder version key
-  local out=$1 v=$2 key=$3 n="yami-$2-x86_64-linux" a="$WORK/arch" m
+  local out=$1 key=$3 n="yami-$2-x86_64-linux" a="$WORK/arch" m
   rm -rf "$a" "$out"
   mkdir -p "$a/$n/bin" "$a/$n/modules" "$out"
   for m in "${BINS[@]}" yami-greet; do install -m755 "$WORK/bins/$m" "$a/$n/bin/$m"; done
@@ -655,13 +655,28 @@ t_release() { # the owner's release: made here, taken back, made again, publishe
   check "--check says it is ready" rel --check 3.1.0
   check "  nothing changed" test "$(refs_now)" = "$before"
   nocheck "--check refuses a version that is not newer" rel --check 2.0.0
+  # a module with nothing new since its tag keeps it: which one depends on the working copies (their
+  # commits since the last release count, and a changed yami-px changes every module built with it)
+  local pxt px_same=0 same="" same_tag="" r t
+  pxt="$(g -C "$y" tag -l 'px-v*' --sort=-v:refname | head -n1)"
+  g -C "$y" diff --quiet "$pxt" HEAD -- shell/px && px_same=1
+  while read -r r t; do
+    [[ -n "$(g -C "$SRC/$r" rev-list "$t..HEAD" 2>/dev/null)" ]] && continue
+    grep -qs yami-px "$SRC/$r/Cargo.toml" && ((!px_same)) && continue
+    same=$r same_tag=$t
+    break
+  done < <(awk '$1 !~ /^#/ && NF == 2' "$y/modules.lock")
   check "the release is made here" rel 3.1.0
   check "  its tag is signed by the release key" g -C "$y" -c gpg.ssh.allowedSignersFile="$y/keys/allowed_signers" tag -v v3.1.0
   check "  VERSION is 3.1.0" test "$(cat "$y/VERSION")" = 3.1.0
   check "  the changed module got 3.1.0" g -C "$SRC/yami-view" -c gpg.ssh.allowedSignersFile="$y/keys/allowed_signers" tag -v v3.1.0
   check "  and its crate the version" grep -q '^version = "3.1.0"' "$SRC/yami-view/Cargo.toml"
-  nocheck "  an unchanged one did not" g -C "$SRC/yami-files" rev-parse -q --verify refs/tags/v3.1.0
-  check "  modules.lock names both" sh -c "grep -qx 'yami-view v3.1.0' '$y/modules.lock' && grep -qx 'yami-files v3.0.0' '$y/modules.lock'"
+  if [[ -n $same ]]; then
+    nocheck "  an unchanged one did not ($same)" g -C "$SRC/$same" rev-parse -q --verify refs/tags/v3.1.0
+    check "  modules.lock names both" sh -c "grep -qx 'yami-view v3.1.0' '$y/modules.lock' && grep -qx '$same $same_tag' '$y/modules.lock'"
+  else
+    check "  modules.lock names the changed one (every module changed since its tag)" grep -qx 'yami-view v3.1.0' "$y/modules.lock"
+  fi
   check "  the flake takes the new tag" grep -q 'github:Trendorin/yami-view/v3.1.0' "$y/flake.nix"
   check "  flake.lock pins it with its hash" sh -c "grep -A12 '\"yami-view\": {' '$y/flake.lock' | grep -q '\"ref\": \"v3.1.0\"' && grep -c narHash '$y/flake.lock' | grep -qx 6"
   check "  PKGBUILD carries the archive's sum" grep -q "sha256sums=('$(sha256sum "$y/dist/yami-3.1.0-x86_64-linux.tar.gz" | cut -d' ' -f1)')" "$y/packaging/arch/PKGBUILD"
@@ -699,11 +714,15 @@ t_release() { # the owner's release: made here, taken back, made again, publishe
   perl -0pi -e 's/^## Не выпущено\n\n/## Не выпущено\n\n- yami-px: изменение.\n\n/m' "$y/CHANGELOG.ru.md"
   g -C "$y" commit -q -am "px: a change for 3.2.0"
   before="$(refs_now)"
+  # the newest px tag is public now (3.0.0's, or the one 3.1.0 brought): the next patch version comes
+  local pxn
+  pxt="$(g -C "$y" tag -l 'px-v*' --sort=-v:refname | head -n1)"
+  pxn="px-v$(awk -F. '{ print $1 "." $2 "." $3 + 1 }' <<<"${pxt#px-v}")"
   check "a release with a changed yami-px" rel 3.2.0
-  check "  yami-px gets the next patch version, signed" g -C "$y" -c gpg.ssh.allowedSignersFile="$y/keys/allowed_signers" tag -v px-v3.0.1
-  check "  the public px tag stays where it was" test "$(g -C "$y" rev-parse refs/tags/px-v3.0.0)" = "$(gh_ref yami refs/tags/px-v3.0.0)"
+  check "  yami-px gets the next patch version ($pxn), signed" g -C "$y" -c gpg.ssh.allowedSignersFile="$y/keys/allowed_signers" tag -v "$pxn"
+  check "  the public px tag stays where it was" test "$(g -C "$y" rev-parse "refs/tags/$pxt")" = "$(gh_ref yami "refs/tags/$pxt")"
   for m in yami-files yami-view yami-play yami-shot yami-greet; do
-    check "  $m takes it and gets 3.2.0" sh -c "grep -q 'tag = \"px-v3.0.1\"' '$SRC/$m/Cargo.toml' && git -C '$SRC/$m' rev-parse -q --verify refs/tags/v3.2.0 >/dev/null && grep -qx '$m v3.2.0' '$y/modules.lock'"
+    check "  $m takes it and gets 3.2.0" sh -c "grep -q 'tag = \"$pxn\"' '$SRC/$m/Cargo.toml' && git -C '$SRC/$m' rev-parse -q --verify refs/tags/v3.2.0 >/dev/null && grep -qx '$m v3.2.0' '$y/modules.lock'"
   done
   check "  yami-niri (no yami-px) keeps its tag" grep -qx 'yami-niri v3.0.0' "$y/modules.lock"
   check "taken back with --undo" rel --undo 3.2.0
