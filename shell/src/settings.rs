@@ -309,6 +309,10 @@ impl App {
                         self.settings_click(&Act::SCycle("geo_apply"));
                     } else if f == "weather_city" {
                         self.settings_click(&Act::SCycle("weather_apply"));
+                    } else if f == "font_own" {
+                        self.font_cycle("font_own_shell");
+                    } else if f == "font_own" {
+                        self.font_cycle("font_own_shell");
                     } else if f == "kb_layout" {
                         self.settings_click(&Act::SCycle("kb_apply"));
                     } else if f == "key_cmd" {
@@ -342,6 +346,7 @@ impl App {
                         "game_apps" => &mut self.st.game_field,
                         "night_geo" => &mut self.st.geo_field,
                         "weather_city" => &mut self.st.weather_field,
+                        "font_own" => &mut self.st.font_field,
                         "bak_label" => &mut self.st.bak.label,
                         "ws_labels" => &mut self.st.bar_ed.labels,
                         "kb_layout" => &mut self.st.keys.lay,

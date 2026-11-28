@@ -292,6 +292,8 @@ pub struct State {
     pub weather_busy: bool,
     pub weather_try: Option<Instant>,
     pub weather_field: Field,
+    /// вкладка «шрифты»: поле «свой шрифт» (#42)
+    pub font_field: Field,
     /// телефон: состояние службы yami-connect и поля вкладки (phone.rs, phonetab.rs)
     pub phone: crate::phone::Phone,
     /// вкладка резервных копий (backups.rs)
@@ -529,6 +531,7 @@ impl State {
             weather_busy: false,
             weather_try: None,
             weather_field: Field::default(),
+            font_field: Field::default(),
             phone: Default::default(),
             bak: Default::default(),
             color_page: 0,

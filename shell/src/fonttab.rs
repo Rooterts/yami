@@ -3,12 +3,13 @@
 // Список — из установленных (fc-list) среди известных и с буквами языка интерфейса (Noto без кириллицы
 // не предлагается русскому); шеллу — только обычные шрифты: пиксельные, кроме Tiny5, в его вёрстку не
 // влезают (Monocraft широк, у Terminess на 16 px пропадают штрихи, у DotGothic16 кириллица во всю
-// ширину). Любое другое семейство: yami-shell config set fontShell "Имя".
+// ширину). Любое другое установленное семейство — полем «свой шрифт» (#42) или
+// yami-shell config set fontShell "Имя".
 
 use crate::app::{App, State};
 use crate::gfx::R;
 use crate::settings::{opt_btn, title};
-use crate::ui::{Act, Ui};
+use crate::ui::{Act, Tone, Ui};
 
 /// обычные шрифты для интерфейса, лучшие на 13–14 px — первыми (проверены в шелле с хинтингом yami-px ft.rs)
 const SANS: &[&str] = &[
@@ -136,12 +137,56 @@ pub fn tab(ui: &mut Ui, st: &State, b: R) {
     ui.toggle(R::new(b.x, y, half, 40), "меню ПКМ в палитре", "тема браузера — твоя, не трогаем", s.browser_menus, Act::SBool("browser_menus"));
     ui.toggle(R::new(b.x + half + 20, y, half, 40), "пиксельный шрифт", "в меню, не на сайтах", s.browser_font, Act::SBool("browser_font"));
     y += 48;
-    ui.wrap(crate::font::PX, R::new(b.x, y, b.w, 40), "браузер подхватит при следующем запуске. Любой другой шрифт: yami-shell config set fontShell \"Имя\"", t.text_faint, 2);
+    // любое установленное семейство, которого нет в списках выше (#42): Iosevka, свой TTF из ~/.local/share/fonts
+    y = title(ui, b.x, y, b.w, "свой шрифт");
+    let ff = st.field_focus == Some("font_own");
+    ui.field(R::new(b.x, y, half, 26), &st.font_field, "семейство, например Iosevka", ff, false, Act::SField("font_own"));
+    let has = !st.font_field.text.trim().is_empty();
+    let bw = (half - 12) / 3;
+    for (i, (label, key)) in [("шелл", "font_own_shell"), ("программы", "font_own_ui"), ("терминал", "font_own_mono")].into_iter().enumerate() {
+        ui.button(R::new(b.x + half + 20 + i as i32 * (bw + 6), y, bw, 26), label, "", Tone::Plain, false, has, Act::SCycle(key));
+    }
+    y += 34;
+    ui.wrap(crate::font::PX, R::new(b.x, y, b.w, 40), "браузер подхватит при следующем запуске", t.text_faint, 2);
+}
+
+/// семейство, как его зовёт fontconfig (регистр не важен): только что поставленный шрифт тоже, мимо кэша
+fn family(want: &str) -> Option<String> {
+    let out = std::process::Command::new("fc-list").args([":", "family"]).output().ok()?;
+    String::from_utf8_lossy(&out.stdout).lines().flat_map(|l| l.split(',')).map(str::trim).find(|f| f.eq_ignore_ascii_case(want)).map(str::to_string)
 }
 
 impl App {
     /// SCycle по шрифтовым полям; true — обработано
     pub fn font_cycle(&mut self, key: &str) -> bool {
+        // «свой шрифт»: имя из поля — шеллу, программам или терминалу
+        if let Some(to) = key.strip_prefix("font_own_") {
+            let want = self.st.font_field.text.trim().to_string();
+            if want.is_empty() {
+                return true;
+            }
+            let Some(fam) = family(&want) else {
+                self.toast_note("шрифт", &crate::tf!("нет такого шрифта: {}", "no such font installed: {}", "fonte não instalada: {}", want));
+                return true;
+            };
+            let k = match to {
+                "ui" => "font_ui",
+                "mono" => "font_mono",
+                _ => "font_shell",
+            };
+            if let Some(f) = field(&mut self.st.set, k) {
+                *f = fam;
+            }
+            // как при загрузке настроек: в имени не останется того, что сломало бы конфиги программ
+            self.st.set.sanitize();
+            self.st.font_field.set("");
+            self.st.field_focus = None;
+            self.settings_changed();
+            if k != "font_shell" {
+                self.apply_fonts();
+            }
+            return true;
+        }
         let s = &mut self.st.set;
         match key {
             "font_pt" => {
