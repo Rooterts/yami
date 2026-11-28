@@ -155,10 +155,14 @@ impl Notif {
             }
         }
         if image.is_none() {
+            // новое имя главнее старого (spec): первая картинка, что загрузилась, и всё
             for k in ["image-path", "image_path"] {
                 if let Some(Value::Str(p)) = hints.get(k).map(|v| &**v) {
                     let p = p.as_str().trim_start_matches("file://");
                     image = crate::icons::load_file(std::path::Path::new(p), 48);
+                    if image.is_some() {
+                        break;
+                    }
                 }
             }
         }
