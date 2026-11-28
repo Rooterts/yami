@@ -629,9 +629,12 @@ t_release() { # the owner's release: made here, taken back, made again, publishe
   rm -rf "$WORK/gh-releases" "$WORK/gh-releases.log"
   local y="$SRC/yami" m
   g -C "$y" config user.signingkey "$WORK/key.pub"
-  # the world is at 3.0.0: the changelog's newest section says so
-  sed -i 's/^## 2\.7\.0$/## 3.0.0/' "$y/CHANGELOG.md" "$y/CHANGELOG.ru.md"
-  g -C "$y" commit -q -am "changelog at 3.0.0" && push yami
+  # the world is at 3.0.0: the changelog's newest section says so (written before 3.0.0 shipped, the
+  # newest one was 2.7.0; since then 3.0.0 is there already, and a second one would repeat it)
+  if ! grep -qx '## 3\.0\.0' "$y/CHANGELOG.md"; then
+    sed -i 's/^## 2\.7\.0$/## 3.0.0/' "$y/CHANGELOG.md" "$y/CHANGELOG.ru.md"
+    g -C "$y" commit -q -am "changelog at 3.0.0" && push yami
+  fi
   # a machine on 3.0.0 with yami-view, to update once the release is out
   machine
   first_install --yes
