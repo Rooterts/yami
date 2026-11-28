@@ -52,14 +52,22 @@ pub struct AudioState {
     pub streams: Vec<Stream>,
 }
 
-fn pactl_json(args: &[&str]) -> Value {
-    // числа в JSON pactl пишет по локали (в ru_RU — «0,000000»): JSON ломается. Числа — по C,
-    // названия устройств остаются на языке системы (LC_ALL перекрыл бы LC_NUMERIC — переносим в LANG)
+/// pactl, чей вывод разбирается: свои слова pactl (события subscribe, «not available» у разъёмов) и числа
+/// (в ru_RU — «0,000000», JSON ломается) — по C при любом языке системы (#41: в de_DE subscribe пишет
+/// «Ereignis »ändern« auf Ziel #58», и бар не узнавал о громкости). Названия устройств и разъёмов
+/// присылает звуковой сервер — они остаются на его языке. LC_ALL перекрыл бы LC_NUMERIC и LC_MESSAGES —
+/// он переезжает в LANG; LANGUAGE при LC_MESSAGES=C gettext и так не смотрит, но убираем и его
+fn pactl() -> Command {
     let mut c = Command::new("pactl");
     if let Ok(all) = std::env::var("LC_ALL") {
         c.env_remove("LC_ALL").env("LANG", all);
     }
-    let o = c.env("LC_NUMERIC", "C").arg("-f").arg("json").args(args).output();
+    c.env("LC_NUMERIC", "C").env("LC_MESSAGES", "C").env_remove("LANGUAGE");
+    c
+}
+
+fn pactl_json(args: &[&str]) -> Value {
+    let o = pactl().arg("-f").arg("json").args(args).output();
     o.ok().and_then(|o| serde_json::from_slice(&o.stdout).ok()).unwrap_or(Value::Null)
 }
 
@@ -189,7 +197,7 @@ pub fn query() -> AudioState {
 /// кто сейчас пишет микрофон: записи программ не с мониторов звука (эквалайзер шелла, cava слушают
 /// вывод, а не микрофон), не на паузе и не измерители уровня (pavucontrol); по имени программы
 pub fn recorders() -> Vec<String> {
-    let short = Command::new("pactl").args(["list", "short", "sources"]).output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+    let short = pactl().args(["list", "short", "sources"]).output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
     let monitors: Vec<u64> = short.lines().filter_map(|l| {
         let mut f = l.split('\t');
         let i = f.next()?.parse().ok()?;
@@ -282,7 +290,7 @@ pub fn spawn(tx: Sender<Msg>) {
                 let t0 = std::time::Instant::now();
                 let mut last = query();
                 let _ = tx2.send(Msg::Audio(last.clone()));
-                let Ok(mut c) = crate::proc::owned(Command::new("pactl").arg("subscribe").stdout(Stdio::piped()).stderr(Stdio::null())).spawn() else {
+                let Ok(mut c) = crate::proc::owned(pactl().arg("subscribe").stdout(Stdio::piped()).stderr(Stdio::null())).spawn() else {
                     std::thread::sleep(std::time::Duration::from_secs(30));
                     continue;
                 };
@@ -482,5 +490,21 @@ mod tests {
         assert_eq!(names(sink("available", "analog-output-speaker")), ["Speakers", "Headphones", "hdmi-output-0"]);
         assert_eq!(names(sink("not available", "analog-output-headphones")), ["Speakers", "Headphones", "hdmi-output-0"]);
         assert!(super::ports(&serde_json::json!({})).is_empty());
+    }
+
+    /// события pactl subscribe — по английским словам, а они есть только в C (#41): что бы ни стояло в
+    /// LC_ALL и LANGUAGE системы, pactl получает свои слова и числа в C
+    #[test]
+    fn pactl_speaks_c() {
+        assert_eq!(super::facility("Event 'change' on sink #58"), super::SINK);
+        assert_eq!(super::facility("Event 'new' on sink-input #12"), super::STREAM);
+        assert_eq!(super::facility("Event 'change' on server #-1"), super::SERVER);
+        assert_eq!(super::facility("Ereignis »ändern« auf Ziel #58"), 0);
+        let c = super::pactl();
+        let env: std::collections::HashMap<_, _> = c.get_envs().collect();
+        let val = |k: &str| env.get(std::ffi::OsStr::new(k)).copied().flatten();
+        assert_eq!(val("LC_MESSAGES"), Some(std::ffi::OsStr::new("C")));
+        assert_eq!(val("LC_NUMERIC"), Some(std::ffi::OsStr::new("C")));
+        assert!(env.contains_key(std::ffi::OsStr::new("LANGUAGE")) && val("LANGUAGE").is_none());
     }
 }

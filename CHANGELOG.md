@@ -36,6 +36,7 @@ has its Russian line in CHANGELOG.ru.md: `tools/check.sh` checks that.
 - The sound popup switches the output's port (#37, by dznass-cmd): speakers or headphones of one sound card, right under the outputs, when the card has two that can play (headphones not plugged in are not offered).
 - `yami msg launcher TEXT` opens the launcher with TEXT already typed in (#37, by dznass-cmd): a key can open the settings search (`?`), files (`/`) or a command (`>`) right away.
 - Only file dialogs open floating by their title: a window called «OpenRGB» or a browser page «Save the date» stays tiled (#37, by dznass-cmd).
+- The volume in the bar and its OSD follow the keys in every language (#41, found by lebuttert0ast): `pactl` describes its events in the system's language (German: «Ereignis »ändern« auf Ziel #58»), and the shell only understood the English words, so under a German, French or Polish locale it never learned that the volume had changed. pactl's own words are now always asked in English; the names of devices stay in your language. The same fix keeps headphones that are not plugged in out of the sound popup's ports in every language.
 
 ## 3.0.0
 
