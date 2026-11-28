@@ -78,7 +78,7 @@ impl App {
             Keysym::Return | Keysym::KP_Enter => self.reply_send(),
             _ => {
                 let mods = self.mods;
-                App::edit_field(&mut self.st.reply.field, e, &mods);
+                App::edit_text(&mut self.st.reply.field, e, &mods);
             }
         }
         self.dirty(&SKind::Modal);

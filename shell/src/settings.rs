@@ -332,7 +332,7 @@ impl App {
                 _ if f.starts_with("ph_") => {
                     let mods = self.mods;
                     if let Some(fl) = crate::phonetab::field(&mut self.st, f) {
-                        App::edit_field(fl, e, &mods);
+                        App::edit_text(fl, e, &mods);
                     }
                 }
                 _ => {
@@ -356,7 +356,12 @@ impl App {
                         },
                         _ => &mut self.st.wall_field,
                     };
-                    App::edit_field(field, e, &mods);
+                    // пароль sudo первой настройки — без копирования
+                    if f == "w_pass" {
+                        App::edit_field(field, e, &mods);
+                    } else {
+                        App::edit_text(field, e, &mods);
+                    }
                 }
             }
             self.dirty(&SKind::Modal);

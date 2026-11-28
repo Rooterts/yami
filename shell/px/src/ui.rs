@@ -24,51 +24,70 @@ pub struct Zone<A> {
     pub cur: Cur,
 }
 
-/// однострочное поле ввода
+/// однострочное поле ввода. Выделение — от `anchor` до курсора (Shift со стрелками, Home, End, Ctrl+A,
+/// мышь): ввод заменяет выделенное, стирание убирает его, Ctrl+C/X берут его (`selected`, `cut`)
 #[derive(Default, Clone)]
 pub struct Field {
     pub text: String,
     pub cur: usize,
-    /// весь текст выделен (Ctrl+A): ввод заменяет его, стирание убирает целиком
-    pub all: bool,
+    /// второй край выделения (в символах); None — выделения нет
+    anchor: Option<usize>,
 }
 
 impl Field {
     pub fn set(&mut self, s: &str) {
         self.text = s.to_string();
-        self.cur = self.text.chars().count();
-        self.all = false;
+        self.cur = self.len();
+        self.anchor = None;
+    }
+    fn len(&self) -> usize {
+        self.text.chars().count()
     }
     /// выделить всё (пустое поле выделять нечего)
     pub fn select_all(&mut self) {
-        self.all = !self.text.is_empty();
-        self.cur = self.text.chars().count();
+        self.cur = self.len();
+        self.anchor = (!self.text.is_empty()).then_some(0);
+    }
+    /// выделение в символах: начало и конец, пустое — None
+    pub fn sel(&self) -> Option<(usize, usize)> {
+        let a = self.anchor?;
+        (a != self.cur).then(|| (a.min(self.cur), a.max(self.cur)))
     }
     /// выделенный текст (для копирования)
     pub fn selected(&self) -> Option<&str> {
-        self.all.then_some(self.text.as_str())
+        let (a, b) = self.sel()?;
+        Some(&self.text[self.byte(a)..self.byte(b)])
     }
-    /// снять выделение вместе с текстом; true — было что снимать
-    fn take_all(&mut self) -> bool {
-        if self.all {
-            self.clear();
-            true
-        } else {
-            false
-        }
+    /// вырезать выделенное (Ctrl+X): текст уходит из поля и возвращается
+    pub fn cut(&mut self) -> Option<String> {
+        let s = self.selected()?.to_string();
+        self.take_sel();
+        Some(s)
+    }
+    /// убрать выделенный текст; true — было что убирать
+    fn take_sel(&mut self) -> bool {
+        let Some((a, b)) = self.sel() else {
+            self.anchor = None;
+            return false;
+        };
+        let (ba, bb) = (self.byte(a), self.byte(b));
+        self.text.replace_range(ba..bb, "");
+        self.cur = a;
+        self.anchor = None;
+        true
     }
     fn byte(&self, ci: usize) -> usize {
         self.text.char_indices().nth(ci).map(|(b, _)| b).unwrap_or(self.text.len())
     }
     pub fn insert(&mut self, s: &str) {
-        self.take_all();
+        self.take_sel();
         let b = self.byte(self.cur);
         let s: String = s.chars().filter(|c| !c.is_control()).collect();
         self.text.insert_str(b, &s);
         self.cur += s.chars().count();
     }
     pub fn backspace(&mut self, word: bool) {
-        if self.take_all() || self.cur == 0 {
+        if self.take_sel() || self.cur == 0 {
             return;
         }
         let chars: Vec<char> = self.text.chars().collect();
@@ -86,46 +105,110 @@ impl Field {
         self.cur = from;
     }
     pub fn delete(&mut self) {
-        if self.take_all() {
+        if self.take_sel() {
             return;
         }
-        let n = self.text.chars().count();
-        if self.cur < n {
+        if self.cur < self.len() {
             let (a, b) = (self.byte(self.cur), self.byte(self.cur + 1));
             self.text.replace_range(a..b, "");
         }
     }
+    /// курсор в позицию ci; extend — выделение тянется от прежнего места (Shift, мышь с зажатой кнопкой)
+    pub fn place(&mut self, ci: usize, extend: bool) {
+        let ci = ci.min(self.len());
+        if extend {
+            self.anchor.get_or_insert(self.cur);
+        } else {
+            self.anchor = None;
+        }
+        self.cur = ci;
+    }
     pub fn left(&mut self) {
-        // как в любом поле: стрелка снимает выделение и встаёт к его краю
-        if std::mem::take(&mut self.all) {
-            self.cur = 0;
+        // как в любом поле: стрелка снимает выделение и встаёт к его левому краю
+        if let Some((a, _)) = self.sel() {
+            self.place(a, false);
             return;
         }
-        self.cur = self.cur.saturating_sub(1);
+        self.place(self.cur.saturating_sub(1), false);
     }
     pub fn right(&mut self) {
-        self.all = false;
-        self.cur = (self.cur + 1).min(self.text.chars().count());
+        if let Some((_, b)) = self.sel() {
+            self.place(b, false);
+            return;
+        }
+        self.place(self.cur + 1, false);
     }
     pub fn home(&mut self) {
-        self.all = false;
-        self.cur = 0;
+        self.place(0, false);
     }
     pub fn end(&mut self) {
-        self.all = false;
-        self.cur = self.text.chars().count();
+        self.place(self.len(), false);
+    }
+    /// Shift+стрелка, Shift+Home, Shift+End: выделение растёт от того места, где оно началось
+    pub fn select_left(&mut self) {
+        self.place(self.cur.saturating_sub(1), true);
+    }
+    pub fn select_right(&mut self) {
+        self.place(self.cur + 1, true);
+    }
+    pub fn select_home(&mut self) {
+        self.place(0, true);
+    }
+    pub fn select_end(&mut self) {
+        self.place(self.len(), true);
+    }
+    /// слово под символом ci (двойной щелчок): буквы, цифры и всё, кроме пробела и разделителей пути
+    pub fn select_word(&mut self, ci: usize) {
+        let chars: Vec<char> = self.text.chars().collect();
+        let stop = |c: char| c.is_whitespace() || "/\\.,;:=".contains(c);
+        let ci = ci.min(chars.len());
+        let mut a = ci;
+        while a > 0 && !stop(chars[a - 1]) {
+            a -= 1;
+        }
+        let mut b = ci;
+        while b < chars.len() && !stop(chars[b]) {
+            b += 1;
+        }
+        if a == b {
+            return;
+        }
+        self.anchor = Some(a);
+        self.cur = b;
     }
     pub fn clear(&mut self) {
         self.text.clear();
         self.cur = 0;
-        self.all = false;
+        self.anchor = None;
     }
 
     /// стереть (пароль): байты затираются нулями, а не просто отпускаются
     pub fn wipe(&mut self) {
         wipe(&mut self.text);
         self.cur = 0;
-        self.all = false;
+        self.anchor = None;
+    }
+
+    /// сдвиг текста поля с внутренней шириной w: прокрутка держит курсор на виду (как его рисует field)
+    pub fn shift(&self, fonts: &mut font::Fonts, face: font::Face, w: i32) -> i32 {
+        let before: String = self.text.chars().take(self.cur).collect();
+        (fonts.width(face, &before) - (w - 10)).max(0)
+    }
+
+    /// какой символ под точкой x поля, текст которого начинается в x0 (с учётом прокрутки): ближайшая
+    /// граница между буквами
+    pub fn char_at(&self, fonts: &mut font::Fonts, face: font::Face, x0: i32, x: i32) -> usize {
+        let mut prev = 0;
+        let mut acc = String::new();
+        for (i, c) in self.text.chars().enumerate() {
+            acc.push(c);
+            let w = fonts.width(face, &acc);
+            if x - x0 < (prev + w) / 2 {
+                return i;
+            }
+            prev = w;
+        }
+        self.len()
     }
 }
 
@@ -325,12 +408,15 @@ impl<'a, 'b, A: Action> Ui<'a, 'b, A> {
             self.text_in(face, R::new(inner.x + off, inner.y, inner.w - off, inner.h), placeholder, t.text_faint);
         } else {
             let y = inner.y + (inner.h - self.f.line(face)) / 2;
-            if f.all {
-                // выделение — подложка цвета выделения под всем текстом
-                let tw = self.f.width(face, &shown);
-                self.cv.fill(R::new(inner.x - shift - 1, y - 1, tw + 2, self.f.line(face) + 2), t.selection);
+            self.cv.text(self.f, face, inner.x - shift, y, &shown, t.text);
+            if let Some((a, b)) = f.sel() {
+                // выделение: подложка цвета выделения и светлые буквы поверх — только под выделенным
+                let xa = self.f.width(face, &shown.chars().take(a).collect::<String>());
+                let mid: String = shown.chars().skip(a).take(b - a).collect();
+                let xb = xa + self.f.width(face, &mid);
+                self.cv.fill(R::new(inner.x - shift + xa - 1, y - 1, xb - xa + 2, self.f.line(face) + 2), t.selection);
+                self.cv.text(self.f, face, inner.x - shift + xa, y, &mid, t.text_hi);
             }
-            self.cv.text(self.f, face, inner.x - shift, y, &shown, if f.all { t.text_hi } else { t.text });
         }
         if focused && self.blink {
             let lh = self.f.line(face);
@@ -389,4 +475,52 @@ pub fn paste() -> Option<String> {
     let _ = ch.kill();
     let _ = ch.wait();
     r.map(|b| String::from_utf8_lossy(&b).replace(['\n', '\r'], " "))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Field;
+
+    fn f(s: &str) -> Field {
+        let mut f = Field::default();
+        f.set(s);
+        f
+    }
+
+    /// выделение Shift-ом, Ctrl+A и словом; ввод и стирание заменяют выделенное; Ctrl+X забирает его
+    #[test]
+    fn selection() {
+        let mut a = f("~/Видео/кот.mp4");
+        assert_eq!(a.selected(), None);
+        a.select_left();
+        a.select_left();
+        a.select_left();
+        assert_eq!(a.selected(), Some("mp4"));
+        a.insert("mkv");
+        assert_eq!(a.text, "~/Видео/кот.mkv");
+        a.select_all();
+        assert_eq!(a.selected(), Some("~/Видео/кот.mkv"));
+        a.left();
+        assert_eq!((a.cur, a.selected()), (0, None));
+        a.select_word(4);
+        assert_eq!(a.selected(), Some("Видео"));
+        assert_eq!(a.cut().as_deref(), Some("Видео"));
+        assert_eq!(a.text, "~//кот.mkv");
+        a.select_end();
+        a.backspace(false);
+        assert_eq!(a.text, "~/");
+        // выделение тянется от места, где началось, в обе стороны
+        let mut b = f("abcdef");
+        b.place(3, false);
+        b.select_right();
+        b.select_home();
+        assert_eq!(b.selected(), Some("abc"));
+        b.right();
+        assert_eq!((b.cur, b.selected()), (3, None));
+        b.select_all();
+        b.delete();
+        assert_eq!(b.text, "");
+        b.select_all();
+        assert_eq!(b.sel(), None);
+    }
 }

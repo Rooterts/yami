@@ -384,11 +384,32 @@ impl App {
         self.mark(sid);
     }
 
-    /// общая правка поля: true — клавиша поглощена
+    /// правка обычного поля (не пароля): ещё Ctrl+C и Ctrl+X — выделенное в буфер обмена
+    pub fn edit_text(f: &mut Field, e: &KeyEvent, mods: &Modifiers) -> bool {
+        if mods.ctrl {
+            let take = match crate::keys::latin_letter(e) {
+                Some('C') => f.selected().map(String::from),
+                Some('X') => f.cut(),
+                _ => return App::edit_field(f, e, mods),
+            };
+            if let Some(t) = take {
+                std::thread::spawn(move || crate::launcher::wl_copy(t.into_bytes(), "text/plain;charset=utf-8"));
+            }
+            return true;
+        }
+        App::edit_field(f, e, mods)
+    }
+
+    /// общая правка поля, и паролей тоже (из них ничего не копируется): true — клавиша поглощена.
+    /// Shift со стрелками, Home и End выделяет
     pub fn edit_field(f: &mut Field, e: &KeyEvent, mods: &Modifiers) -> bool {
         match e.keysym {
             Keysym::BackSpace => f.backspace(mods.ctrl),
             Keysym::Delete => f.delete(),
+            Keysym::Left if mods.shift => f.select_left(),
+            Keysym::Right if mods.shift => f.select_right(),
+            Keysym::Home if mods.shift => f.select_home(),
+            Keysym::End if mods.shift => f.select_end(),
             Keysym::Left => f.left(),
             Keysym::Right => f.right(),
             Keysym::Home => f.home(),
