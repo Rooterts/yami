@@ -136,6 +136,8 @@ pub enum Act {
     MicMute,
     AppVol(u32),
     AppMute(u32),
+    /// перебросить поток программы на следующий выход звука (soundtab.rs)
+    StreamSink(u32),
     MediaPlay,
     MediaNext,
     MediaPrev,
@@ -148,7 +150,10 @@ pub enum Act {
     Wifi(bool),
     WifiNet(String),
     WifiRescan,
-    NetEditor,
+    /// сохранённый профиль сети: подключить/отключить, автоподключение, забыть (nettab.rs)
+    NetConn(String, bool),
+    NetAuto(String, bool),
+    NetForget(String),
     BtPower(bool),
     BtDev(String),
     BtScan,
@@ -197,14 +202,11 @@ pub enum Act {
     CastStop(u64),
     /// щелчком по окну спрятать его программу из трансляций (или вернуть)
     CastPick,
-    /// полный менеджер bluetooth (blueman или bluetoothctl в терминале)
-    BtManager,
     Dnd,
     NotifClear,
     NotifDel(u32),
     NotifAct(u32, String),
     NotifClick(u32),
-    Pavu,
     SysMon,
     // заголовки окон
     TDrag(u64),

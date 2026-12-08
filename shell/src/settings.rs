@@ -71,6 +71,8 @@ pub const GROUPS: &[(&str, &[Tab])] = &[
             tab("system", "система", "gear", "система язык сон блокировка ожидание ночной свет system language idle sleep lock night light sistema idioma língua português brasileiro brasil suspender bloqueio inatividade luz noturna", tab_system), // i18n-ok
             tab("login", "экран входа", "lock", "экран входа вход логин greetd пользователи пароль numlock вуаль менеджер входа login screen greeter display manager users password numlock veil tela de login entrada greetd usuários senha numlock véu gerenciador de login", crate::login::tab), // i18n-ok
             tab("phone", "телефон", "phone", "телефон kde connect kdeconnect смартфон сопряжение уведомления буфер файлы найти пульт phone smartphone pair notifications clipboard files find remote celular telefone parear notificações área de transferência arquivos encontrar controle", crate::phonetab::tab), // i18n-ok
+            tab("sound", "звук", "speaker", "звук громкость микрофон наушники колонки микшер программы выход вход разъём sound audio volume microphone headphones speaker mixer apps output input port som áudio volume microfone fones caixa misturador", crate::soundtab::tab), // i18n-ok
+            tab("net", "сеть", "net", "сеть wi-fi wifi интернет vpn кабель подключения пароль забыть network internet ethernet connections password forget rede internet cabo conexões senha esquecer", crate::nettab::tab), // i18n-ok
             tab("bt", "bluetooth", "bt", "bluetooth блютуз наушники колонки мышь клавиатура сопряжение подключить забыть заряд bluetooth headphones speaker mouse keyboard pair connect forget battery fones caixa de som mouse teclado parear conectar esquecer bateria", crate::bttab::tab), // i18n-ok
             tab("notif", "уведомления", "bell", "уведомления не беспокоить место история osd громкость яркость notifications do not disturb position history osd volume brightness notificações notificação perturbe posição histórico volume brilho", tab_notif), // i18n-ok
             tab("agents", "службы", "bolt", "службы трей polkit порталы флешки телефоны автоподключение обложки тексты погода services tray portals automount drives phones covers lyrics weather serviços serviço bandeja portais discos telefones montagem capas letras clima", crate::agents::tab), // i18n-ok
@@ -282,6 +284,8 @@ impl App {
             "login" => self.st.login_probe = crate::login::probe(),
             "look" if self.st.sets.is_none() => self.sets_load(),
             "phone" => self.phone_tab_open(),
+            "net" => crate::net::refresh_wifi(self.tx.clone()),
+            "bt" => crate::net::refresh_bt(self.tx.clone()),
             "backups" => self.bak_open(),
             _ => {}
         }
@@ -293,10 +297,18 @@ impl App {
         }
         if let Some(f) = self.st.field_focus {
             match e.keysym {
-                Keysym::Escape => self.st.field_focus = None,
+                Keysym::Escape => {
+                    self.st.field_focus = None;
+                    if f == "wifi" {
+                        self.st.wifi_target.clear();
+                    }
+                }
                 Keysym::Return | Keysym::KP_Enter => {
                     if f == "hex" {
                         self.apply_hex();
+                    } else if f == "wifi" {
+                        let ssid = self.st.wifi_target.clone();
+                        self.wifi_connect(&ssid);
                     } else if f == "float_apps" {
                         self.settings_click(&Act::SCycle("float_apply"));
                     } else if f == "cast_hide" {
@@ -309,8 +321,6 @@ impl App {
                         self.settings_click(&Act::SCycle("geo_apply"));
                     } else if f == "weather_city" {
                         self.settings_click(&Act::SCycle("weather_apply"));
-                    } else if f == "font_own" {
-                        self.font_cycle("font_own_shell");
                     } else if f == "font_own" {
                         self.font_cycle("font_own_shell");
                     } else if f == "kb_layout" {
@@ -350,14 +360,15 @@ impl App {
                         "bak_label" => &mut self.st.bak.label,
                         "ws_labels" => &mut self.st.bar_ed.labels,
                         "kb_layout" => &mut self.st.keys.lay,
+                        "wifi" => &mut self.st.wifi_pass,
                         "w_pass" => match self.st.welcome.as_mut() {
                             Some(w) => &mut w.pass,
                             None => &mut self.st.wall_field,
                         },
                         _ => &mut self.st.wall_field,
                     };
-                    // пароль sudo первой настройки — без копирования
-                    if f == "w_pass" {
+                    // пароли (sudo первой настройки, Wi-Fi) — без копирования
+                    if f == "w_pass" || f == "wifi" {
                         App::edit_field(field, e, &mods);
                     } else {
                         App::edit_text(field, e, &mods);

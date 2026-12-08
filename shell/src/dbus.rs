@@ -238,15 +238,30 @@ impl TrayItem {
     }
 }
 
+pub struct TrayUpsert {
+    pub service: String,
+    pub bus: String,
+    pub path: String,
+    pub id: String,
+    pub title: String,
+    pub status: String,
+    pub icon: String,
+    pub file: Option<String>,
+    pub pixmap: Option<Img>,
+    pub menu: String,
+    pub is_menu: bool,
+}
+
 pub enum TrayEv {
-    Upsert { service: String, bus: String, path: String, id: String, title: String, status: String, icon: String, file: Option<String>, pixmap: Option<Img>, menu: String, is_menu: bool },
+    Upsert(Box<TrayUpsert>),
     Remove(String),
 }
 
 pub fn apply(list: &mut Vec<TrayItem>, e: TrayEv) {
     match e {
         TrayEv::Remove(s) => list.retain(|i| i.service != s),
-        TrayEv::Upsert { service, bus, path, id, title, status, icon, file, pixmap, menu, is_menu } => {
+        TrayEv::Upsert(u) => {
+            let TrayUpsert { service, bus, path, id, title, status, icon, file, pixmap, menu, is_menu } = *u;
             let it = TrayItem { service: service.clone(), bus, path, id, title, status, icon, file, pixmap: pixmap.map(std::rc::Rc::new), menu, is_menu };
             if let Some(x) = list.iter_mut().find(|i| i.service == service) {
                 *x = it;
@@ -279,7 +294,7 @@ type Regs = Arc<Mutex<Vec<Reg>>>;
 
 /// добавить или обновить запись; false — потолок (64), значок не берём
 fn reg_put(regs: &Regs, r: Reg) -> bool {
-    let mut it = regs.lock().unwrap();
+    let mut it = regs.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(x) = it.iter_mut().find(|x| x.bus == r.bus && x.path == r.path) {
         *x = r;
         return true;
@@ -330,7 +345,7 @@ impl Watcher {
     fn register_status_notifier_host(&self, _service: &str) {}
     #[zbus(property)]
     fn registered_status_notifier_items(&self) -> Vec<String> {
-        self.items.lock().unwrap().iter().map(Reg::key).collect()
+        self.items.lock().unwrap_or_else(|e| e.into_inner()).iter().map(Reg::key).collect()
     }
     #[zbus(property)]
     fn is_status_notifier_host_registered(&self) -> bool {
@@ -399,7 +414,7 @@ fn refresh_item(bus: &str, path: &str, tx: &Sender<Msg>) {
         pm = pixmap(p.get_property::<OwnedValue>("IconPixmap").ok());
     }
     let id = s("Id");
-    let _ = tx.send(Msg::Tray(TrayEv::Upsert {
+    let _ = tx.send(Msg::Tray(TrayEv::Upsert(Box::new(TrayUpsert {
         service: format!("{bus}{path}"),
         bus: bus.into(),
         path: path.into(),
@@ -411,7 +426,7 @@ fn refresh_item(bus: &str, path: &str, tx: &Sender<Msg>) {
         pixmap: pm,
         menu,
         is_menu: p.get_property::<bool>("ItemIsMenu").unwrap_or(false),
-    }));
+    }))));
 }
 
 /// файл значка трея: IconName — путь к файлу, или имя в IconThemePath программы (прямо в
@@ -615,7 +630,7 @@ pub fn spawn(tx: Sender<Msg>, notif: bool, tray: bool) {
                     // подсказку трей не показывает: NewToolTip (часто, у анимированных) — мимо
                     ("org.kde.StatusNotifierItem", sig) if sig != "NewToolTip" => {
                         // значок ищем по уникальному имени отправителя и пути, обновляем под своим ключом
-                        let r = items.lock().unwrap().iter().find(|r| r.owner == sender && r.path == path).cloned();
+                        let r = items.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|r| r.owner == sender && r.path == path).cloned();
                         if let Some(r) = r {
                             refresh_item(&r.bus, &r.path, &tx);
                         }
@@ -629,7 +644,7 @@ pub fn spawn(tx: Sender<Msg>, notif: bool, tray: bool) {
                         if let Ok(s) = m.body().deserialize::<String>() {
                             let (b, pa) = split_service(&s);
                             let key = format!("{b}{pa}");
-                            items.lock().unwrap().retain(|r| r.key() != key);
+                            items.lock().unwrap_or_else(|e| e.into_inner()).retain(|r| r.key() != key);
                             let _ = tx.send(Msg::Tray(TrayEv::Remove(key)));
                         }
                     }
@@ -638,7 +653,7 @@ pub fn spawn(tx: Sender<Msg>, notif: bool, tray: bool) {
                             if new.is_empty() {
                                 // ушёл процесс (уникальное имя) или его общеизвестное имя
                                 let gone: Vec<String> = {
-                                    let mut it = items.lock().unwrap();
+                                    let mut it = items.lock().unwrap_or_else(|e| e.into_inner());
                                     let g: Vec<String> = it.iter().filter(|r| r.owner == name || r.bus == name).map(Reg::key).collect();
                                     it.retain(|r| !g.contains(&r.key()));
                                     g

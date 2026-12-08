@@ -5,6 +5,7 @@
 //   yami-shell                запустить (так зовёт niri)
 //   yami <команда>            то же, что yami-shell <команда>: справка — `yami help` (cmd.rs)
 
+pub use yami_px::time as clock;
 pub use yami_px::{font, gfx, icons, theme};
 
 mod agents;
@@ -31,7 +32,6 @@ mod clean;
 mod click;
 mod comp;
 mod compcfg;
-mod clock;
 mod cmd;
 mod dbus;
 mod ddc;
@@ -59,6 +59,7 @@ mod media;
 mod menu;
 mod msgs;
 mod net;
+mod nettab;
 mod niri;
 mod niricfg;
 mod notif;
@@ -92,6 +93,7 @@ mod screenmap;
 mod settings;
 mod shot;
 mod shotcfg;
+mod soundtab;
 mod sway;
 mod sys;
 mod tick;

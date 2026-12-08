@@ -287,7 +287,7 @@ fn sound(ui: &mut Ui, st: &State, b: R) {
         y += 10;
         widgets::media_card(ui, st, R::new(b.x, y, b.w, 150), &st.set.media_viz, t.red, true, true);
     }
-    ui.button(R::new(b.x, b.bottom() - 28, b.w, 28), "микшер pavucontrol", "speaker", Tone::Plain, false, true, Act::Pavu);
+    ui.button(R::new(b.x, b.bottom() - 28, b.w, 28), "настройки звука", "speaker", Tone::Plain, false, true, Act::OpenTab("sound"));
 }
 
 /// выбор устройства (выход или микрофон), когда их больше одного
@@ -520,7 +520,7 @@ fn net(ui: &mut Ui, st: &State, b: R) {
             }
         }
     }
-    ui.button(R::new(b.x, b.bottom() - 28, b.w, 28), "все подключения", "gear", Tone::Plain, false, true, Act::NetEditor);
+    ui.button(R::new(b.x, b.bottom() - 28, b.w, 28), "все подключения", "gear", Tone::Plain, false, true, Act::OpenTab("net"));
 }
 
 // ── bluetooth ───────────────────────────────────────────────────────────────
@@ -681,7 +681,7 @@ impl App {
             self.st.wifi_pass.clear();
             self.st.field_focus = Some("wifi");
             self.resize_popup();
-            self.dirty(&SKind::Popup);
+            self.dirty_where(|k| matches!(k, SKind::Popup | SKind::Modal));
             return;
         }
         let pass = typed.then(|| std::mem::take(&mut self.st.wifi_pass.text));
@@ -690,5 +690,6 @@ impl App {
         self.st.field_focus = None;
         crate::net::wifi_connect(n, pass, self.tx.clone(), self.st.net.clone());
         self.resize_popup();
+        self.dirty_where(|k| matches!(k, SKind::Popup | SKind::Modal));
     }
 }

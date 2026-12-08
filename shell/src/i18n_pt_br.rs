@@ -1359,4 +1359,13 @@ const PT_BR: &[(&str, &str)] = &[
     ("a light touch on the touchpad", "um toque leve no touchpad"),
     ("natural scrolling", "rolagem natural"),
     ("the touchpad scrolls like a phone", "o touchpad rola como um celular"),
+    ("enterprise network (802.1X): configure the profile in NetworkManager", "rede corporativa (802.1X): configure o perfil no NetworkManager"),
+    ("now", "agora"),
+    ("scan networks", "buscar redes"),
+    ("off: networks appear once turned on", "desligado: as redes aparecem quando ligado"),
+    ("no networks found nearby", "nenhuma rede por perto"),
+    ("saved", "salvas"),
+    ("sound settings", "configurações de som"),
+    ("no audio outputs (pipewire not running?)", "sem saídas de áudio (pipewire não está em execução?)"),
+    ("nothing playing right now", "nada tocando agora"),
 ];

@@ -32,9 +32,6 @@ pub fn tab(ui: &mut Ui, st: &State, b: R) {
         return;
     }
     ui.button(R::new(b.x, y, 220, 28), if s.discovering { "ищу рядом…" } else { "искать устройства" }, "search", Tone::Plain, s.discovering, !s.discovering, Act::BtScan);
-    if crate::proc::have("blueman-manager") || crate::proc::have("overskride") {
-        ui.button(R::new(b.x + 230, y, 220, 28), "внешний менеджер", "gear", Tone::Ghost, false, true, Act::BtManager);
-    }
     y += 40;
     let groups: [(&str, fn(&BtDev) -> bool); 3] = [("подключены", |d| d.connected), ("сопряжены", |d| d.paired && !d.connected), ("рядом", |d| !d.paired)];
     for (name, keep) in groups {

@@ -13,6 +13,7 @@ use std::sync::OnceLock;
 
 #[derive(Clone, Default, Debug, PartialEq)]
 pub struct Dev {
+    pub idx: u32,
     pub name: String,
     pub desc: String,
     pub vol: f64,
@@ -31,6 +32,7 @@ pub struct Port {
 #[derive(Clone, Default, Debug, PartialEq)]
 pub struct Stream {
     pub idx: u32,
+    pub sink: u32,
     pub app: String,
     pub title: String,
     pub icon: String,
@@ -83,6 +85,7 @@ fn vol_of(v: &Value) -> f64 {
 
 fn dev(v: &Value) -> Dev {
     Dev {
+        idx: v["index"].as_u64().unwrap_or(0) as u32,
         name: v["name"].as_str().unwrap_or("").into(),
         desc: v["description"].as_str().unwrap_or("").into(),
         vol: vol_of(v),
@@ -133,6 +136,7 @@ fn streams() -> Vec<Stream> {
                     let p = &x["properties"];
                     Stream {
                         idx: x["index"].as_u64().unwrap_or(0) as u32,
+                        sink: x["sink"].as_u64().unwrap_or(0) as u32,
                         app: p["application.name"].as_str().or(p["application.process.binary"].as_str()).unwrap_or("?").into(),
                         title: p["media.name"].as_str().unwrap_or("").into(),
                         icon: p["application.icon_name"].as_str().or(p["application.process.binary"].as_str()).unwrap_or("").into(),
@@ -253,6 +257,9 @@ pub fn set_stream(idx: u32, v: f64) {
 }
 pub fn mute_stream(idx: u32) {
     run_pactl(vec!["set-sink-input-mute".into(), idx.to_string(), "toggle".into()]);
+}
+pub fn move_stream(idx: u32, sink: &str) {
+    run_pactl(vec!["move-sink-input".into(), idx.to_string(), sink.into()]);
 }
 pub fn set_port(sink: &str, port: &str) {
     run_pactl(vec!["set-sink-port".into(), sink.into(), port.into()]);

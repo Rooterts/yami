@@ -451,10 +451,8 @@ impl App {
         if it.exec.is_empty() {
             return;
         }
-        let mut argv = icons::exec_argv(&it.exec);
-        if it.terminal {
-            argv.insert(0, "kitty".into());
-        }
+        let argv = icons::exec_argv(&it.exec);
+        let argv = if it.terminal { crate::proc::in_term(argv) } else { argv };
         App::spawn(&argv);
         self.st.dock_bounce.retain(|b| b.0 != it.id);
         if self.st.set.dock_bounce && self.st.set.anim() {

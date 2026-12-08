@@ -50,6 +50,8 @@ const TARGETS: &[&str] = &[
     "settings:look-sets",
     "settings:wall",
     "settings:system",
+    "settings:sound",
+    "settings:net",
     "settings:bt",
     "settings:about",
     "launcher",
@@ -383,6 +385,12 @@ fn shoot(st: &mut State, res: &mut Res, target: &str, path: &Path) {
                 crate::phone::mock(st, "buttons");
                 st.phone.s.devices = pair;
             }
+            if arg == "sound" {
+                mock_audio(st);
+            }
+            if arg == "net" {
+                mock_net(st, false);
+            }
             if arg == "bt" {
                 // образец, а не адаптер этой машины: подключённые с зарядом, сопряжённое, новое рядом
                 mock_bt(st);
@@ -612,22 +620,7 @@ fn shoot(st: &mut State, res: &mut Res, target: &str, path: &Path) {
                 st.ddc.why = crate::ddc::Why::NoTool;
             }
             if arg == "sound" {
-                // два выхода и два микрофона: видны оба списка выбора (#10); у выхода два разъёма
-                use crate::audio::{AudioState, Dev, Port, Stream};
-                let dev = |n: &str, d: &str| Dev { name: n.into(), desc: d.into(), vol: 0.6, ..Default::default() };
-                let port = |n: &str, d: &str| Port { name: n.into(), desc: d.into() };
-                let card = Dev { ports: vec![port("analog-output-lineout", "Line Out"), port("analog-output-headphones", "Headphones")], port: "analog-output-lineout".into(), ..dev("speakers", "Built-in Audio Analog Stereo") };
-                st.audio = AudioState {
-                    ready: true,
-                    volume: 0.62,
-                    sink: "speakers".into(),
-                    sinks: vec![card, dev("hdmi", "HDMI / DisplayPort")],
-                    source: "usb-mic".into(),
-                    sources: vec![dev("built-in", "Built-in Audio Analog Stereo"), dev("usb-mic", "USB Microphone")],
-                    mic: 0.8,
-                    streams: vec![Stream { idx: 1, app: "mpv".into(), title: "Pixel Rain".into(), icon: "mpv".into(), vol: 1.0, muted: false }],
-                    ..Default::default()
-                };
+                mock_audio(st);
             }
             if arg.starts_with("media") || arg == "sound" || arg == "control-media" {
                 // играет: эквалайзер виден; за миг снимка позиция не сдвинется (во всплывашке звука
@@ -884,12 +877,41 @@ fn mock_niri() -> Niri {
     n
 }
 
+/// звук образца: два выхода с разъёмами, два микрофона и два потока программ
+fn mock_audio(st: &mut State) {
+    use crate::audio::{AudioState, Dev, Port, Stream};
+    let dev = |idx: u32, n: &str, d: &str| Dev { idx, name: n.into(), desc: d.into(), vol: 0.6, ..Default::default() };
+    let port = |n: &str, d: &str| Port { name: n.into(), desc: d.into() };
+    let card = Dev { ports: vec![port("analog-output-lineout", "Line Out"), port("analog-output-headphones", "Headphones")], port: "analog-output-lineout".into(), ..dev(1, "speakers", "Built-in Audio Analog Stereo") };
+    st.audio = AudioState {
+        ready: true,
+        volume: 0.62,
+        sink: "speakers".into(),
+        sinks: vec![card, dev(2, "hdmi", "HDMI / DisplayPort")],
+        source: "usb-mic".into(),
+        sources: vec![dev(10, "built-in", "Built-in Audio Analog Stereo"), dev(11, "usb-mic", "USB Microphone")],
+        mic: 0.8,
+        streams: vec![
+            Stream { idx: 1, sink: 1, app: "mpv".into(), title: "Pixel Rain".into(), icon: "mpv".into(), vol: 1.0, muted: false },
+            Stream { idx: 2, sink: 2, app: "Firefox".into(), title: "YouTube".into(), icon: "firefox".into(), vol: 0.72, muted: false },
+        ],
+        ..Default::default()
+    };
+}
+
 /// сети образца; ask — сеть попросила пароль (поле под ней, подсказка)
 fn mock_net(st: &mut State, ask: bool) {
-    use crate::net::WifiNet;
+    use crate::net::{SavedConn, WifiNet};
     let net = |ssid: &str, signal: u8, sec: &str, active: bool, known: bool| WifiNet { ssid: ssid.into(), signal, secure: !sec.is_empty(), active, known, sec: sec.into(), uuid: if known { "u".into() } else { String::new() }, mgmt: if known { "wpa-psk".into() } else { String::new() } };
     st.net = crate::net::NetState { loaded: true, wifi_present: true, wifi_on: true, active: vec![("home".into(), "wi-fi".into(), "wlan0".into())], ..Default::default() };
+    st.sys.online = !ask;
+    st.sys.ip = if ask { String::new() } else { "192.168.1.42".into() };
     st.net.nets = vec![net("home", 82, "WPA2", !ask, true), net("cafe-guest", 64, "", false, false), net("neighbour 5G", 41, "WPA2 WPA3", false, false), net("office", 27, "WPA2 802.1X", false, false)];
+    st.net.saved = vec![
+        SavedConn { name: "home".into(), uuid: "u1".into(), kind: "wi-fi".into(), active: !ask, auto: true },
+        SavedConn { name: "work-vpn".into(), uuid: "u2".into(), kind: "vpn".into(), active: false, auto: false },
+        SavedConn { name: "Wired 1".into(), uuid: "u3".into(), kind: "кабель".into(), active: false, auto: true },
+    ];
     if ask {
         st.net.active.clear();
         st.net.msg = "нужен пароль".into();
@@ -907,7 +929,7 @@ fn mock_tray(st: &mut State) {
         let c = [t.red, t.ok, t.text_dim][i];
         let px = (0..256).map(|k| { let (x, y) = (k % 16, k / 16); if (2..14).contains(&x) && (2..14).contains(&y) && (x + y + i) % 5 != 0 { c.0 | 0xff000000 } else { 0 } }).collect();
         let pixmap = Some(crate::gfx::Img { w: 16, h: 16, px });
-        crate::dbus::apply(&mut st.tray, crate::dbus::TrayEv::Upsert { service: format!(":1.{i}"), bus: format!(":1.{i}"), path: "/StatusNotifierItem".into(), id: name.to_lowercase(), title: name.into(), status: status.into(), icon: String::new(), file: None, pixmap, menu: String::new(), is_menu: false });
+        crate::dbus::apply(&mut st.tray, crate::dbus::TrayEv::Upsert(Box::new(crate::dbus::TrayUpsert { service: format!(":1.{i}"), bus: format!(":1.{i}"), path: "/StatusNotifierItem".into(), id: name.to_lowercase(), title: name.into(), status: status.into(), icon: String::new(), file: None, pixmap, menu: String::new(), is_menu: false })));
     }
 }
 

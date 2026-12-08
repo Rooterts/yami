@@ -113,11 +113,12 @@ impl App {
             Act::Kb => self.st.niri.act(serde_json::json!({"SwitchLayout": {"layout": "Next"}})),
             Act::Popup(k) => match (k, button) {
                 ("sound", RMB) => audio::toggle_mute(),
-                ("sound", MMB) => App::spawn(&["pavucontrol".into()]),
+                ("sound", MMB) => self.open_settings_tab("sound"),
                 // музыка: ПКМ — пауза/играть, СКМ — следующий трек
                 ("media", RMB) => self.media_ctl("play-pause"),
                 ("media", MMB) => self.media_ctl("next"),
-                ("net", RMB) | ("bt", RMB) => App::spawn(&[if k == "net" { "nm-connection-editor" } else { "blueman-manager" }.into()]),
+                ("net", RMB) => self.open_settings_tab("net"),
+                ("bt", RMB) => self.open_settings_tab("bt"),
                 ("cal", RMB) => {
                     self.st.set.dnd = !self.st.set.dnd;
                     self.settings_changed();
@@ -170,6 +171,15 @@ impl App {
             Act::VolMute => audio::toggle_mute(),
             Act::MicMute => audio::toggle_mic(),
             Act::AppMute(i) => audio::mute_stream(i),
+            Act::StreamSink(i) => {
+                let sinks = &self.st.audio.sinks;
+                if sinks.len() > 1 {
+                    let cur = self.st.audio.streams.iter().find(|s| s.idx == i).map(|s| s.sink);
+                    let pos = cur.and_then(|c| sinks.iter().position(|d| d.idx == c)).unwrap_or(0);
+                    let next = &sinks[(pos + 1) % sinks.len()];
+                    audio::move_stream(i, &next.name);
+                }
+            }
             Act::Sink(name) => audio::set_sink(&name),
             Act::SinkPort(sink, port) => audio::set_port(&sink, &port),
             Act::Source(name) => audio::set_source(&name),
@@ -187,14 +197,9 @@ impl App {
                     let _ = tx.send(crate::app::Msg::Net(net::query_wifi(true)));
                 });
             }
-            Act::NetEditor => {
-                self.close_popup();
-                App::open_tool(&["nm-connection-editor"], &["nmtui"]);
-            }
-            Act::BtManager => {
-                self.close_popup();
-                App::open_tool(&["blueman-manager", "overskride"], &["bluetoothctl"]);
-            }
+            Act::NetConn(uuid, active) => net::conn_toggle(&uuid, active, self.tx.clone(), self.st.net.clone()),
+            Act::NetAuto(uuid, on) => net::conn_auto(&uuid, on, self.tx.clone(), self.st.net.clone()),
+            Act::NetForget(uuid) => net::conn_forget(&uuid, self.tx.clone(), self.st.net.clone()),
             Act::BtPower(on) => net::bt_power(&self.st.bt.adapter.clone(), on, self.tx.clone()),
             Act::BtDev(path) => {
                 let Some(d) = self.st.bt.devices.iter().find(|d| d.path == path).cloned() else { return };
@@ -271,10 +276,6 @@ impl App {
             Act::DockItem(i) => self.dock_click(i, button, sid, zone),
             Act::DockLauncher => self.toggle_modal(Modal::Launcher, button == RMB),
             Act::DockTrash => App::open_dir("trash:///".into()),
-            Act::Pavu => {
-                self.close_all();
-                App::spawn(&["pavucontrol".into()]);
-            }
             Act::SysMon => {
                 self.close_all();
                 self.open_sysmon();
@@ -389,9 +390,7 @@ impl App {
     }
 
     fn open_sysmon(&self) {
-        if !App::open_tool(&[], &["btop", "htop"]) {
-            App::spawn(&["plasma-systemmonitor".into()]);
-        }
+        let _ = App::open_tool(&[], &["btop", "htop", "top"]);
     }
 }
 

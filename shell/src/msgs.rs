@@ -54,7 +54,8 @@ impl App {
                 if touched && self.st.started.elapsed() > Duration::from_millis(2500) {
                     self.show_osd("volume");
                 }
-                self.dirty_where(|k| matches!(k, SKind::Bar | SKind::Popup | SKind::Osd));
+                let tab = self.st.modal == Some(Modal::Settings) && self.st.stab == "sound";
+                self.dirty_where(|k| matches!(k, SKind::Bar | SKind::Popup | SKind::Osd) || (tab && *k == SKind::Modal));
             }
             Msg::Viz(v) => {
                 // ~30 раз в секунду: перерисовать только то, где эквалайзер (всплывашка с плеером,
@@ -108,14 +109,15 @@ impl App {
             }
             Msg::TrayMenu(svc, items) => self.open_tray_menu(&svc, items),
             Msg::Net(n) => {
+                let tab = self.st.modal == Some(Modal::Settings) && self.st.stab == "net";
                 // сети не хватило пароля — поле под ней, курсор в нём
-                if !n.ask.is_empty() && self.st.popup_is("net") {
+                if !n.ask.is_empty() && (self.st.popup_is("net") || tab) {
                     self.st.wifi_target = n.ask.clone();
                     self.st.wifi_pass.clear();
                     self.st.field_focus = Some("wifi");
                 }
                 self.st.net = n;
-                self.dirty(&SKind::Popup);
+                self.dirty_where(|k| *k == SKind::Popup || (tab && *k == SKind::Modal));
             }
             Msg::Bt(mut b) => {
                 // сигналы BlueZ не знают, что идёт сопряжение: его состояние держим до ответа

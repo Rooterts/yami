@@ -24,12 +24,22 @@ pub struct WifiNet {
 }
 
 #[derive(Clone, Default, Debug)]
+pub struct SavedConn {
+    pub name: String,
+    pub uuid: String,
+    pub kind: String,
+    pub active: bool,
+    pub auto: bool,
+}
+
+#[derive(Clone, Default, Debug)]
 pub struct NetState {
     pub loaded: bool,
     pub wifi_present: bool,
     pub wifi_on: bool,
     pub nets: Vec<WifiNet>,
     pub active: Vec<(String, String, String)>,
+    pub saved: Vec<SavedConn>,
     pub busy: bool,
     pub msg: String,
     /// сети не хватило пароля: всплывашка открывает под ней поле
@@ -103,6 +113,18 @@ fn known_wifi() -> HashMap<String, (String, String)> {
     out
 }
 
+fn conn_kind(raw: &str) -> String {
+    match raw {
+        "802-3-ethernet" => "кабель",
+        "802-11-wireless" => "wi-fi",
+        "wireguard" | "vpn" => "vpn",
+        "bridge" => "мост",
+        "bluetooth" => "bluetooth",
+        x => x,
+    }
+    .to_string()
+}
+
 pub fn query_wifi(rescan: bool) -> NetState {
     let mut s = NetState { loaded: true, ..Default::default() };
     s.wifi_on = nmcli(&["-t", "-f", "WIFI", "general"]).trim() == "enabled";
@@ -110,16 +132,22 @@ pub fn query_wifi(rescan: bool) -> NetState {
     for l in nmcli(&["-t", "-f", "NAME,TYPE,DEVICE", "connection", "show", "--active"]).lines() {
         let f = fields(l);
         if f.len() >= 3 && f[1] != "loopback" {
-            let kind = match f[1].as_str() {
-                "802-3-ethernet" => "кабель",
-                "802-11-wireless" => "wi-fi",
-                "wireguard" | "vpn" => "vpn",
-                "bridge" => "мост",
-                x => x,
-            };
-            s.active.push((f[0].clone(), kind.to_string(), f[2].clone()));
+            s.active.push((f[0].clone(), conn_kind(&f[1]), f[2].clone()));
         }
     }
+    for l in nmcli(&["-t", "-f", "NAME,UUID,TYPE,ACTIVE,AUTOCONNECT", "connection", "show"]).lines() {
+        let f = fields(l);
+        if f.len() >= 5 && f[2] != "loopback" && !f[1].is_empty() {
+            s.saved.push(SavedConn {
+                name: f[0].clone(),
+                uuid: f[1].clone(),
+                kind: conn_kind(&f[2]),
+                active: f[3] == "yes",
+                auto: f[4] == "yes",
+            });
+        }
+    }
+    s.saved.sort_by(|a, b| b.active.cmp(&a.active).then(b.auto.cmp(&a.auto)).then(a.name.to_lowercase().cmp(&b.name.to_lowercase())));
     if s.wifi_present && s.wifi_on {
         let known = known_wifi();
         let list = nmcli(&["-t", "-f", "IN-USE,SSID,SIGNAL,SECURITY", "device", "wifi", "list", "--rescan", if rescan { "yes" } else { "auto" }]);
@@ -142,9 +170,25 @@ pub fn query_wifi(rescan: bool) -> NetState {
             }
         }
         s.nets.sort_by(|a, b| b.active.cmp(&a.active).then(b.known.cmp(&a.known)).then(b.signal.cmp(&a.signal)));
-        s.nets.truncate(12);
+        s.nets.truncate(16);
     }
     s
+}
+
+/// подключить или отключить сохранённый профиль (Wi-Fi, кабель, VPN)
+pub fn conn_toggle(uuid: &str, active: bool, tx: Sender<Msg>, cur: NetState) {
+    let op = if active { "down" } else { "up" };
+    wifi_cmd(vec!["connection".into(), op.into(), "uuid".into(), uuid.into()], tx, cur);
+}
+
+/// автоподключение сохранённого профиля
+pub fn conn_auto(uuid: &str, on: bool, tx: Sender<Msg>, cur: NetState) {
+    wifi_cmd(vec!["connection".into(), "modify".into(), "uuid".into(), uuid.into(), "connection.autoconnect".into(), if on { "yes" } else { "no" }.into()], tx, cur);
+}
+
+/// забыть сохранённый профиль
+pub fn conn_forget(uuid: &str, tx: Sender<Msg>, cur: NetState) {
+    wifi_cmd(vec!["connection".into(), "delete".into(), "uuid".into(), uuid.into()], tx, cur);
 }
 
 pub fn refresh_wifi(tx: Sender<Msg>) {
@@ -241,8 +285,8 @@ pub fn wifi_connect(n: WifiNet, pass: Option<String>, tx: Sender<Msg>, mut cur: 
         };
         let mgmt = if n.known { n.mgmt.clone() } else { mgmt_of(&n.sec).to_string() };
         if mgmt == "wpa-eap" {
-            // логин и пароль, сертификаты — это редактору подключений
-            return done("сеть с учётной записью: «все подключения»".into(), false);
+            // логин и пароль, сертификаты — корпоративная сеть (802.1X)
+            return done("корпоративная сеть (802.1X): настрой профиль в NetworkManager".into(), false);
         }
         if !n.known && (mgmt.is_empty() || !n.secure) {
             let o = nm().args(["-w", "40", "device", "wifi", "connect", &n.ssid]).output();

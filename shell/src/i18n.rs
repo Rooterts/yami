@@ -4,7 +4,6 @@
 // Третий язык — бразильский португальский: таблица PT_BR (i18n_pt_br.rs) от английского, у tf! —
 // третий шаблон. Какой язык — решает yami_px::i18n (общий выбор для всех программ).
 
-use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
@@ -19,20 +18,23 @@ pub fn tr(s: &str) -> &str {
     if !translated() {
         return s;
     }
-    let english = table().get(s).copied().unwrap_or(s);
+    let found = lookup(table(), s);
+    let english = found.unwrap_or(s);
     let out = select(s, english);
-    // без перевода: русская надпись не из таблицы; у португальского — ещё и нет строки в его таблице
-    // (остальные языки переводятся по частям: без строки — английская)
-    let known = table().contains_key(s);
-    // названия языков (Русский, Українська) не переводятся нарочно
-    let name = yami_px::i18n::LANGS.iter().any(|l| l.1 == s);
-    // украинский сам кириллица: там выдаёт русский только буква, которой в нём нет (ы э ъ ё)
-    let ru = if code() == "uk" { s.chars().any(|c| matches!(c, 'ы' | 'э' | 'ъ' | 'ё' | 'Ы' | 'Э' | 'Ё')) } else { s.chars().any(|c| matches!(c, 'а'..='я' | 'А'..='Я' | 'ё' | 'Ё')) };
-    let missing = (!known && !name && ru) || (pt_br() && known && !lang_table().is_some_and(|t| t.contains_key(english)));
-    if AUDIT.load(Ordering::Relaxed) && missing {
-        if let Ok(mut m) = MISSED.lock() {
-            if !m.iter().any(|x| x == out) {
-                m.push(out.to_string());
+    if AUDIT.load(Ordering::Relaxed) {
+        // без перевода: русская надпись не из таблицы; у португальского — ещё и нет строки в его таблице
+        // (остальные языки переводятся по частям: без строки — английская)
+        let known = found.is_some();
+        // названия языков (Русский, Українська) не переводятся нарочно
+        let name = yami_px::i18n::LANGS.iter().any(|l| l.1 == s);
+        // украинский сам кириллица: там выдаёт русский только буква, которой в нём нет (ы э ъ ё)
+        let ru = if code() == "uk" { s.chars().any(|c| matches!(c, 'ы' | 'э' | 'ъ' | 'ё' | 'Ы' | 'Э' | 'Ё')) } else { s.chars().any(|c| matches!(c, 'а'..='я' | 'А'..='Я' | 'ё' | 'Ё')) };
+        let missing = (!known && !name && ru) || (pt_br() && known && !lang_table().is_some_and(|t| lookup(t, english).is_some()));
+        if missing {
+            if let Ok(mut m) = MISSED.lock() {
+                if !m.iter().any(|x| x == out) {
+                    m.push(out.to_string());
+                }
             }
         }
     }
@@ -44,7 +46,7 @@ pub fn select<'a>(ru: &'a str, en: &'a str) -> &'a str {
     if !translated() {
         return ru;
     }
-    lang_table().and_then(|t| t.get(en).copied()).unwrap_or(en)
+    lang_table().and_then(|t| lookup(t, en)).unwrap_or(en)
 }
 
 pub fn audit(on: bool) {
@@ -71,14 +73,26 @@ macro_rules! tf {
     };
 }
 
-fn table() -> &'static HashMap<&'static str, &'static str> {
-    static T: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
-    T.get_or_init(|| PAIRS.iter().copied().collect())
+type Map = Vec<(&'static str, &'static str)>;
+
+fn sorted(rows: &'static [(&'static str, &'static str)]) -> Map {
+    let mut v = rows.to_vec();
+    v.sort_unstable_by_key(|&(k, _)| k);
+    v
+}
+
+fn lookup(m: &[(&'static str, &'static str)], k: &str) -> Option<&'static str> {
+    m.binary_search_by_key(&k, |&(x, _)| x).ok().map(|i| m[i].1)
+}
+
+fn table() -> &'static [(&'static str, &'static str)] {
+    static T: OnceLock<Map> = OnceLock::new();
+    T.get_or_init(|| sorted(PAIRS))
 }
 
 /// таблица текущего языка от английского (португальский и остальные); у русского и английского её нет
-fn lang_table() -> Option<&'static HashMap<&'static str, &'static str>> {
-    static T: [OnceLock<HashMap<&'static str, &'static str>>; 6] = [const { OnceLock::new() }; 6];
+fn lang_table() -> Option<&'static [(&'static str, &'static str)]> {
+    static T: [OnceLock<Map>; 6] = [const { OnceLock::new() }; 6];
     let (i, rows): (usize, &'static [(&'static str, &'static str)]) = match code() {
         "pt-BR" => (0, PT_BR),
         "es" => (1, ES),
@@ -88,13 +102,13 @@ fn lang_table() -> Option<&'static HashMap<&'static str, &'static str>> {
         "pl" => (5, PL),
         _ => return None,
     };
-    Some(T[i].get_or_init(|| rows.iter().copied().collect()))
+    Some(T[i].get_or_init(|| sorted(rows)))
 }
 
 /// строка tf! на языке без своего шаблона в коде: out собрана по английскому шаблону en, значения
 /// переезжают в шаблон языка (yami_px::i18n::refill); нет строки в таблице — остаётся английская
 pub fn localize(en: &str, out: String) -> String {
-    match lang_table().and_then(|t| t.get(en)) {
+    match lang_table().and_then(|t| lookup(t, en)) {
         Some(to) => yami_px::i18n::refill(en, &out, to).unwrap_or(out),
         None => out,
     }
@@ -1229,4 +1243,13 @@ const PAIRS: &[(&str, &str)] = &[
     ("лёгкое касание тачпада", "a light touch on the touchpad"),
     ("естественная прокрутка", "natural scrolling"),
     ("тачпад листает, как телефон", "the touchpad scrolls like a phone"),
+    ("корпоративная сеть (802.1X): настрой профиль в NetworkManager", "enterprise network (802.1X): configure the profile in NetworkManager"),
+    ("сейчас", "now"),
+    ("искать сети", "scan networks"),
+    ("выключен: сети появятся, когда включишь", "off: networks appear once turned on"),
+    ("сетей рядом не видно", "no networks found nearby"),
+    ("сохранённые", "saved"),
+    ("настройки звука", "sound settings"),
+    ("выходов звука нет (pipewire не запущен?)", "no audio outputs (pipewire not running?)"),
+    ("сейчас ничего не звучит", "nothing playing right now"),
 ];
