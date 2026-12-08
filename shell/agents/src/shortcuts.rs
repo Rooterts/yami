@@ -222,7 +222,7 @@ async fn changed(conn: &zbus::Connection, st: &Shared) {
 
 async fn sync_watch(conn: &zbus::Connection, st: &Shared) {
     let want = {
-        let mut s = st.lock().unwrap();
+        let mut s = st.lock().unwrap_or_else(|e| e.into_inner());
         let want = !s.binds.is_empty();
         if want == s.watching {
             return;
@@ -240,7 +240,7 @@ async fn sync_watch(conn: &zbus::Connection, st: &Shared) {
 /// Отпускание доходит до каждой нажатой; нажатие под замком — ни до какой
 fn edges(st: &Shared, pressed: bool, hit: impl Fn(&Bound) -> bool) -> Vec<(String, String, &'static str)> {
     let mut out = vec![];
-    let mut s = st.lock().unwrap();
+    let mut s = st.lock().unwrap_or_else(|e| e.into_inner());
     let mut locked = None;
     for b in s.binds.iter_mut().filter(|b| hit(b)) {
         if !pressed && b.down {
@@ -284,7 +284,7 @@ pub fn hyprland_hit(conn: &zbus::Connection, st: &Shared, n: u32, pressed: bool)
 
 /// для Hyprland: (номер, код evdev, модификаторы, подпись «приложение: что делает»)
 pub fn wanted(st: &Shared) -> Vec<(u32, u32, u32, String)> {
-    let s = st.lock().unwrap();
+    let s = st.lock().unwrap_or_else(|e| e.into_inner());
     s.binds.iter().map(|b| {
         let app = s.apps.get(&b.session).map(String::as_str).unwrap_or("?");
         (b.n, b.code, b.mods, format!("{app}: {}", if b.desc.is_empty() { &b.id } else { &b.desc }))
@@ -305,7 +305,7 @@ pub fn keep(on: bool) {
         return;
     }
     let Some(st) = STATE.get() else { return };
-    let s = st.lock().unwrap();
+    let s = st.lock().unwrap_or_else(|e| e.into_inner());
     if s.apps.is_empty() {
         return;
     }
@@ -347,7 +347,7 @@ async fn restore(conn: &zbus::Connection, st: &Shared) {
         }
     }
     {
-        let mut s = st.lock().unwrap();
+        let mut s = st.lock().unwrap_or_else(|e| e.into_inner());
         s.next = s.next.max(old.next);
         // разрешение забрали (настройки → службы) — клавишу не возвращаем; приложение спросит снова
         let keep = |b: &Bound| alive.get(&b.session).and_then(|app| ok.get(app)).and_then(|m| m.get(&b.id)) == Some(&b.trigger);
@@ -369,7 +369,7 @@ struct KSession {
 impl KSession {
     async fn close(&self, #[zbus(object_server)] server: &zbus::ObjectServer, #[zbus(connection)] conn: &zbus::Connection) {
         {
-            let mut s = self.st.lock().unwrap();
+            let mut s = self.st.lock().unwrap_or_else(|e| e.into_inner());
             s.binds.retain(|b| b.session != self.key);
             s.apps.remove(&self.key);
         }
@@ -404,9 +404,9 @@ impl Shortcuts {
     async fn create_session(&self, _handle: ObjectPath<'_>, session_handle: ObjectPath<'_>, app_id: &str, _options: HashMap<String, OwnedValue>, #[zbus(object_server)] server: &zbus::ObjectServer, #[zbus(connection)] conn: &zbus::Connection) -> (u32, HashMap<String, OwnedValue>) {
         let key = session_handle.to_string();
         let app = app_name(conn, app_id, &key).await;
-        self.st.lock().unwrap().apps.insert(key.clone(), app);
+        self.st.lock().unwrap_or_else(|e| e.into_inner()).apps.insert(key.clone(), app);
         if server.at(key.as_str(), KSession { st: self.st.clone(), key: key.clone() }).await.is_err() {
-            self.st.lock().unwrap().apps.remove(&key);
+            self.st.lock().unwrap_or_else(|e| e.into_inner()).apps.remove(&key);
             return (2, HashMap::new());
         }
         let mut r = HashMap::new();
@@ -418,7 +418,7 @@ impl Shortcuts {
 
     async fn bind_shortcuts(&self, _handle: ObjectPath<'_>, session_handle: ObjectPath<'_>, shortcuts: Vec<(String, HashMap<String, OwnedValue>)>, _parent_window: &str, _options: HashMap<String, OwnedValue>, #[zbus(connection)] conn: &zbus::Connection) -> (u32, HashMap<String, OwnedValue>) {
         let key = session_handle.to_string();
-        let Some(app) = self.st.lock().unwrap().apps.get(&key).cloned() else { return (2, HashMap::new()) };
+        let Some(app) = self.st.lock().unwrap_or_else(|e| e.into_inner()).apps.get(&key).cloned() else { return (2, HashMap::new()) };
         let text = |m: &HashMap<String, OwnedValue>, k: &str| m.get(k).and_then(|v| String::try_from(v.try_clone().ok()?).ok()).unwrap_or_default();
         // (id, описание, клавиша как просили, разобранная)
         let want: Vec<(String, String, String, Option<(u32, u32)>)> = shortcuts.iter().map(|(id, m)| {
@@ -428,7 +428,7 @@ impl Shortcuts {
         let is_typing = |p: &Option<(u32, u32)>| p.is_some_and(|(c, m)| typing(c, m));
         // клавиши печати: эти и уже привязанные в других сеансах того же приложения
         let others = {
-            let s = self.st.lock().unwrap();
+            let s = self.st.lock().unwrap_or_else(|e| e.into_inner());
             s.binds.iter().filter(|b| b.session != key && s.apps.get(&b.session) == Some(&app) && typing(b.code, b.mods)).count()
         };
         if others + want.iter().filter(|w| is_typing(&w.3)).count() > MAX_TYPING {
@@ -457,7 +457,7 @@ impl Shortcuts {
             save_allowed(&ok);
         }
         let out = {
-            let mut s = self.st.lock().unwrap();
+            let mut s = self.st.lock().unwrap_or_else(|e| e.into_inner());
             s.binds.retain(|b| b.session != key);
             for (id, desc, tr, p) in &want {
                 if let Some((code, mods)) = p {
@@ -488,7 +488,7 @@ impl Shortcuts {
     }
 
     async fn list_shortcuts(&self, _handle: ObjectPath<'_>, session_handle: ObjectPath<'_>) -> (u32, HashMap<String, OwnedValue>) {
-        let out = listing(&self.st.lock().unwrap(), session_handle.as_str());
+        let out = listing(&self.st.lock().unwrap_or_else(|e| e.into_inner()), session_handle.as_str());
         let mut r = HashMap::new();
         if let Some(v) = ov(Value::from(out)) {
             r.insert("shortcuts".to_string(), v);

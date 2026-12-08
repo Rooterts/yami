@@ -74,7 +74,7 @@ struct Session {
 #[zbus::interface(name = "org.freedesktop.impl.portal.Session")]
 impl Session {
     async fn close(&self, #[zbus(object_server)] server: &zbus::ObjectServer) {
-        let s = self.sessions.lock().unwrap().remove(&self.key);
+        let s = self.sessions.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.key);
         if let Some(m) = s.and_then(|s| s.mutter) {
             blocking::unblock(move || stop(&m)).await;
         }
@@ -166,7 +166,7 @@ fn record(pick: &str, cursor: u32) -> Option<Started> {
 impl ScreenCast {
     async fn create_session(&self, _handle: ObjectPath<'_>, session_handle: ObjectPath<'_>, _app_id: &str, _options: HashMap<String, OwnedValue>, #[zbus(object_server)] server: &zbus::ObjectServer) -> (u32, HashMap<String, OwnedValue>) {
         let key = session_handle.to_string();
-        self.sessions.lock().unwrap().insert(key.clone(), Sess { types: 1, cursor: 2, mutter: None });
+        self.sessions.lock().unwrap_or_else(|e| e.into_inner()).insert(key.clone(), Sess { types: 1, cursor: 2, mutter: None });
         if server.at(key.as_str(), Session { sessions: self.sessions.clone(), key: key.clone(), _busy: crate::reload::Busy::take() }).await.is_err() {
             return (2, HashMap::new());
         }
@@ -178,7 +178,7 @@ impl ScreenCast {
     }
 
     async fn select_sources(&self, _handle: ObjectPath<'_>, session_handle: ObjectPath<'_>, _app_id: &str, options: HashMap<String, OwnedValue>) -> (u32, HashMap<String, OwnedValue>) {
-        let mut all = self.sessions.lock().unwrap();
+        let mut all = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
         let Some(s) = all.get_mut(session_handle.as_str()) else { return (2, HashMap::new()) };
         s.types = opt_u32(&options, "types").map(|t| t & SOURCES).filter(|t| *t != 0).unwrap_or(1);
         s.cursor = opt_u32(&options, "cursor_mode").filter(|c| CURSORS & c != 0).unwrap_or(2);
@@ -187,9 +187,9 @@ impl ScreenCast {
 
     async fn start(&self, _handle: ObjectPath<'_>, session_handle: ObjectPath<'_>, _app_id: &str, _parent_window: &str, _options: HashMap<String, OwnedValue>) -> (u32, HashMap<String, OwnedValue>) {
         let key = session_handle.to_string();
-        let Some(s) = self.sessions.lock().unwrap().get(&key).cloned() else { return (2, HashMap::new()) };
+        let Some(s) = self.sessions.lock().unwrap_or_else(|e| e.into_inner()).get(&key).cloned() else { return (2, HashMap::new()) };
         let (ptx, prx) = std::sync::mpsc::channel();
-        if self.tx.lock().unwrap().send(Msg::PickScreen(s.types, ptx)).is_err() {
+        if self.tx.lock().unwrap_or_else(|e| e.into_inner()).send(Msg::PickScreen(s.types, ptx)).is_err() {
             return (2, HashMap::new());
         }
         let res = blocking::unblock(move || {
@@ -202,7 +202,7 @@ impl ScreenCast {
             Some(None) => return (2, HashMap::new()),
             Some(Some(st)) => st,
         };
-        if let Some(s) = self.sessions.lock().unwrap().get_mut(&key) {
+        if let Some(s) = self.sessions.lock().unwrap_or_else(|e| e.into_inner()).get_mut(&key) {
             s.mutter = Some(started.mutter.clone());
         }
         let mut props: HashMap<String, OwnedValue> = HashMap::new();

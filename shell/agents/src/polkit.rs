@@ -64,6 +64,12 @@ pub struct Req {
     pub _guard: crate::reload::Busy,
 }
 
+impl Drop for Req {
+    fn drop(&mut self) {
+        self.field.wipe();
+    }
+}
+
 /// для `shot`
 pub fn mock() -> Vec<Req> {
     vec![Req { cookie: "1".into(), message: "Authentication is required to install software".into(), action: "org.freedesktop.packagekit.package-install".into(), user: "user".into(), prompt: String::new(), echo: false, info: String::new(), fails: 1, busy: false, field: Field::default(), shake: None, unlock: None, _guard: crate::reload::Busy::take() }]
@@ -113,6 +119,9 @@ enum Out {
 
 /// один заход PAM через помощника: строки PAM_* туда-сюда до SUCCESS/FAILURE
 fn session(user: &str, cookie: &str, tx: &Sender<Msg>, rx: &mpsc::Receiver<Option<String>>) -> Out {
+    if user.contains(['\n', '\r', '\0']) || cookie.contains(['\n', '\r', '\0']) {
+        return Out::Bad;
+    }
     let (mut w, r): (Box<dyn Write>, Box<dyn std::io::Read>) = if let Ok(s) = std::os::unix::net::UnixStream::connect(SOCKET) {
         let Ok(s2) = s.try_clone() else { return Out::Bad };
         let mut w: Box<dyn Write> = Box::new(s);
@@ -174,7 +183,7 @@ impl Agent {
         }
         let Some(user) = pick(&identities) else { return Err(PkError::Failed("no unix-user identity".into())) };
         let (ptx, prx) = mpsc::channel();
-        REPLY.lock().unwrap().push((cookie.clone(), ptx));
+        REPLY.lock().unwrap_or_else(|e| e.into_inner()).push((cookie.clone(), ptx));
         let (done_tx, done_rx) = async_channel::bounded::<Result<(), PkError>>(1);
         let tx = self.tx.clone();
         let _ = tx.send(Msg::Auth(Ev::Begin { cookie: cookie.clone(), message, action: action_id, user: user.clone() }));
@@ -195,7 +204,7 @@ impl Agent {
                     }
                 }
             }
-            REPLY.lock().unwrap().retain(|(c, _)| *c != cookie);
+            REPLY.lock().unwrap_or_else(|e| e.into_inner()).retain(|(c, _)| *c != cookie);
             let _ = tx.send(Msg::Auth(Ev::End { cookie }));
             let _ = done_tx.send_blocking(res);
         });
@@ -218,9 +227,15 @@ async fn from_polkit(hdr: &zbus::message::Header<'_>, conn: &zbus::Connection) -
 }
 
 /// пароль (или None — отмена) нити запроса
-pub fn reply(cookie: &str, pass: Option<String>) {
-    if let Some((_, s)) = REPLY.lock().unwrap().iter().find(|(c, _)| c == cookie) {
-        let _ = s.send(pass);
+pub fn reply(cookie: &str, mut pass: Option<String>) {
+    let sent = REPLY.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(c, _)| c == cookie).map(|(_, s)| s.clone());
+    if let Some(s) = sent {
+        if let Err(mpsc::SendError(Some(mut p))) = s.send(pass.take()) {
+            yami_px::ui::wipe(&mut p);
+        }
+    }
+    if let Some(mut p) = pass {
+        yami_px::ui::wipe(&mut p);
     }
 }
 
@@ -325,7 +340,7 @@ impl App {
             Ev::Fail { cookie } => {
                 if let Some(r) = self.auth.iter_mut().find(|r| r.cookie == cookie) {
                     r.fails += 1;
-                    r.field.clear();
+                    r.field.wipe();
                     r.info.clear();
                     r.shake = Some(Instant::now());
                 }

@@ -289,10 +289,42 @@ fn open_path(p: &str) {
     let _ = Command::new("xdg-open").arg(p).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map(|mut c| std::thread::spawn(move || c.wait()));
 }
 
+/// поле /proc/self/mounts: пробел, таб, перевод строки и «\» ядро пишет как \040 \011 \012 \134
+fn unoctal(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'\\' && i + 3 < b.len() && (b'0'..=b'3').contains(&b[i + 1]) && b[i + 2..i + 4].iter().all(|c| (b'0'..=b'7').contains(c)) {
+            out.push((b[i + 1] - b'0') * 64 + (b[i + 2] - b'0') * 8 + (b[i + 3] - b'0'));
+            i += 4;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// куда подключено устройство по таблице монтирования ядра
+fn mount_point(dev: &str) -> Option<String> {
+    let want = std::fs::canonicalize(dev).unwrap_or_else(|_| std::path::PathBuf::from(dev));
+    let text = std::fs::read_to_string("/proc/self/mounts").ok()?;
+    text.lines().find_map(|l| {
+        let mut f = l.split(' ');
+        let (src, at) = (f.next()?, f.next()?);
+        let src_p = std::path::PathBuf::from(unoctal(src));
+        (std::fs::canonicalize(&src_p).unwrap_or(src_p) == want).then(|| unoctal(at))
+    })
+}
+
 /// открыть зашифрованный диск и подключить: пароль через stdin udisksctl, не в argv и не на диск.
 /// Ok — куда подключён, Err — почему нет
 pub fn unlock(dev: &str, pass: &str) -> Result<String, String> {
     use std::io::Write;
+    if !dev.starts_with("/dev/") || dev.contains("..") || dev.starts_with("/dev/-") || dev.chars().any(char::is_control) {
+        return Err(crate::tf!("неверное устройство", "invalid device", "dispositivo inválido"));
+    }
     let mut ch = Command::new("udisksctl").args(["unlock", "--no-user-interaction", "-b", dev, "--key-file", "/dev/stdin"]).env("LC_ALL", "C").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|_| crate::i18n::tr("нет udisksctl (пакет udisks2)").to_string())?;
     if let Some(mut i) = ch.stdin.take() {
         let _ = i.write_all(pass.as_bytes());
@@ -303,14 +335,18 @@ pub fn unlock(dev: &str, pass: &str) -> Result<String, String> {
     }
     // «Unlocked /dev/sdb1 as /dev/dm-3.»
     let text = String::from_utf8_lossy(&out.stdout).to_string();
-    let mapped = text.split(" as ").nth(1).map(|s| s.trim().trim_end_matches('.').to_string()).ok_or_else(|| text.clone())?;
+    let mapped = text.split_once(" as ").map(|(_, s)| s.trim().trim_end_matches('.').to_string()).ok_or_else(|| text.clone())?;
     let m = Command::new("udisksctl").args(["mount", "--no-user-interaction", "-b", &mapped]).env("LC_ALL", "C").stdin(Stdio::null()).output().map_err(|e| e.to_string())?;
     if !m.status.success() {
         return Err(String::from_utf8_lossy(&m.stderr).lines().last().unwrap_or("").to_string());
     }
-    // «Mounted /dev/dm-3 at /run/media/user/disk»
+    // «Mounted /dev/dm-3 at /run/media/user/disk» — метка может содержать « at » или точку на конце
     let t = String::from_utf8_lossy(&m.stdout).to_string();
-    Ok(t.split(" at ").nth(1).map(|s| s.trim().trim_end_matches('.').to_string()).unwrap_or_default())
+    let mp = mount_point(&mapped).unwrap_or_else(|| {
+        let x = t.trim().strip_prefix(&format!("Mounted {mapped} at ")).or_else(|| t.split_once(" at ").map(|(_, s)| s.trim())).unwrap_or("");
+        if std::path::Path::new(x).exists() { x.to_string() } else { x.strip_suffix('.').unwrap_or(x).to_string() }
+    });
+    Ok(mp)
 }
 
 impl App {
