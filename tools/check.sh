@@ -15,6 +15,19 @@ step() { printf '\e[1m── %s\e[0m\n' "$1"; }
 bad() { printf '\e[31m✗ %s\e[0m\n' "$1"; fail=1; }
 ok() { printf '\e[32m✓ %s\e[0m\n' "$1"; }
 
+# fast linker when available (mold → lld)
+if [[ -z ${CARGO_ENCODED_RUSTFLAGS:-} ]]; then
+  for _ld in mold lld; do
+    if command -v "ld.$_ld" >/dev/null 2>&1 || command -v "$_ld" >/dev/null 2>&1; then
+      if "${CC:-cc}" "-fuse-ld=$_ld" -Wl,--version -o /dev/null >/dev/null 2>&1; then
+        export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }-C link-arg=-fuse-ld=$_ld"
+        break
+      fi
+    fi
+  done
+fi
+[[ -z ${RUSTC_WRAPPER:-} ]] && command -v sccache >/dev/null 2>&1 && export RUSTC_WRAPPER=sccache
+
 step "build (release, warnings are errors)"
 out="$(cargo build --release --locked --workspace --message-format short --manifest-path "$ROOT/shell/Cargo.toml" 2>&1)"
 if [[ $? -ne 0 ]]; then
@@ -45,32 +58,51 @@ DEV="$ROOT/shell/target/release/yami-dev"
 "$DEV" check-i18n || bad "static i18n"
 # README, CHANGELOG, docs/* and their .ru.md twins: one skeleton, links, anchors
 "$DEV" check-docs && ok "docs: English and Russian in step" || bad "docs EN/RU (yami-dev check-docs)"
+# every language in parallel: --fit checks layout overflow, and --lang en / pt-BR also fail on untranslated text
+langs=(ru en pt-BR es de fr uk pl)
 if [[ -x $BIN ]]; then
-  # every panel drawn offscreen in English: any Russian text left on screen fails
-  "$BIN" shot --defaults --lang en -o "$TMP/en" | grep untranslated
-  [[ ${PIPESTATUS[0]} -eq 0 ]] && ok "shot --lang en: no Russian left" || bad "shot --lang en"
-  "$BIN" shot --defaults --lang ru -o "$TMP/ru" >/dev/null || bad "shot --lang ru (render crashed?)"
+  pids=()
+  for lang in "${langs[@]}"; do
+    "$BIN" shot --defaults --fit --lang "$lang" -o "$TMP/$lang" >"$TMP/fit-$lang.log" 2>&1 &
+    pids+=("$!")
+  done
+  fit=0
+  for i in "${!langs[@]}"; do
+    lang="${langs[$i]}"
+    if ! wait "${pids[$i]}"; then
+      echo "[$lang]"
+      grep -E "layout:|untranslated" "$TMP/fit-$lang.log" | head -10
+      fit=1
+    fi
+  done
+  ((fit)) && bad "yami-shell shot --fit (untranslated text or layout overflow)" || ok "yami-shell shot --fit: all eight languages, every text fits"
+else
+  bad "yami-shell binary missing"
 fi
-# the shell in Brazilian Portuguese: nothing left in Russian or English from the catalogs
-"$BIN" shot --lang pt-BR -o "$TMP/pt" --defaults | grep untranslated
-[[ ${PIPESTATUS[0]} -eq 0 ]] && ok "yami-shell shot --lang pt-BR" || bad "yami-shell shot --lang pt-BR"
-# every language (a missing line shows in English): every text fits its place, nothing cut
-fit=0
-for lang in ru en pt-BR es de fr uk pl; do
-  "$BIN" shot --defaults --fit --lang "$lang" -o "$TMP/$lang" >"$TMP/fit.log" 2>&1 || { grep -E "layout:|untranslated" "$TMP/fit.log" | head -10; fit=1; }
-done
-((fit)) && bad "yami-shell shot --fit (shorten the translation or give the text room)" || ok "yami-shell shot --fit: all eight languages, every text fits"
-# the services' windows (yami-agents): both looks, three languages, nothing left untranslated
+# the services' windows (yami-agents): both looks, all eight languages in parallel
 AG="$ROOT/shell/target/release/yami-agents"
 printf '{"preset":"plain"}\n' >"$TMP/plain.json"
 printf '{"preset":"yami","palette":"ash"}\n' >"$TMP/yami.json"
 ag=0
-for look in plain yami; do
-  for lang in en ru pt-BR es de fr uk pl; do
-    YAMI_STYLE="$TMP/$look.json" "$AG" shot --lang "$lang" -o "$TMP/ag-$look-$lang" >"$TMP/ag.log" 2>&1 || { tail -5 "$TMP/ag.log"; ag=1; }
+if [[ -x $AG ]]; then
+  ag_pids=() ag_tags=()
+  for look in plain yami; do
+    for lang in "${langs[@]}"; do
+      YAMI_STYLE="$TMP/$look.json" "$AG" shot --lang "$lang" -o "$TMP/ag-$look-$lang" >"$TMP/ag-$look-$lang.log" 2>&1 &
+      ag_pids+=("$!")
+      ag_tags+=("$look-$lang")
+    done
   done
-done
-((ag)) && bad "yami-agents shot" || ok "yami-agents shot: plain and yami, every language"
+  for i in "${!ag_pids[@]}"; do
+    if ! wait "${ag_pids[$i]}"; then
+      tail -5 "$TMP/ag-${ag_tags[$i]}.log"
+      ag=1
+    fi
+  done
+  ((ag)) && bad "yami-agents shot" || ok "yami-agents shot: plain and yami, every language"
+else
+  bad "yami-agents binary missing"
+fi
 step "unit tests"
 cargo test --release --locked --workspace --quiet --manifest-path "$ROOT/shell/Cargo.toml" >"$TMP/test.log" 2>&1 && ok "cargo test" || { tail -20 "$TMP/test.log"; bad "cargo test"; }
 # a package manager's build (Nix, distro packages): the updater is off (docs/PACKAGING.md)

@@ -48,18 +48,49 @@ if ((!FORCE && !ONLY_MODULES)) && [[ -n ${HYPRLAND_INSTANCE_SIGNATURE:-} ]] && c
   fi
 fi
 
+# fast linker when available (mold → lld)
+if [[ -z ${CARGO_ENCODED_RUSTFLAGS:-} ]]; then
+  for _ld in mold lld; do
+    if command -v "ld.$_ld" >/dev/null 2>&1 || command -v "$_ld" >/dev/null 2>&1; then
+      if "${CC:-cc}" "-fuse-ld=$_ld" -Wl,--version -o /dev/null >/dev/null 2>&1; then
+        export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }-C link-arg=-fuse-ld=$_ld"
+        break
+      fi
+    fi
+  done
+fi
+[[ -z ${RUSTC_WRAPPER:-} ]] && command -v sccache >/dev/null 2>&1 && export RUSTC_WRAPPER=sccache
+LOCK_ORIG="" LOCK_BAK=""
+restore_lock() {
+  if [[ -n $LOCK_ORIG && -f $LOCK_BAK ]]; then
+    mv -f "$LOCK_BAK" "$LOCK_ORIG" 2>/dev/null || true
+  fi
+  rm -f "$LOCK_BAK"
+}
+trap restore_lock EXIT INT TERM
+build_mod() {
+  local d="$1" patch="patch.\"https://github.com/Trendorin/yami\".yami-px.path=\"$ROOT/shell/px\""
+  if [[ -f $d/Cargo.lock ]]; then
+    LOCK_BAK="$(mktemp)"
+    cp -p "$d/Cargo.lock" "$LOCK_BAK"
+    LOCK_ORIG="$d/Cargo.lock"
+  fi
+  (cd "$d" && cargo build --release --config "$patch")
+  if [[ -n $LOCK_ORIG ]]; then mv -f "$LOCK_BAK" "$LOCK_ORIG"; LOCK_ORIG=""; LOCK_BAK=""; fi
+}
+
 # a copy next to the target, then a rename: a running program keeps its old file, a full disk
 # leaves the old binary in place instead of a cut one
 put() { install -Dm755 "$ROOT/shell/target/release/$1" "$HOME/.local/bin/.$1.new" && mv -f "$HOME/.local/bin/.$1.new" "$HOME/.local/bin/$1"; }
 if ((WITH_MODULES)); then
   for m in yami-files yami-view yami-play yami-shot; do
     [[ -f $MODS/$m/Cargo.toml ]] || { echo "deploy: no $MODS/$m" >&2; exit 1; }
-    (cd "$MODS/$m" && cargo build --release --locked)
+    build_mod "$MODS/$m"
     "$MODS/$m/target/release/$m" install --yes --all
   done
   # the phone: its own .desktop only (the shell starts the service; no systemd unit here)
   if [[ -f $MODS/yami-connect/Cargo.toml ]]; then
-    (cd "$MODS/yami-connect" && cargo build --release --locked)
+    build_mod "$MODS/yami-connect"
     # a running service is started again on the new binary (the shell starts it only when it starts itself)
     was=0
     "$HOME/.local/bin/yami-connect" quit >/dev/null 2>&1 && was=1

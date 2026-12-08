@@ -8,10 +8,30 @@ MODS="${YAMI_MODULES_DIR:-$ROOT/../yami-modules}"
 # shellcheck source=/dev/null
 [[ -f $MODS/env.sh ]] && . "$MODS/env.sh"
 TMP="$(mktemp -d)"
-trap 'rm -rf "$TMP"' EXIT
+LOCK_ORIG=""
+cleanup() {
+  if [[ -n $LOCK_ORIG && -f $TMP/Cargo.lock.bak ]]; then
+    mv -f "$TMP/Cargo.lock.bak" "$LOCK_ORIG" 2>/dev/null || true
+  fi
+  rm -rf "$TMP"
+}
+trap cleanup EXIT INT TERM
 fail=0
 bad() { printf '\e[31m  ✗ %s\e[0m\n' "$1"; fail=1; }
 ok() { printf '\e[32m  ✓ %s\e[0m\n' "$1"; }
+# fast linker when available (mold → lld)
+if [[ -z ${CARGO_ENCODED_RUSTFLAGS:-} ]]; then
+  for _ld in mold lld; do
+    if command -v "ld.$_ld" >/dev/null 2>&1 || command -v "$_ld" >/dev/null 2>&1; then
+      if "${CC:-cc}" "-fuse-ld=$_ld" -Wl,--version -o /dev/null >/dev/null 2>&1; then
+        export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }-C link-arg=-fuse-ld=$_ld"
+        break
+      fi
+    fi
+  done
+fi
+[[ -z ${RUSTC_WRAPPER:-} ]] && command -v sccache >/dev/null 2>&1 && export RUSTC_WRAPPER=sccache
+PX_PATCH="patch.\"https://github.com/Trendorin/yami\".yami-px.path=\"$ROOT/shell/px\""
 DEV="$ROOT/shell/target/release/yami-dev"
 [[ -x $DEV ]] || cargo build --release --locked -p yami-dev --manifest-path "$ROOT/shell/Cargo.toml" || exit 1
 printf '{"preset":"plain"}\n' >"$TMP/plain.json"
@@ -23,7 +43,13 @@ for m in "${list[@]}"; do
   d="$MODS/$m"
   [[ -d $d ]] || { bad "$m: no $d"; continue; }
   printf '\e[1m── %s\e[0m\n' "$m"
-  if out="$(cd "$d" && cargo build --release --message-format short 2>&1)"; then
+  # patch yami-px to the local workspace shell/px while keeping the module's Cargo.lock clean
+  LOCK_ORIG=""
+  if [[ -f $d/Cargo.lock ]]; then
+    cp -p "$d/Cargo.lock" "$TMP/Cargo.lock.bak"
+    LOCK_ORIG="$d/Cargo.lock"
+  fi
+  if out="$(cd "$d" && cargo build --release --config "$PX_PATCH" --message-format short 2>&1)"; then
     if grep -q 'warning:' <<<"$out"; then
       grep 'warning:' <<<"$out" | grep -v 'generated [0-9]* warning' | head
       bad "warnings"
@@ -33,23 +59,41 @@ for m in "${list[@]}"; do
   else
     grep -E '^(error|.*: error)' <<<"$out" | head
     bad "build"
+    if [[ -n $LOCK_ORIG ]]; then mv -f "$TMP/Cargo.lock.bak" "$LOCK_ORIG"; LOCK_ORIG=""; fi
     continue
   fi
-  (cd "$d" && cargo test --release --quiet >"$TMP/test.log" 2>&1) && ok "tests" || { tail -20 "$TMP/test.log"; bad "tests"; }
-  for f in "$d"/*.sh; do [[ -f $f ]] && { bash -n "$f" || bad "syntax: $f"; }; done
+  (cd "$d" && cargo test --release --config "$PX_PATCH" --quiet >"$TMP/test.log" 2>&1) && ok "tests" || { tail -20 "$TMP/test.log"; bad "tests"; }
+  if [[ -n $LOCK_ORIG ]]; then mv -f "$TMP/Cargo.lock.bak" "$LOCK_ORIG"; LOCK_ORIG=""; fi
+  for f in "$d"/*.sh "$d/greet-session"; do
+    [[ -f $f ]] || continue
+    bash -n "$f" || bad "syntax: $f"
+    if command -v shellcheck >/dev/null 2>&1; then
+      shellcheck -S error "$f" || bad "shellcheck: $f"
+    fi
+  done
   "$DEV" check-i18n "$d/src" >/dev/null && ok "i18n" || { "$DEV" check-i18n "$d/src" | head; bad "i18n"; }
   exe="$d/target/release/$m"
   # yami-connect рисует только уведомлениями: снимков у него нет, его вид — вкладка шелла
-  [[ $m == yami-connect ]] || for look in plain yami; do
-    for lang in en ru pt-BR es de fr uk pl; do
-      # --fit: a text cut by an ellipsis or running into another fails too
-      if YAMI_STYLE="$TMP/$look.json" "$exe" shot --fit --lang "$lang" -o "$TMP/$m-$look-$lang" >"$TMP/shot.log" 2>&1; then :; else
-        tail -5 "$TMP/shot.log"
-        bad "shot: $look, $lang"
+  if [[ $m != yami-connect ]]; then
+    langs=(en ru pt-BR es de fr uk pl)
+    s_pids=() s_tags=() s_fail=0
+    for look in plain yami; do
+      for lang in "${langs[@]}"; do
+        YAMI_STYLE="$TMP/$look.json" "$exe" shot --fit --lang "$lang" -o "$TMP/$m-$look-$lang" >"$TMP/shot-$m-$look-$lang.log" 2>&1 &
+        s_pids+=("$!")
+        s_tags+=("$look,$lang")
+      done
+    done
+    for i in "${!s_pids[@]}"; do
+      if ! wait "${s_pids[$i]}"; then
+        tag="${s_tags[$i]}"
+        tail -5 "$TMP/shot-$m-${tag/,/-}.log"
+        bad "shot: ${tag/,/, }"
+        s_fail=1
       fi
     done
-  done
-  [[ $m == yami-connect ]] || ok "renders: plain and yami, every language, every text fits"
+    ((s_fail)) || ok "renders: plain and yami, every language, every text fits"
+  fi
   if [[ $m != yami-greet ]]; then
     h="$TMP/home-$m"
     mkdir -p "$h"
@@ -58,6 +102,13 @@ for m in "${list[@]}"; do
     if "${box[@]}" "$exe" install --yes --all >/dev/null 2>&1 && [[ -x $h/.local/bin/$m ]] && "${box[@]}" "$exe" uninstall --yes >/dev/null 2>&1 && [[ ! -e $h/.local/bin/$m ]]; then ok "install, uninstall"; else bad "install, uninstall"; fi
   fi
 done
+if (($# == 0)) && [[ -f $MODS/yami-niri/yami-niri.sh ]]; then
+  printf '\e[1m── %s\e[0m\n' "yami-niri"
+  bash -n "$MODS/yami-niri/yami-niri.sh" && ok "syntax" || bad "syntax: yami-niri.sh"
+  if command -v shellcheck >/dev/null 2>&1; then
+    shellcheck -S error "$MODS/yami-niri/yami-niri.sh" && ok "shellcheck" || bad "shellcheck: yami-niri.sh"
+  fi
+fi
 echo
 if ((fail)); then
   printf '\e[31mcheck-modules: FAILED\e[0m\n'
