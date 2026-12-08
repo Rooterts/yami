@@ -210,8 +210,12 @@ impl Face {
         if !self.set(l, em) {
             return None;
         }
-        // SAFETY: size заполнен после set_char_size
-        let m = unsafe { &(*(*self.face).size).metrics };
+        // SAFETY: size заполнен после set_char_size; проверяем указатель перед разыменованием
+        let sz = unsafe { (*self.face).size };
+        if sz.is_null() {
+            return None;
+        }
+        let m = unsafe { &(*sz).metrics };
         Some((((m.ascender + 32) >> 6) as i32, ((-m.descender + 32) >> 6) as i32))
     }
 
@@ -228,21 +232,20 @@ impl Face {
             if gi == 0 || (l.load_glyph)(self.face, gi, LOAD_RENDER | LOAD_NO_BITMAP | HINT) != 0 {
                 return None;
             }
-            let s = &*(*self.face).glyph;
+            let sp = (*self.face).glyph;
+            if sp.is_null() {
+                return None;
+            }
+            let s = &*sp;
             let adv = ((s.advance[0] + 32) >> 6) as i32;
             let b = &s.bitmap;
-            let (w, h) = (b.width as i32, b.rows as i32);
-            let mut cov = vec![0u8; (w.max(0) * h.max(0)) as usize];
-            if b.pixel_mode == PIXEL_MODE_GRAY && !b.buffer.is_null() && w > 0 && h > 0 {
-                for y in 0..h {
-                    // pitch может быть отрицательным (строки снизу вверх)
-                    let row = b.buffer.offset(y as isize * b.pitch as isize);
-                    std::ptr::copy_nonoverlapping(row, cov.as_mut_ptr().add((y * w) as usize), w as usize);
+            let (w, h) = (b.width as usize, b.rows as usize);
+            if b.pixel_mode == PIXEL_MODE_GRAY && w > 0 && h > 0 {
+                if let Some(cov) = copy_bitmap(b.buffer, w, h, b.pitch) {
+                    return Some(Glyph { w: w as i32, h: h as i32, left: s.bitmap_left, top: -s.bitmap_top, adv, cov });
                 }
-            } else {
-                return Some(Glyph { w: 0, h: 0, left: 0, top: 0, adv, cov: vec![] });
             }
-            Some(Glyph { w, h, left: s.bitmap_left, top: -s.bitmap_top, adv, cov })
+            Some(Glyph { w: 0, h: 0, left: 0, top: 0, adv, cov: vec![] })
         }
     }
 
@@ -259,7 +262,49 @@ impl Face {
             if gi == 0 || (l.load_glyph)(self.face, gi, LOAD_NO_BITMAP | HINT) != 0 {
                 return None;
             }
-            Some((((*(*self.face).glyph).advance[0] + 32) >> 6) as i32)
+            let sp = (*self.face).glyph;
+            if sp.is_null() {
+                return None;
+            }
+            Some((((*sp).advance[0] + 32) >> 6) as i32)
         }
+    }
+}
+
+/// копия растра FT_Bitmap в плотный буфер сверху вниз; при отрицательном pitch у FreeType
+/// buffer указывает на нижнюю строку (младший адрес), а не на верхнюю
+unsafe fn copy_bitmap(buf: *const u8, w: usize, h: usize, pitch: i32) -> Option<Vec<u8>> {
+    let stride = pitch.unsigned_abs() as usize;
+    if buf.is_null() || w == 0 || h == 0 || stride < w {
+        return None;
+    }
+    let total = w.checked_mul(h)?;
+    let mut cov = vec![0u8; total];
+    for y in 0..h {
+        let src_row = if pitch >= 0 { y } else { h - 1 - y };
+        let row = buf.add(src_row * stride);
+        std::ptr::copy_nonoverlapping(row, cov.as_mut_ptr().add(y * w), w);
+    }
+    Some(cov)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::copy_bitmap;
+
+    #[test]
+    fn copy_bitmap_handles_positive_and_negative_pitch() {
+        // 2×2 с шагом 3 байта (1 байт выравнивания)
+        let raw = [10u8, 20, 99, 30, 40, 88];
+        let top_down = unsafe { copy_bitmap(raw.as_ptr(), 2, 2, 3) }.unwrap();
+        assert_eq!(top_down, vec![10, 20, 30, 40]);
+
+        // отрицательный pitch: в буфере строки лежат снизу вверх от buffer[0]
+        let bottom_up = unsafe { copy_bitmap(raw.as_ptr(), 2, 2, -3) }.unwrap();
+        assert_eq!(bottom_up, vec![30, 40, 10, 20]);
+
+        // шаг меньше ширины или нулевые размеры — безопасно None
+        assert!(unsafe { copy_bitmap(raw.as_ptr(), 4, 2, 3) }.is_none());
+        assert!(unsafe { copy_bitmap(std::ptr::null(), 2, 2, 2) }.is_none());
     }
 }

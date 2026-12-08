@@ -115,11 +115,21 @@ pub fn natural(a: &str, b: &str) -> std::cmp::Ordering {
 /// перенаправила бы наши записи в чужие файлы, а снимок экрана в /tmp иначе читали бы все
 pub fn private_tmp(name: &str) -> std::io::Result<PathBuf> {
     use std::os::unix::fs::DirBuilderExt;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(0);
     let base = xdg("XDG_RUNTIME_DIR").filter(|p| p.is_dir()).unwrap_or_else(std::env::temp_dir);
-    let n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(0);
-    let d = base.join(format!("{name}-{}-{n:08x}", std::process::id()));
-    std::fs::DirBuilder::new().mode(0o700).create(&d)?;
-    Ok(d)
+    let pid = std::process::id();
+    for _ in 0..32 {
+        let n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(0);
+        let s = SEQ.fetch_add(1, Ordering::Relaxed);
+        let d = base.join(format!("{name}-{pid}-{n:08x}-{s}"));
+        match std::fs::DirBuilder::new().mode(0o700).create(&d) {
+            Ok(()) => return Ok(d),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(std::io::Error::from(std::io::ErrorKind::AlreadyExists))
 }
 
 /// всё своё у yami в одной папке, как у других шеллов: ~/.config/yami
@@ -268,15 +278,26 @@ pub fn tidy(dir: &Path, days: u64, max_bytes: u64) {
 
 /// запись через временный файл: читатель никогда не увидит половину
 pub fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(0);
     if std::fs::read_to_string(path).map(|t| t == text).unwrap_or(false) {
         return Ok(());
     }
     if let Some(p) = path.parent() {
         std::fs::create_dir_all(p)?;
     }
-    let tmp = path.with_extension("tmp~");
-    std::fs::write(&tmp, text)?;
-    std::fs::rename(&tmp, path)
+    let name = path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default();
+    let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp = path.with_file_name(format!(".{name}.tmp~{}-{seq}", std::process::id()));
+    if let Err(e) = std::fs::write(&tmp, text) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    if let Err(e) = std::fs::rename(&tmp, path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    Ok(())
 }
 
 /// Разбор JSON-настроек, прощающий ошибки: ключ с негодным значением берётся по умолчанию, а не

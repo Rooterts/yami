@@ -542,6 +542,7 @@ pub fn load_file(p: &Path, size: i32) -> Option<Img> {
     Some(fit(decode(&data, MAX_DECODE)?.to_rgba8(), size))
 }
 
+#[cfg(feature = "svg")]
 pub fn svg(data: &[u8], size: i32) -> Option<Img> {
     use resvg::{tiny_skia, usvg};
     let tree = usvg::Tree::from_data(data, &usvg::Options::default()).ok()?;
@@ -553,6 +554,11 @@ pub fn svg(data: &[u8], size: i32) -> Option<Img> {
     resvg::render(&tree, tiny_skia::Transform::from_row(k, 0.0, 0.0, k, dx, dy), &mut pm.as_mut());
     let px = pm.data().chunks_exact(4).map(|c| (c[3] as u32) << 24 | (c[0] as u32) << 16 | (c[1] as u32) << 8 | c[2] as u32).collect();
     Some(Img { w: size, h: size, px })
+}
+
+#[cfg(not(feature = "svg"))]
+pub fn svg(_data: &[u8], _size: i32) -> Option<Img> {
+    None
 }
 
 /// вписать в квадрат size без сглаживания (пиксели остаются пикселями)

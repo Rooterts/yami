@@ -300,7 +300,7 @@ fn uninstall(spec: &Spec, o: &Opts) -> i32 {
     let data = paths::data_dir();
     let mut files = vec![bin_dir().join(spec.name)];
     files.extend(spec.assets.iter().chain(spec.choices.iter().flat_map(|c| c.assets.iter())).map(|a| data.join(a.path)));
-    files.retain(|f| f.exists());
+    files.retain(|f| f.symlink_metadata().is_ok());
     if files.is_empty() {
         println!("{}: {}", spec.name, tr(&["не установлен", "not installed", "não instalado"]));
         return 0;

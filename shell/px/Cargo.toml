@@ -10,12 +10,15 @@ repository = "https://github.com/Trendorin/yami"
 publish = false
 
 [features]
+# SVG-иконки (resvg): модули без системных значков (yami-greet, yami-play, yami-shot) могут выключить default-features
+default = ["svg"]
+svg = ["dep:resvg"]
 # Tiny5 внутри бинаря (+0.4 МБ): модуль в чужой системе рисует пиксельный вид и без установленного шрифта
 tiny5 = []
 
 [dependencies]
 ab_glyph = "0.2"
-resvg = { version = "0.45", default-features = false }
+resvg = { version = "0.45", default-features = false, optional = true }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 serde = "1"
 serde_json = "1"
