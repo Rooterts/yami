@@ -7,6 +7,7 @@
 
 use crate::app::Msg;
 use std::io::{BufRead, BufReader, Write};
+use std::os::unix::io::AsRawFd;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -50,6 +51,23 @@ struct Askpass {
     stop: Arc<AtomicBool>,
 }
 
+/// обёртка над паролем: затирается на любом выходе из функции (включая ошибки)
+struct Secret(String);
+impl Drop for Secret {
+    fn drop(&mut self) {
+        yami_px::ui::wipe(&mut self.0);
+    }
+}
+
+/// собеседник по сокету — процесс того же пользователя (поверх прав 0700 на папку)
+fn same_user(s: &UnixStream) -> bool {
+    let mut cred = libc::ucred { pid: 0, uid: u32::MAX, gid: 0 };
+    let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+    // SAFETY: getsockopt пишет не больше len байт в cred
+    let r = unsafe { libc::getsockopt(s.as_raw_fd(), libc::SOL_SOCKET, libc::SO_PEERCRED, &mut cred as *mut _ as *mut libc::c_void, &mut len) };
+    r == 0 && cred.uid == unsafe { libc::getuid() }
+}
+
 impl Askpass {
     fn start(password: &str) -> Option<Askpass> {
         let dir = yami_px::paths::private_tmp("yami-askpass").ok()?;
@@ -62,8 +80,12 @@ impl Askpass {
                 if stop.load(Ordering::SeqCst) {
                     break;
                 }
-                let line = pass.lock().map(|p| p.clone()).unwrap_or_default();
-                let _ = (&s).write_all(format!("{line}\n").as_bytes());
+                if !same_user(&s) {
+                    continue;
+                }
+                let mut buf = pass.lock().map(|p| format!("{p}\n")).unwrap_or_default();
+                let _ = (&s).write_all(buf.as_bytes());
+                yami_px::ui::wipe(&mut buf);
             }
         });
         Some(a)
@@ -119,17 +141,18 @@ fn step_of(s: &str) -> Option<(u32, u32, String)> {
 }
 
 /// поставить ровно этот набор модулей (снятые уходят); ход — в Msg::Install
-pub fn start(modules: Vec<String>, lang: String, mut password: String, tx: calloop::channel::Sender<Msg>) {
+pub fn start(modules: Vec<String>, lang: String, password: String, tx: calloop::channel::Sender<Msg>) {
     let send = move |e: Ev| {
         let _ = tx.send(Msg::Install(e));
     };
+    let mut password = Secret(password);
     std::thread::spawn(move || {
         let src = source_dir();
         let script = src.join("install.sh");
         // первая установка шла из папки, которой уже нет (/tmp после перезагрузки): своя копия заново
         if !script.exists() {
             send(Ev::Line("git clone yami".into()));
-            let ok = Command::new("git").args(["clone", "-q", "--filter=blob:none", REPO]).arg(&src).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success());
+            let ok = Command::new("git").env("GIT_TERMINAL_PROMPT", "0").args(["clone", "-q", "--filter=blob:none", REPO]).arg(&src).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success());
             if !ok {
                 return send(Ev::Done(Err(crate::tf!("нет исходников yami и не удалось их скачать: проверь интернет", "the yami sources are gone and could not be downloaded: check the internet", "os fontes do yami sumiram e não foi possível baixá-los: verifique a internet"))));
             }
@@ -153,13 +176,13 @@ pub fn start(modules: Vec<String>, lang: String, mut password: String, tx: callo
         c.current_dir(&src).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
         // живёт до конца установки: нужен и шагам после сборки (экран входа)
         let mut secret = None;
-        if password.is_empty() {
+        if password.0.is_empty() {
             if needs_password() || !has_sudo() {
                 c.arg("--no-sudo");
             }
         } else {
-            let got = Askpass::start(&password);
-            yami_px::ui::wipe(&mut password);
+            let got = Askpass::start(&password.0);
+            yami_px::ui::wipe(&mut password.0);
             let Some(a) = got else { return send(Ev::Done(Err("askpass".into()))) };
             let check = Command::new("sudo").args(["-k", "-A", "true"]).env("SUDO_ASKPASS", a.program()).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
             if !check.is_ok_and(|s| s.success()) {
@@ -173,9 +196,22 @@ pub fn start(modules: Vec<String>, lang: String, mut password: String, tx: callo
             Err(e) => return send(Ev::Done(Err(e.to_string()))),
         };
         let (Some(out), err) = (child.stdout.take(), child.stderr.take()) else { return };
-        if let Some(err) = err {
-            std::thread::spawn(move || for _ in BufReader::new(err).lines() {});
-        }
+        let err_lines: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(vec![]));
+        let err_handle = err.map(|e| {
+            let buf = err_lines.clone();
+            std::thread::spawn(move || {
+                for line in BufReader::new(e).lines().map_while(Result::ok) {
+                    let l = crate::upinstall::strip_ansi(&line).replace('\r', "").trim().to_string();
+                    if !l.is_empty() {
+                        if let Ok(mut v) = buf.lock() {
+                            v.push(l);
+                            let over = v.len().saturating_sub(3);
+                            v.drain(..over);
+                        }
+                    }
+                }
+            })
+        });
         // строки «! …» установщика: почему не вышло, понятными словами
         let mut why: Vec<String> = vec![];
         for line in BufReader::new(out).lines().map_while(Result::ok) {
@@ -192,12 +228,21 @@ pub fn start(modules: Vec<String>, lang: String, mut password: String, tx: callo
             }
         }
         let st = child.wait();
+        if let Some(h) = err_handle {
+            let _ = h.join();
+        }
         drop(secret);
         let log = yami_px::paths::pretty(&yami_px::paths::cache_dir().join("yami/install.log"));
         send(Ev::Done(match st {
             Ok(s) if s.success() => Ok(()),
             Ok(_) => {
-                let text: Vec<String> = why.into_iter().rev().take(2).rev().collect();
+                if why.is_empty() {
+                    if let Ok(mut v) = err_lines.lock() {
+                        why.append(&mut *v);
+                    }
+                }
+                // первые строки «!» — конкретная причина от explain(), а последние — общие итоги run_steps/summary
+                let text: Vec<String> = why.into_iter().take(2).collect();
                 Err(if text.is_empty() { format!("{}: {log}", crate::tf!("подробности", "details", "detalhes")) } else { format!("{} · {log}", text.join(" · ")) })
             }
             Err(e) => Err(e.to_string()),

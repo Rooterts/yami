@@ -53,7 +53,7 @@ NixOS options:
 | `programs.yami.enable` | `false` | niri, NetworkManager, BlueZ, udisks, gvfs, polkit, power profiles, the keyring, the portals, fonts and the shell's commands |
 | `programs.yami.loginScreen.enable` | `true` | greetd starts yami-greet inside niri; off keeps another display manager |
 | `programs.yami.loginScreen.user` | `null` | the user whose shell writes the login screen's look (palette, wallpaper, language, screens, keyboard layouts) |
-| `programs.yami.apps` | `true` | kitty, fastfetch, pavucontrol, btop, video thumbnails, bsdtar |
+| `programs.yami.apps` | `true` | kitty, fastfetch, btop, video thumbnails, bsdtar |
 | `programs.yami.tools` | `true` | night light, text and QR codes from screenshots |
 | `programs.yami.appTheme` | `true` | qt6ct and adw-gtk3 for Qt and GTK apps in the palette |
 

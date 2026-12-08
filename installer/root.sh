@@ -47,6 +47,7 @@ root_begin() {
     if su_true; then
       # the password is right but the root shell did not come up (an unusual sudo setup): every
       # root command asks on its own, the steps run in the foreground so the prompts are seen
+      [[ $SU == sudo && -n ${SUDO_ASKPASS:-} ]] && SU="sudo -A"
       warn "$(t "общий root-сеанс не поднялся — пароль может спрашиваться не раз" "the shared root session did not start: the password may be asked more than once" "a sessão root compartilhada não iniciou: a senha pode ser solicitada mais de uma vez")"
     else
       warn "$(t "без root — ставлю только домашнюю папку" "no root: home directory only" "sem root: apenas a pasta pessoal")"

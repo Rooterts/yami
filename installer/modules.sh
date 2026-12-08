@@ -36,17 +36,38 @@ fetch_list() {
   done
 }
 do_fetch_modules() {
-  local repo
+  local repo repos=() pids=() logs=() i bad=0
   ((PREBUILT)) && { prebuilt_fetch || return 1; }
-  for repo in $(fetch_list); do
+  while IFS= read -r repo; do
+    [[ -n $repo ]] && repos+=("$repo")
+  done < <(fetch_list)
+  # prebuilt: local unpack/copy is instant; git checkouts run in parallel over the network
+  if ((PREBUILT || ${#repos[@]} <= 1)); then
+    for repo in "${repos[@]}"; do
+      echo "$repo"
+      if ((PREBUILT)) && [[ -d $PREBUILT_DIR/modules/$repo ]]; then
+        prebuilt_module "$repo" || return 1
+      else
+        do_fetch_module "$repo" || return 1
+      fi
+    done
+    return 0
+  fi
+  for repo in "${repos[@]}"; do
     echo "$repo"
-    # готовые бинари: файлы модуля — из того же архива; yami-niri собирается из исходников
-    if ((PREBUILT)) && [[ -d $PREBUILT_DIR/modules/$repo ]]; then
-      prebuilt_module "$repo" || return 1
-    else
-      do_fetch_module "$repo" || return 1
-    fi
+    local log="$CACHE/fetch-$repo.log"
+    logs+=("$log")
+    do_fetch_module "$repo" >"$log" 2>&1 &
+    pids+=($!)
   done
+  for i in "${!pids[@]}"; do
+    if ! wait "${pids[$i]}"; then
+      cat "${logs[$i]}" >&2
+      bad=1
+    fi
+    rm -f -- "${logs[$i]}"
+  done
+  return "$bad"
 }
 plan_fetch() {
   if ((PREBUILT)); then
@@ -68,13 +89,20 @@ m_fetch() {
   [[ -n $tag ]] || { echo "modules.lock: no version for $repo" >&2; return 1; }
   dir="${XDG_DATA_HOME:-$HOME/.local/share}/yami/modules/$repo"
   if [[ -d $dir/.git ]]; then
-    git -C "$dir" fetch --quiet --tags origin >&2 || return 1
+    GIT_TERMINAL_PROMPT=0 git -C "$dir" fetch --quiet --tags origin >&2 || {
+      echo "$repo: repository not found or unreachable ($YAMI_MODULES_URL/$repo.git)" >&2
+      return 1
+    }
   else
     # the folder may hold the module's files from the ready binaries (prebuilt_module), not a checkout:
     # the clone goes next to it and takes its place only when it is complete
     mkdir -p "${dir%/*}"
     rm -rf -- "$dir.new"
-    git clone --quiet --filter=blob:none "$YAMI_MODULES_URL/$repo.git" "$dir.new" >&2 || { rm -rf -- "$dir.new"; return 1; }
+    GIT_TERMINAL_PROMPT=0 git clone --quiet --filter=blob:none "$YAMI_MODULES_URL/$repo.git" "$dir.new" >&2 || {
+      rm -rf -- "$dir.new"
+      echo "$repo: repository not found or unreachable ($YAMI_MODULES_URL/$repo.git)" >&2
+      return 1
+    }
     rm -rf -- "$dir" && mv -- "$dir.new" "$dir" || return 1
   fi
   # тег — только по полному имени, а дальше по номерам объектов: голое имя «v3.0.0» подходит и ветке

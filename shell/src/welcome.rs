@@ -174,6 +174,15 @@ impl Welcome {
         self.mods.iter().any(|m| m.have != m.want)
     }
 
+    /// нужен ли root/sudo для выбранного изменения (снятие модулей и установка yami-view идут в домашней папке)
+    pub fn needs_root(&self) -> bool {
+        self.mods.iter().any(|m| match (m.have, m.want, m.id) {
+            (false, true, "files" | "play" | "shot" | "connect" | "login" | "games" | "fork") => true,
+            (true, false, "login") => true,
+            _ => false,
+        })
+    }
+
     fn more_tab(&self) -> Option<&'static Tab> {
         self.more.and_then(|i| self.cur().more.get(i)).and_then(|id| crate::settings::find(id))
     }
@@ -508,7 +517,6 @@ impl App {
         if w.finished {
             return;
         }
-        w.inst.pass = false;
         self.welcome_save();
         self.st.welcome_parked = Some(w);
         self.toast_note(&crate::tf!("первая настройка ждёт", "the first-run setup is waiting", "a configuração inicial está esperando"), &crate::tf!("вернуться: кнопка настроек на баре, откроется этот же шаг", "to go back: the settings button on the bar opens this same step", "para voltar: o botão de configurações na barra abre este mesmo passo"));
@@ -619,7 +627,7 @@ impl App {
         if w.inst.running || !w.changed() {
             return;
         }
-        if w.inst.pass && w.pass.text.is_empty() {
+        if w.inst.pass && w.needs_root() && w.pass.text.is_empty() {
             self.st.field_focus = Some("w_pass");
             return;
         }
@@ -644,7 +652,19 @@ impl App {
     pub fn on_install(&mut self, e: Ev) {
         // мастер, закрытый на время установки, ждёт в welcome_parked: её ход доходит и туда
         let parked = self.st.welcome.is_none();
-        let Some(w) = (if parked { self.st.welcome_parked.as_mut() } else { self.st.welcome.as_mut() }) else { return };
+        let Some(w) = (if parked { self.st.welcome_parked.as_mut() } else { self.st.welcome.as_mut() }) else {
+            // мастер успели закрыть насовсем, пока шла сборка: всё равно обновить состояние модулей
+            if let Ev::Done(r) = e {
+                self.st.mods_here = Here::probe();
+                self.phone_start();
+                let msg = match r {
+                    Ok(()) => crate::tf!("модули на месте", "modules are ready", "módulos prontos"),
+                    Err(err) => err,
+                };
+                self.toast_note(&crate::tf!("установка модулей", "module install", "instalação de módulos"), &msg);
+            }
+            return;
+        };
         match e {
             Ev::Step(k, n, t) => w.inst.step = Some((k, n, t)),
             Ev::Line(s) => {
@@ -664,8 +684,18 @@ impl App {
                 w.inst.running = false;
                 w.inst.done = r.is_ok();
                 w.inst.failed = r.err();
+                let cur_id = w.cur().id;
                 probe_mods(&mut w.mods);
-                self.st.mods_here = Here::probe();
+                let here = Here::probe();
+                let steam = has_steam();
+                let linkable = crate::compcfg::linkable();
+                // пересобрать шаги мастера: например, после установки yami-greet появляется шаг «экран входа»
+                w.steps = (0..ALL.len()).filter(|&i| here.shows(ALL[i].id) && (ALL[i].id != "games" || steam) && (ALL[i].id != "niri" || linkable)).collect();
+                if let Some(pos) = w.steps.iter().position(|&i| ALL[i].id == cur_id) {
+                    w.step = pos;
+                    w.seen = w.seen.max(pos);
+                }
+                self.st.mods_here = here;
                 self.phone_start();
             }
         }
@@ -692,7 +722,7 @@ pub fn mock(st: &mut State, arg: &str) {
     let mut mods = modules();
     for m in mods.iter_mut() {
         m.have = matches!(m.id, "files" | "shot" | "play");
-        m.want = m.have || m.id == "view";
+        m.want = m.have || m.id == "view" || (state == "pass" && m.id == "connect");
     }
     // одна программа поставится, одна уйдёт
     if let Some(m) = mods.iter_mut().find(|m| m.id == "play") {

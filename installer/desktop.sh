@@ -53,7 +53,7 @@ do_fonts() {
     rm -f -- "$mono"
     echo "Monocraft skipped (--no-monocraft): the terminal uses Terminess; --monocraft brings it back"
   elif [[ ! -s $mono ]]; then
-    curl -fsSL --proto '=https' --retry 2 -o "$CACHE/monocraft.ttc" "$MONOCRAFT_URL" &&
+    curl -fsSL --proto '=https' --proto-redir '=https' --retry 2 -o "$CACHE/monocraft.ttc" "$MONOCRAFT_URL" &&
       echo "$MONOCRAFT_SHA256  $CACHE/monocraft.ttc" | sha256sum -c --quiet - &&
       install -m644 "$CACHE/monocraft.ttc" "$mono" ||
       echo "Monocraft download failed or did not match its checksum, kitty falls back to Terminess"
@@ -75,11 +75,17 @@ do_fonts() {
 # result, and a config it rejects is put back as it was (niricfg.rs)
 do_niri_config() {
   local how=(); ((UPDATE || REPAIR)) && how=(--unless-off)
+  # ~/.local/bin в PATH пользовательских служб systemd (порталы, D-Bus-активация) — под любым композитором
+  if ((SYSTEMD)); then
+    mkdir -p "$CFG/environment.d"
+    printf '# YAMI: the shell lives in ~/.local/bin\nPATH=${HOME}/.local/bin:${PATH}\n' >"$CFG/environment.d/60-yami-path.conf"
+  fi
   # Hyprland: the same, one line at the top of hyprland.lua (hyprcfg.rs); Hyprland finds ~/.local/bin itself
   # (yami.lua puts it into its PATH)
   if [[ $WM == hyprland ]]; then
-    "$BIN/yami-shell" hypr connect "${how[@]}"
-    return
+    "$BIN/yami-shell" hypr connect "${how[@]}" || return 1
+    ((SYSTEMD)) && systemctl --user daemon-reload 2>/dev/null
+    return 0
   fi
   "$BIN/yami-shell" niri connect "${how[@]}" || return 1
   # niri spawns `yami-shell` by name: make ~/.local/bin visible to the systemd session.
@@ -87,8 +93,7 @@ do_niri_config() {
   # Arch has no ~/.local/bin, fish on CachyOS adds it), so niri.service puts it back right before niri
   # starts; the manager's environment changed in ExecStartPre is what ExecStart gets
   if ((SYSTEMD)); then
-    mkdir -p "$CFG/environment.d" "$CFG/systemd/user/niri.service.d"
-    printf '# YAMI: the shell lives in ~/.local/bin\nPATH=${HOME}/.local/bin:${PATH}\n' >"$CFG/environment.d/60-yami-path.conf"
+    mkdir -p "$CFG/systemd/user/niri.service.d"
     printf '%s\n' "# yami: ~/.local/bin in niri's PATH even when niri-session imported a PATH without it" "[Service]" \
       "ExecStartPre=/bin/sh -c 'case \":\$PATH:\" in *\":\$HOME/.local/bin:\"*) ;; *) systemctl --user set-environment PATH=\"\$HOME/.local/bin:\$PATH\";; esac'" \
       >"$CFG/systemd/user/niri.service.d/60-yami-path.conf"
@@ -123,8 +128,12 @@ do_dotfiles() {
   # a weak or virtual machine (old laptop, VM, no GPU acceleration) starts in lite mode: no blur,
   # no animations; settings → look turns it off. A file that already says `lite` is left alone
   "$BIN/yami-shell" config lite-auto
-  # yami's part of niri (keys, window rules, its look), before the first login; the shell keeps it current
-  "$BIN/yami-shell" niri write || return 1
+  # yami's part of niri or Hyprland (keys, window rules, its look), before the first login; the shell keeps it current
+  if [[ $WM == hyprland ]]; then
+    "$BIN/yami-shell" hypr write || return 1
+  else
+    "$BIN/yami-shell" niri write || return 1
+  fi
 }
 
 # the first Qt/GTK setup, only for the ones chosen to restyle
@@ -135,7 +144,11 @@ do_refresh() {
   # an older settings file (appThemes) gets themeApps; a --restyle flag lands here too
   restyle_json || return 1
   "$BIN/yami-shell" recolor || return 1
-  "$BIN/yami-shell" niri write || return 1
+  if [[ $WM == hyprland ]]; then
+    "$BIN/yami-shell" hypr write || return 1
+  else
+    "$BIN/yami-shell" niri write || return 1
+  fi
 }
 
 # the install counter: one GET of a one-line file at a fixed address, once per machine, only after a
@@ -148,7 +161,7 @@ do_count() {
   count_wanted || return 99
   local mark="$STATE/counted"
   mkdir -p "$STATE"
-  ( curl -fsSL --proto '=https' -A yami --connect-timeout 4 --max-time 8 -o /dev/null "$COUNT_URL" && : >"$mark" ) >/dev/null 2>&1 &
+  ( curl -fsSL --proto '=https' --proto-redir '=https' -A yami --connect-timeout 4 --max-time 8 -o /dev/null "$COUNT_URL" && : >"$mark" ) >/dev/null 2>&1 &
   return 0
 }
 # what is installed and from where: `yami update` compares against it

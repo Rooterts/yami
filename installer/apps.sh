@@ -42,7 +42,7 @@ do_play() { app_desktop yami-play; }
 # yami-connect ставит свои файлы сам (.desktop внутри бинаря); шелл запускает службу при входе
 do_connect() {
   [[ -x $BIN/yami-connect ]] || return 99
-  "$BIN/yami-connect" install --yes >/dev/null 2>&1
+  "$BIN/yami-connect" install --yes
 }
 drop_connect() {
   [[ -x $BIN/yami-connect ]] && "$BIN/yami-connect" quit >/dev/null 2>&1
@@ -79,10 +79,12 @@ mime_forget() {
 # its start, so a change restarts it
 portal_sync() {
   # niri's file, and Hyprland's and sway's when they are installed (agents.rs write_portals)
-  local pc="$CFG/xdg-desktop-portal/niri-portals.conf" before=""
+  local pf before=""
   before="$(cat "$CFG"/xdg-desktop-portal/{niri,hyprland,sway}-portals.conf 2>/dev/null)"
   if [[ ! -x $BIN/yami-files && ! -x $BIN/yami-agents ]]; then
-    head -1 "$pc" 2>/dev/null | grep -q '^# yami:' && rm -f -- "$pc"
+    for pf in "$CFG"/xdg-desktop-portal/{niri,hyprland,sway}-portals.conf; do
+      head -1 "$pf" 2>/dev/null | grep -q '^# yami:' && rm -f -- "$pf"
+    done
   else
     "$BIN/yami-shell" config portals
   fi
@@ -100,7 +102,8 @@ do_agents() {
   install -Dm644 "$src/config/yami-agents.portal" "$data/xdg-desktop-portal/portals/yami-agents.portal" || return 1
   mkdir -p "$data/dbus-1/services"
   sed "s|@BIN@|$BIN/yami-agents|" "$src/config/org.freedesktop.impl.portal.desktop.yamiagents.service" \
-    >"$data/dbus-1/services/org.freedesktop.impl.portal.desktop.yamiagents.service"
+    >"$data/dbus-1/services/.org.freedesktop.impl.portal.desktop.yamiagents.service.new" &&
+    mv -f -- "$data/dbus-1/services/.org.freedesktop.impl.portal.desktop.yamiagents.service.new" "$data/dbus-1/services/org.freedesktop.impl.portal.desktop.yamiagents.service"
   # работающая служба переходит на новый бинарь, как только свободна, остановленная запускается
   ((RUNNING_WM)) && "$BIN/yami-agents" --reload </dev/null >/dev/null 2>&1
   portal_sync
@@ -114,10 +117,12 @@ do_files() {
   install -Dm644 "$src/config/yami.portal" "$data/xdg-desktop-portal/portals/yami.portal"
   mkdir -p "$data/dbus-1/services"
   sed "s|@BIN@|$BIN/yami-files|" "$src/config/org.freedesktop.impl.portal.desktop.yami.service" \
-    >"$data/dbus-1/services/org.freedesktop.impl.portal.desktop.yami.service"
+    >"$data/dbus-1/services/.org.freedesktop.impl.portal.desktop.yami.service.new" &&
+    mv -f -- "$data/dbus-1/services/.org.freedesktop.impl.portal.desktop.yami.service.new" "$data/dbus-1/services/org.freedesktop.impl.portal.desktop.yami.service"
   # «показать в папке» из браузеров и прочих: org.freedesktop.FileManager1
   sed "s|@BIN@|$BIN/yami-files|" "$src/config/org.freedesktop.FileManager1.service" \
-    >"$data/dbus-1/services/org.freedesktop.FileManager1.service"
+    >"$data/dbus-1/services/.org.freedesktop.FileManager1.service.new" &&
+    mv -f -- "$data/dbus-1/services/.org.freedesktop.FileManager1.service.new" "$data/dbus-1/services/org.freedesktop.FileManager1.service"
   # Firefox and its forks pick the portal dialog only with this pref
   # profiles from profiles.ini too (they may live outside the browser folder)
   local prof

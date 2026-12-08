@@ -587,7 +587,7 @@ fn install_row(ui: &mut Ui, st: &State, w: &Welcome, b: R, mut y: i32, half: i32
         return;
     }
     let go = if inst.failed.is_some() { "ещё раз" } else { "применить" };
-    if inst.pass {
+    if inst.pass && w.needs_root() {
         let f = st.field_focus == Some("w_pass");
         ui.field(R::new(b.x, y, half, 30), &w.pass, if inst.wrong { "неверный пароль, ещё раз" } else { "пароль sudo — для пакетов" }, f, true, Act::SField("w_pass"));
         ui.button(R::new(b.x + half + 20, y, half, 30), go, "down", Tone::Primary, false, !w.pass.text.is_empty(), Act::WInstall);
@@ -595,7 +595,7 @@ fn install_row(ui: &mut Ui, st: &State, w: &Welcome, b: R, mut y: i32, half: i32
         ui.wrap(PX, R::new(b.x, y, b.w, 40), "пароль уходит только sudo и нигде не сохраняется", t.text_faint, 2);
     } else {
         ui.button(R::new(b.x, y, half, 30), go, "down", Tone::Primary, false, true, Act::WInstall);
-        if !inst.sudo {
+        if !inst.sudo && w.needs_root() {
             ui.wrap(PX, R::new(b.x + half + 20, y, half, 40), "sudo нет: пакеты потом одной командой — yami update need", t.text_faint, 2);
         }
     }

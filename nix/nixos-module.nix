@@ -65,7 +65,7 @@ in
     apps = lib.mkOption {
       type = lib.types.bool;
       default = true;
-      description = "kitty, fastfetch, pavucontrol, btop, video thumbnails and bsdtar, as install.sh puts them.";
+      description = "kitty, fastfetch, btop, video thumbnails and bsdtar, as install.sh puts them.";
     };
 
     tools = lib.mkOption {

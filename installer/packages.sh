@@ -20,7 +20,7 @@ case "$FAM" in
       cliphist wl-clipboard grim brightnessctl playerctl git openssh noto-fonts noto-fonts-cjk noto-fonts-emoji
       power-profiles-daemon libxkbcommon pam fontconfig curl)
     P_build=(rust gcc pkgconf libxkbcommon pam)
-    P_apps=(kitty fastfetch pavucontrol btop wlsunset)
+    P_apps=(kitty fastfetch btop wlsunset)
     P_drives=(udisks2 gvfs gvfs-mtp gvfs-gphoto2 gvfs-afc gvfs-smb)
     P_files=(ffmpegthumbnailer libarchive)
     P_play=(mpv)
@@ -37,7 +37,7 @@ case "$FAM" in
       cliphist wl-clipboard grim brightnessctl playerctl git openssh-clients google-noto-sans-fonts google-noto-sans-cjk-fonts
       google-noto-color-emoji-fonts tuned-ppd libxkbcommon pam fontconfig curl)
     P_build=(rust cargo gcc pkgconf-pkg-config libxkbcommon-devel pam-devel)
-    P_apps=(kitty fastfetch pavucontrol btop wlsunset)
+    P_apps=(kitty fastfetch btop wlsunset)
     P_drives=(udisks2 gvfs gvfs-mtp gvfs-gphoto2 gvfs-afc gvfs-smb gvfs-fuse)
     P_files=(ffmpegthumbnailer bsdtar)
     P_play=(mpv-libs)
@@ -55,7 +55,7 @@ case "$FAM" in
       cliphist wl-clipboard grim brightnessctl playerctl git openssh-client fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji
       power-profiles-daemon libxkbcommon0 libpam0g fontconfig curl)
     P_build=(cargo rustc gcc pkg-config libxkbcommon-dev libpam0g-dev)
-    P_apps=(kitty fastfetch pavucontrol btop wlsunset)
+    P_apps=(kitty fastfetch btop wlsunset)
     P_drives=(udisks2 gvfs gvfs-backends gvfs-fuse)
     P_files=(ffmpegthumbnailer libarchive-tools)
     P_play=(libmpv2)
@@ -72,7 +72,7 @@ case "$FAM" in
       cliphist wl-clipboard grim brightnessctl playerctl git openssh-clients google-noto-sans-fonts google-noto-sans-cjk-fonts
       noto-coloremoji-fonts power-profiles-daemon libxkbcommon0 pam fontconfig curl)
     P_build=(rust cargo gcc pkgconf libxkbcommon-devel pam-devel)
-    P_apps=(kitty fastfetch pavucontrol btop wlsunset)
+    P_apps=(kitty fastfetch btop wlsunset)
     P_drives=(udisks2 gvfs gvfs-backends gvfs-backend-afc gvfs-fuse)
     P_files=(ffmpegthumbnailer bsdtar)
     P_play=(libmpv2)
@@ -89,7 +89,7 @@ case "$FAM" in
       cliphist wl-clipboard grim brightnessctl playerctl git openssh noto-fonts-ttf noto-fonts-cjk noto-fonts-emoji
       power-profiles-daemon libxkbcommon pam fontconfig curl)
     P_build=(rust cargo gcc pkg-config libxkbcommon-devel pam-devel)
-    P_apps=(kitty fastfetch pavucontrol btop wlsunset)
+    P_apps=(kitty fastfetch btop wlsunset)
     P_drives=(udisks2 gvfs gvfs-mtp gvfs-gphoto2 gvfs-afc gvfs-smb)
     P_files=(ffmpegthumbnailer bsdtar)
     P_play=(mpv)
@@ -106,7 +106,7 @@ case "$FAM" in
       cliphist wl-clipboard grim brightnessctl playerctl git openssh-keygen font-noto font-noto-cjk font-noto-emoji
       power-profiles-daemon libxkbcommon linux-pam fontconfig curl)
     P_build=(rust cargo gcc musl-dev pkgconf libxkbcommon-dev linux-pam-dev)
-    P_apps=(kitty fastfetch pavucontrol btop wlsunset)
+    P_apps=(kitty fastfetch btop wlsunset)
     P_drives=(udisks2 gvfs gvfs-mtp gvfs-gphoto2 gvfs-afc gvfs-smb gvfs-fuse)
     P_files=(ffmpegthumbnailer libarchive-tools)
     P_play=(mpv-libs)
@@ -124,7 +124,7 @@ case "$FAM" in
       app-misc/brightnessctl media-sound/playerctl dev-vcs/git net-misc/openssh media-fonts/noto media-fonts/noto-cjk media-fonts/noto-emoji
       sys-power/power-profiles-daemon x11-libs/libxkbcommon sys-libs/pam net-misc/curl)
     P_build=(virtual/rust virtual/pkgconfig)
-    P_apps=(x11-terms/kitty app-misc/fastfetch media-sound/pavucontrol sys-process/btop gui-apps/wlsunset)
+    P_apps=(x11-terms/kitty app-misc/fastfetch sys-process/btop gui-apps/wlsunset)
     P_drives=(sys-fs/udisks gnome-base/gvfs)
     P_files=(media-video/ffmpegthumbnailer app-arch/libarchive)
     P_play=(media-video/mpv)
@@ -280,6 +280,13 @@ pkg_avail() {
 }
 do_need_pkgs() {
   local f="$STATE/packages-needed" want=() need=() p
+  if [[ $WM == niri ]] && wants core; then
+    for p in "${P_niri[@]}"; do
+      [[ $p == niri ]] && niri_ok && continue
+      [[ $p == xwayland-satellite ]] && command -v xwayland-satellite >/dev/null 2>&1 && continue
+      want+=("$p")
+    done
+  fi
   wants core && want+=("${P_base[@]}")
   # the terminal and the everyday tools came with the first install; an update does not bring them back
   wants core && ((!UPDATE)) && want+=("${P_apps[@]}")

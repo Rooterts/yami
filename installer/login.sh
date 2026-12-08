@@ -33,7 +33,8 @@ login_after() {
 greet_stale() {
   [[ -d /usr/share/sddm/themes/yami ]] && return 0
   [[ -x /usr/local/bin/yami-greet ]] || return 1
-  ! cmp -s "$CACHE/target/release/yami-greet" /usr/local/bin/yami-greet || ! cmp -s "$(m_src yami-greet)/greet-session" /usr/local/lib/yami/greet-session
+  { [[ -x $CACHE/target/release/yami-greet ]] && ! cmp -s "$CACHE/target/release/yami-greet" /usr/local/bin/yami-greet; } ||
+    ! cmp -s "$(m_src yami-greet)/greet-session" /usr/local/lib/yami/greet-session
 }
 
 # the root half before the build (greetd, folders, greet-session, fonts, cursor); yami-greet itself is
@@ -47,9 +48,21 @@ do_greet() {
   fi
   $SU "$(greet_script)" --system "$(id -un)" || return 1
 }
+greet_mark_installed() {
+  [[ -f $CACHE/built-yami-greet ]] || return 0
+  local rev
+  rev="$(cat "$CACHE/built-yami-greet")"
+  mkdir -p "$STATE/built"
+  if [[ $rev == - ]]; then rm -f "$STATE/built/yami-greet"; else printf '%s\n' "$rev" >"$STATE/built/yami-greet"; fi
+  rm -f "$CACHE/built-yami-greet"
+}
 # after the build: the binary, root-owned in /usr/local/bin (the root shell is closed by then: the
 # password is asked once more), and the shell's look for it
 greet_bin() {
+  if [[ ! -x $CACHE/target/release/yami-greet && -x /usr/local/bin/yami-greet && ! -f $CACHE/built-yami-greet ]]; then
+    "$BIN/yami-shell" login sync >/dev/null 2>&1 || true
+    return 0
+  fi
   [[ -x $CACHE/target/release/yami-greet ]] || return 1
   # the pixel cursor on the login screen too: niri there reads /usr/share/icons only; the shell draws
   # it, so it comes after the build
@@ -59,6 +72,7 @@ greet_bin() {
   if "$BIN/yami-shell" recolor --cursor-to "$CACHE/yami-cursor" "${acc[@]}"; then cur=(--cursor "$CACHE/yami-cursor"); fi
   $SU "$(greet_script)" --system "$(id -un)" --bin "$CACHE/target/release/yami-greet" "${cur[@]}" --bin-only || return 1
   rm -rf -- "$CACHE/yami-cursor"
+  greet_mark_installed
   "$BIN/yami-shell" login sync >/dev/null 2>&1 || true
 }
 
@@ -80,6 +94,7 @@ login_offer() {
     printf '\n  %s%s%s\n  %s %s[%s]%s ' "$T" "$msg" "$R" "$(t "поставить сейчас?" "install it now?" "instalar agora?")" "$F" "$(t "enter — да, n — потом" "enter yes, n later" "enter sim, n depois")" "$R"
     read -r a || a=n
     if [[ ! $a =~ ^[nNнН] ]] && "$(greet_script)" --yes; then
+      greet_mark_installed
       sed -i '/^login /d' "$f"
       grep -q '^pkgs ' "$f" || rm -f "$f"
     else
@@ -98,14 +113,14 @@ uninstall_login() {
   [[ -r $STATE/login-dm ]] && dm="$(head -n1 "$STATE/login-dm")"
   [[ $dm =~ ^[A-Za-z0-9_.@-]+$ ]] || dm=""
   # the manager comes back only while greetd is still the one: another chosen since then stays
-  now="$(basename "$(readlink /etc/systemd/system/display-manager.service 2>/dev/null)" .service)"
+  now="$(basename "$(readlink /etc/systemd/system/display-manager.service 2>/dev/null || true)" .service 2>/dev/null || true)"
   if [[ -n $dm && $now != greetd ]]; then
     dm=""
     rm -f "$STATE/login-dm"
   fi
   for f in /usr/local/bin/yami-greet /usr/local/lib/yami/greet-session /usr/local/share/yami-greet /var/lib/yami-greet /usr/share/icons/yami-cursor \
     /usr/share/sddm/themes/yami /etc/sddm.conf.d/zz-yami.conf /etc/sddm.conf.d/10-yami.conf; do
-    [[ -e $f ]] && files+=("$f")
+    [[ -e $f || -L $f ]] && files+=("$f")
   done
   local ours=0
   grep -qs '^# yami:' /etc/greetd/config.toml && ours=1
@@ -113,7 +128,7 @@ uninstall_login() {
   local cmd="rm -rf ${files[*]}"
   # OpenRC, runit: greetd off and the managers it replaced back on (install-system.sh wrote them down)
   ((SYSTEMD)) || cmd="$(greet_script) --uninit; $cmd"
-  ((ours)) && cmd+="; mv -f /etc/greetd/config.toml.yami-orig /etc/greetd/config.toml"
+  ((ours)) && [[ -f /etc/greetd/config.toml.yami-orig ]] && cmd+="; mv -f /etc/greetd/config.toml.yami-orig /etc/greetd/config.toml"
   [[ -n $dm ]] && cmd+="; systemctl enable -f $dm.service"
   if ((EUID != 0)) && { ((!SUDO)) || [[ -z $SU ]] || ! root_start; }; then
     warn "$(t "экран входа не убран, нужен root:" "the login screen is not removed, root is needed:" "a tela de login não foi removida; root é necessário:") sudo sh -c '$cmd'"
@@ -128,7 +143,9 @@ uninstall_login() {
     if [[ -f /etc/greetd/config.toml.yami-orig ]]; then
       $SU mv -f /etc/greetd/config.toml.yami-orig /etc/greetd/config.toml
     else
-      printf '%s\n' "[terminal]" "vt = 1" "" "[default_session]" 'command = "agreety --cmd /bin/sh"' "user = \"$(awk -F'"' '/^user/ { print $2; exit }' /etc/greetd/config.toml)\"" | $SU tee /etc/greetd/config.toml.new >/dev/null &&
+      local guser
+      guser="$(awk -F'"' '/^user/ { print $2; exit }' /etc/greetd/config.toml)"
+      printf '%s\n' "[terminal]" "vt = 1" "" "[default_session]" 'command = "agreety --cmd /bin/sh"' "user = \"${guser:-greeter}\"" | $SU tee /etc/greetd/config.toml.new >/dev/null &&
         $SU mv -f /etc/greetd/config.toml.new /etc/greetd/config.toml
     fi
   fi

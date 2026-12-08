@@ -102,6 +102,7 @@ MONOCRAFT_SHA256="67f88ff9e7c6560f6cf60fb062fd353a72f62dc2654462950c65b63ed53d97
 [[ -d $HOME/.cargo/bin ]] && export PATH="$HOME/.cargo/bin:$PATH"
 
 # ── flags ───────────────────────────────────────────────────────────────────
+need_arg() { (($2 >= 2)) || { echo "$1: missing value (see --help)" >&2; exit 2; }; }
 FROM_SOURCE=0 PREBUILT_FROM="" YES=0 SUDO=1 SHELL_ONLY=0 FULL=0 APPLY=0 REPAIR=0 APPLY_LIST="" RESTYLE="" COMP_FLAGS=() PALETTE="" LOOK_OPT="" THEME_OPT="" LANG_OPT="" FONT_OPT="" FETCH_OPT="" ANIM=1 DRY=0 UNINSTALL=0 UPDATE=0 COUNT=1 KEEP_BUILD=0 MONO="" PRINT_PKGS=0
 while (($#)); do
   case "$1" in
@@ -109,20 +110,20 @@ while (($#)); do
     --no-sudo) SUDO=0 ;;
     --shell-only) SHELL_ONLY=1 ;;
     --full) FULL=1 ;;
-    --apply) APPLY=1 APPLY_LIST="${2:-}" YES=1 ANIM=0; shift ;;
-    --restyle) RESTYLE="${2:-}"; shift ;;
+    --apply) need_arg "$1" $#; APPLY=1 APPLY_LIST="$2" YES=1 ANIM=0; shift ;;
+    --restyle) need_arg "$1" $#; RESTYLE="$2"; shift ;;
     --no-restyle) RESTYLE=none ;;
-    --font) FONT_OPT="${2:-}"; shift ;;
-    --fetch) FETCH_OPT="${2:-}"; shift ;;
-    --palette) PALETTE="${2:-}"; shift ;;
-    --look) LOOK_OPT="${2:-}"; shift ;;
-    --theme) THEME_OPT="${2:-}"; shift ;;
-    --lang) LANG_OPT="${2:-}"; shift ;;
+    --font) need_arg "$1" $#; FONT_OPT="$2"; shift ;;
+    --fetch) need_arg "$1" $#; FETCH_OPT="$2"; shift ;;
+    --palette) need_arg "$1" $#; PALETTE="$2"; shift ;;
+    --look) need_arg "$1" $#; LOOK_OPT="$2"; shift ;;
+    --theme) need_arg "$1" $#; THEME_OPT="$2"; shift ;;
+    --lang) need_arg "$1" $#; LANG_OPT="$2"; shift ;;
     --no-anim) ANIM=0 ;;
     --dry-run) DRY=1 ;;
     --print-packages) PRINT_PKGS=1 ;;
     --from-source | --main) FROM_SOURCE=1 ;;
-    --prebuilt) PREBUILT_FROM="${2:-}"; shift ;;
+    --prebuilt) need_arg "$1" $#; PREBUILT_FROM="$2"; shift ;;
     --no-count) COUNT=0 ;;
     --keep-build) KEEP_BUILD=1 ;;
     --no-monocraft) MONO=0 ;;

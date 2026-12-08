@@ -16,7 +16,6 @@ pkgs: {
   apps = with pkgs; [
     kitty
     fastfetch
-    pavucontrol
     btop
     ffmpegthumbnailer
     libarchive # bsdtar

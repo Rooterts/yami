@@ -53,7 +53,7 @@
 | `programs.yami.enable` | `false` | niri, NetworkManager, BlueZ, udisks, gvfs, polkit, профили питания, связка ключей, порталы, шрифты и команды шелла |
 | `programs.yami.loginScreen.enable` | `true` | greetd запускает yami-greet внутри niri; выключенный оставляет другой менеджер входа |
 | `programs.yami.loginScreen.user` | `null` | пользователь, чей шелл пишет вид экрана входа (палитра, обои, язык, экраны, раскладки) |
-| `programs.yami.apps` | `true` | kitty, fastfetch, pavucontrol, btop, миниатюры видео, bsdtar |
+| `programs.yami.apps` | `true` | kitty, fastfetch, btop, миниатюры видео, bsdtar |
 | `programs.yami.tools` | `true` | ночной свет, текст и QR-коды со скриншотов |
 | `programs.yami.appTheme` | `true` | qt6ct и adw-gtk3 для программ Qt и GTK в палитре |
 

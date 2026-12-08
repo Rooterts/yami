@@ -78,7 +78,14 @@ note() { printf "    %s%s%s\n" "$F" "$*" "$R"; }
 warn() { printf "  %s!%s %s%s%s\n" "$WARN" "$R" "$T" "$*" "$R"; }
 nap() { ((ANIM)) && sleep "$1"; return 0; }
 
-cleanup() { printf '\e[?25h%s' "$R"; }
+cleanup() {
+  if [[ -f ${CACHE:-}/step-tail.pid ]]; then
+    kill "$(cat "$CACHE/step-tail.pid" 2>/dev/null)" 2>/dev/null
+    rm -f -- "$CACHE/step-tail.pid"
+  fi
+  declare -F root_stop >/dev/null && root_stop 2>/dev/null
+  printf '\e[?25h%s' "$R"
+}
 ui_traps() {
   trap cleanup EXIT
   trap 'cleanup; echo; exit 130' INT
@@ -288,6 +295,14 @@ explain() {
     *"could not download"*) t "готовые бинари не скачались: проверь интернет или собери из исходников (./install.sh --from-source)" "the ready binaries could not be downloaded: check the internet or build from source (./install.sh --from-source)" "os binários prontos não puderam ser baixados: verifique a internet ou compile (./install.sh --from-source)" ;;
     *"No space left on device"*) t "кончилось место на диске: освободи несколько гигабайт и запусти снова" "the disk is full: free a few gigabytes and run again" "o disco está cheio: libere alguns gigabytes e rode novamente" ;;
     *"no such version in its repository"*) t "у модуля нет нужной версии: похоже, выпуск ещё публикуется; подожди и запусти снова" "a module does not have the needed version: the release may still be going out; wait and run again" "falta a versão necessária de um módulo: a publicação pode estar em andamento; aguarde e rode novamente" ;;
+    *"repository not found or unreachable"* | *"could not read Username"* | *"Repository not found"*)
+      local bad
+      bad="$(printf '%s\n' "$tl" | sed -n 's/^\([a-zA-Z0-9._-]*\): repository not found or unreachable.*/\1/p' | tail -n1)"
+      if [[ -n $bad ]]; then
+        t "модуль {} недоступен на сервере: сними его или проверь сеть" "module {} is unavailable on the server: untick it or check the network" "módulo {} indisponível no servidor: desmarque-o ou verifique a rede" "$bad"
+      else
+        t "репозиторий модуля недоступен: сними этот модуль или проверь сеть" "a module repository is unavailable: untick that module or check the network" "repositório do módulo indisponível: desmarque esse módulo ou verifique a rede"
+      fi ;;
     *"signature does not check out"*) t "подпись модуля не сошлась, ничего не поставлено: запусти установку заново; если повторится — напиши автору" "a module's signature did not match, nothing was installed: run again; if it repeats, tell the author" "a assinatura de um módulo não confere, nada foi instalado: rode novamente; se repetir, avise o autor" ;;
     *"unable to lock database"* | *"Could not get lock"* | *"could not get lock"* | *"is locked by another"*) t "сейчас работает другой менеджер пакетов: дождись его и запусти снова" "another package manager is running: wait for it and run again" "outro gerenciador de pacotes está em execução: aguarde e rode novamente" ;;
     *"failed retrieving file"* | *"404  Not Found"* | *"Failed to fetch"* | *"Status code: 404"*) t "база пакетов устарела: обнови систему и запусти снова (Arch: sudo pacman -Syu)" "the package index is out of date: update the system and run again (Arch: sudo pacman -Syu)" "o índice de pacotes está desatualizado: atualize o sistema e rode novamente (Arch: sudo pacman -Syu)" ;;

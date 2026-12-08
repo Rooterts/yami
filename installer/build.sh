@@ -36,21 +36,41 @@ need_rust() {
     rustup toolchain install stable --profile minimal && rustup default stable
   else
     echo "rustc older than $RUST_MIN or missing: installing rustup into ~/.cargo"
-    curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --no-modify-path
+    curl --proto '=https' --proto-redir '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --no-modify-path
   fi
   export PATH="$HOME/.cargo/bin:$PATH"
   rust_ok
 }
+# fast linker when available (mold → lld): cuts release link time 2–4× with identical binaries
+fast_linker_flags() {
+  local cc_bin="${CC:-cc}" l
+  for l in mold lld; do
+    if command -v "ld.$l" >/dev/null 2>&1 || command -v "$l" >/dev/null 2>&1; then
+      if "$cc_bin" "-fuse-ld=$l" -Wl,--version -o /dev/null >/dev/null 2>&1; then
+        printf '%s' "-C link-arg=-fuse-ld=$l"
+        return 0
+      fi
+    fi
+  done
+  return 1
+}
 # cargo with the settings of this machine; the common target folder is shared by the shell and modules
 cargo_build() {
   # из папки проекта: там его .cargo/config.toml (локальные версии библиотек при разработке)
-  local dir="${1%/*}" cmd=(cargo build --release --locked --target-dir "$CACHE/target" "${@:2}")
+  local dir="${1%/*}" cmd=(cargo build --release --locked --target-dir "$CACHE/target" "${@:2}") env_extra=() ld=""
   # a weak machine: thin LTO in 16 units instead of fat LTO in one. Measured with two jobs: the
   # rustc peak is 1.3 GB instead of 2.4 GB (fat LTO links each binary with all its crates at once),
   # so 4 GB does not swap; the binaries are ~20 % larger, the speed difference is not visible
-  ((LIGHT)) && cmd=(env CARGO_PROFILE_RELEASE_LTO=thin CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 "${cmd[@]}")
+  ((LIGHT)) && env_extra+=(CARGO_PROFILE_RELEASE_LTO=thin CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16)
+  [[ -z ${RUSTC_WRAPPER:-} ]] && command -v sccache >/dev/null 2>&1 && env_extra+=(RUSTC_WRAPPER=sccache)
+  if [[ -z ${CARGO_ENCODED_RUSTFLAGS:-} ]] && ld="$(fast_linker_flags)"; then
+    env_extra+=("RUSTFLAGS=${RUSTFLAGS:+$RUSTFLAGS }$ld")
+  fi
+  ((${#env_extra[@]})) && cmd=(env "${env_extra[@]}" "${cmd[@]}")
   if [[ $FAM == nixos ]] && ! rust_ok; then
-    (cd "$dir" && nix-shell -p cargo rustc pkg-config libxkbcommon pam --run "${cmd[*]}")
+    local q=""
+    printf -v q '%q ' "${cmd[@]}"
+    (cd "$dir" && nix-shell -p cargo rustc pkg-config libxkbcommon pam --run "$q")
   else
     (cd "$dir" && "${cmd[@]}")
   fi
@@ -115,8 +135,13 @@ do_install_bins() {
   done
 }
 do_build_greet() {
-  need_rust || return 1
-  local src
+  local src rev
+  rm -f "$CACHE/built-yami-greet"
   src="$(m_src yami-greet)" || return 1
-  cargo_build "$src/Cargo.toml"
+  if ((!REPAIR)) && [[ -x /usr/local/bin/yami-greet ]] && rev="$(src_rev "$src")" && [[ -n $rev && "$(cat "$STATE/built/yami-greet" 2>/dev/null)" == "$rev" ]]; then
+    return 99
+  fi
+  need_rust || return 1
+  cargo_build "$src/Cargo.toml" || return 1
+  built_mark yami-greet "$src"
 }

@@ -194,4 +194,6 @@ TR=(
   ["phone: remove yami-connect (not chosen)"]="Handy: yami-connect entfernen (nicht gewählt)"
   ["phone (yami-connect)"]="Handy (yami-connect)"
   ["files, notifications, clipboard and music with the phone (on the phone: the KDE Connect app)"]="Dateien, Benachrichtigungen, Zwischenablage und Musik mit dem Handy (auf dem Handy: die App KDE Connect)"
+  ["module {} is unavailable on the server: untick it or check the network"]="Modul {} ist auf dem Server nicht verfügbar: abwählen oder Netzwerk prüfen"
+  ["a module repository is unavailable: untick that module or check the network"]="ein Modul-Repository ist nicht verfügbar: Modul abwählen oder Netzwerk prüfen"
 )
