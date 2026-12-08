@@ -397,7 +397,7 @@ pub struct Entry {
 pub fn entries(set: &crate::config::Settings) -> Vec<Entry> {
     let mut out: Vec<Entry> = vec![];
     for b in BINDS {
-        let key = key_of(set, b);
+        let key = norm_key(&key_of(set, b));
         if !key_ok(&key) || out.iter().any(|u| same_key(&u.key, &key)) {
             continue;
         }
@@ -416,10 +416,11 @@ pub fn entries(set: &crate::config::Settings) -> Vec<Entry> {
         out.push(Entry { key, opts: b.opts, act, title, overlay: b.overlay });
     }
     for c in &set.custom_binds {
-        if !key_ok(&c.key) || c.cmd.trim().is_empty() || out.iter().any(|u| same_key(&u.key, &c.key)) {
+        let key = norm_key(&c.key);
+        if !key_ok(&key) || c.cmd.trim().is_empty() || out.iter().any(|u| same_key(&u.key, &key)) {
             continue;
         }
-        out.push(Entry { key: c.key.clone(), opts: "", act: format!("spawn-sh {};", kdl_str(c.cmd.trim())), title: c.cmd.trim().to_string(), overlay: true });
+        out.push(Entry { key, opts: "", act: format!("spawn-sh {};", kdl_str(c.cmd.trim())), title: c.cmd.trim().to_string(), overlay: true });
     }
     out
 }
@@ -529,9 +530,36 @@ pub fn same_key(a: &str, b: &str) -> bool {
     !a.is_empty() && canon(a) == canon(b)
 }
 
-fn canon(k: &str) -> (u8, String) {
+/// разобрать сочетание («Mod+Shift+E», «Mod++») на модификаторы и имя клавиши (#50: клавиша «+»)
+pub(crate) fn split_combo(k: &str) -> (Vec<&str>, &str) {
+    let k = k.trim();
+    if k.is_empty() {
+        return (vec![], "");
+    }
+    if let Some(rest) = k.strip_suffix("++") {
+        let mods = if rest.is_empty() { vec![] } else { rest.split('+').filter(|s| !s.is_empty()).collect() };
+        return (mods, "plus");
+    }
+    if k == "+" {
+        return (vec![], "plus");
+    }
     let parts: Vec<&str> = k.split('+').collect();
     let (key, mods) = parts.split_last().unwrap_or((&"", &[]));
+    (mods.iter().copied().filter(|s| !s.is_empty()).collect(), *key)
+}
+
+/// привести сочетание к виду, понятному niri (например «Mod++» → «Mod+plus»)
+fn norm_key(k: &str) -> String {
+    if k.trim().ends_with("++") || k.trim() == "+" {
+        let (mods, key) = split_combo(k);
+        if mods.is_empty() { key.to_string() } else { format!("{}+{key}", mods.join("+")) }
+    } else {
+        k.to_string()
+    }
+}
+
+fn canon(k: &str) -> (u8, String) {
+    let (mods, key) = split_combo(k);
     let mut m = 0u8;
     for x in mods {
         m |= match x.to_ascii_lowercase().as_str() {
@@ -853,6 +881,16 @@ mod tests {
         assert_eq!(super::latin_letter(&ev(52, Keysym::v)), Some('V'), "Dvorak: V where QWERTY has the period");
         assert_eq!(super::latin_letter(&ev(30, Keysym::A)), Some('A'), "Caps Lock");
         assert_eq!(super::latin_letter(&ev(2, Keysym::_1)), None);
+    }
+
+    /// клавиша «+» не теряется при разборе сочетания (#50: чешская раскладка)
+    #[test]
+    fn plus_key_combo_parses_cleanly() {
+        assert_eq!(super::split_combo("Mod++"), (vec!["Mod"], "plus"));
+        assert_eq!(super::split_combo("Mod+Shift++"), (vec!["Mod", "Shift"], "plus"));
+        assert_eq!(super::split_combo("+"), (vec![], "plus"));
+        assert!(super::same_key("Mod++", "Super+plus"));
+        assert_eq!(super::norm_key("Mod++"), "Mod+plus");
     }
 
     /// раскладка системы главнее языков: у кого dvorak или azerty, тому их и пишем (#40)

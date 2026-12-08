@@ -8,23 +8,27 @@ use crate::config::Settings;
 use crate::hypr::{lua_str, Dialect};
 use crate::hyprcfg::head;
 
-/// «Mod+Shift+E» niri → модификаторы и клавиша Hyprland
+/// «Mod+Shift+E» / «Mod++» niri → модификаторы и клавиша Hyprland
 fn key_parts(k: &str) -> (Vec<&'static str>, String) {
+    let (raw_mods, raw_key) = crate::keys::split_combo(k);
     let mut mods = vec![];
-    let mut key = String::new();
-    for p in k.split('+') {
+    for p in raw_mods {
         match p {
             "Mod" | "Super" | "Win" => mods.push("SUPER"),
             "Ctrl" | "Control" => mods.push("CTRL"),
             "Shift" => mods.push("SHIFT"),
             "Alt" => mods.push("ALT"),
-            "WheelScrollDown" => key = "mouse_down".into(),
-            "WheelScrollUp" => key = "mouse_up".into(),
-            "WheelScrollRight" => key = "mouse_right".into(),
-            "WheelScrollLeft" => key = "mouse_left".into(),
-            other => key = other.to_string(),
+            _ => {}
         }
     }
+    let key = match raw_key {
+        "WheelScrollDown" => "mouse_down",
+        "WheelScrollUp" => "mouse_up",
+        "WheelScrollRight" => "mouse_right",
+        "WheelScrollLeft" => "mouse_left",
+        other => other,
+    }
+    .to_string();
     (mods, key)
 }
 
