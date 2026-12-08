@@ -37,6 +37,9 @@ const PAM_PROMPT_ECHO_OFF: c_int = 1;
 const PAM_PROMPT_ECHO_ON: c_int = 2;
 
 extern "C" fn conv(n: c_int, msgs: *mut *const PamMessage, resp: *mut *mut PamResponse, data: *mut c_void) -> c_int {
+    if n <= 0 || msgs.is_null() || resp.is_null() {
+        return PAM_BUF_ERR;
+    }
     unsafe {
         let arr = libc::calloc(n as usize, std::mem::size_of::<PamResponse>()) as *mut PamResponse;
         if arr.is_null() {
@@ -45,9 +48,20 @@ extern "C" fn conv(n: c_int, msgs: *mut *const PamMessage, resp: *mut *mut PamRe
         let pass = data as *const c_char;
         for i in 0..n as isize {
             let m = *msgs.offset(i);
+            if m.is_null() {
+                continue;
+            }
             let style = (*m).msg_style;
             if style == PAM_PROMPT_ECHO_OFF || style == PAM_PROMPT_ECHO_ON {
-                (*arr.offset(i)).resp = libc::strdup(pass);
+                let dup = libc::strdup(pass);
+                if dup.is_null() {
+                    for j in 0..i {
+                        libc::free((*arr.offset(j)).resp as *mut c_void);
+                    }
+                    libc::free(arr as *mut c_void);
+                    return PAM_BUF_ERR;
+                }
+                (*arr.offset(i)).resp = dup;
             }
         }
         *resp = arr;

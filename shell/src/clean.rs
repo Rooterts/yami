@@ -8,10 +8,24 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// что считается кешем сборки: (подпись, путь, это дерево yami-niri)
-fn targets() -> Vec<(String, PathBuf, bool)> {
+fn targets(all: bool) -> Vec<(String, PathBuf, bool)> {
     let base = yami_px::paths::cache_dir().join("yami");
     let src = std::env::var_os("YAMI_NIRI_SRC").map(PathBuf::from).unwrap_or_else(|| base.join("niri-src"));
-    vec![(crate::tf!("исходники yami-niri", "yami-niri sources", "código-fonte do yami-niri"), src, true), (crate::tf!("сборка шелла", "shell build", "compilação do shell"), base.join("target"), false)]
+    let mut v = vec![
+        (crate::tf!("исходники yami-niri", "yami-niri sources", "código-fonte do yami-niri"), src, true),
+        (crate::tf!("сборка шелла", "shell build", "compilação do shell"), base.join("target"), false),
+        (crate::tf!("сборка выпуска", "release build", "compilação de lançamento"), base.join("dist-target"), false),
+        (crate::tf!("архивы бинарей", "prebuilt downloads", "downloads pré-compilados"), base.join("prebuilt"), false),
+        (crate::tf!("загрузки бинарей", "prebuilt staging", "arquivos temporários"), base.join("prebuilt-dl"), false),
+    ];
+    if all {
+        v.extend([
+            (crate::tf!("миниатюры", "thumbnails", "miniaturas"), base.join("thumbs"), false),
+            (crate::tf!("значки телефона", "phone icons", "ícones do celular"), base.join("connect/icons"), false),
+            (crate::tf!("тексты песен", "lyrics cache", "cache de letras"), base.join("lyrics"), false),
+        ]);
+    }
+    v
 }
 
 /// занято на диске (блоки, как у du); ссылки не разворачиваются
@@ -39,7 +53,7 @@ pub fn human(b: u64) -> String {
 
 /// весь кеш сборки: что есть и сколько занимает (для doctor)
 pub fn total() -> u64 {
-    targets().iter().filter(|t| t.1.exists()).map(|t| size(&t.1)).sum()
+    targets(false).iter().filter(|t| t.1.exists()).map(|t| size(&t.1)).sum()
 }
 
 /// папка исходников форка: в ней только yami-niri и yami-smithay. YAMI_NIRI_SRC, указавший по ошибке
@@ -59,9 +73,9 @@ fn dev_tree(src: &Path) -> bool {
 }
 
 pub fn run(y: &Sty, a: &[&str]) -> i32 {
-    let (dry, force) = (a.contains(&"--dry-run") || a.contains(&"-n"), a.contains(&"--force"));
-    if let Some(bad) = a.iter().find(|x| !["--dry-run", "-n", "--force"].contains(x)) {
-        eprintln!(" {} {}", y.bad("✕"), crate::tf!("не понял: {} (yami clean [--dry-run] [--force])", "unknown option: {} (yami clean [--dry-run] [--force])", "opção desconhecida: {} (yami clean [--dry-run] [--force])", bad));
+    let (dry, force, all) = (a.contains(&"--dry-run") || a.contains(&"-n"), a.contains(&"--force"), a.contains(&"--all"));
+    if let Some(bad) = a.iter().find(|x| !["--dry-run", "-n", "--force", "--all"].contains(x)) {
+        eprintln!(" {} {}", y.bad("✕"), crate::tf!("не понял: {} (yami clean [--dry-run] [--force] [--all])", "unknown option: {} (yami clean [--dry-run] [--force] [--all])", "opção desconhecida: {} (yami clean [--dry-run] [--force] [--all])", bad));
         return 2;
     }
     // обновление собирает прямо в этих папках
@@ -71,7 +85,7 @@ pub fn run(y: &Sty, a: &[&str]) -> i32 {
     };
     y.section(&crate::tf!("кеш сборки", "build cache", "cache de compilação"));
     let (mut freed, mut found) = (0u64, false);
-    for (what, p, niri) in targets() {
+    for (what, p, niri) in targets(all) {
         if !p.exists() {
             continue;
         }

@@ -56,7 +56,7 @@ yami cursor [NAME | yami | system | size N | add PATH]   # курсоры: пи�
 yami export FILE | import FILE [--yes]    # все настройки одним файлом; niri/user.kdl, свои клавиши и скрипты бара — только с --yes; перед импортом текущее состояние уходит в ~/.local/state/yami/before-import-*.json (вернуть: yami import этот файл --yes)
 yami login sync                           # отдать экрану входа вид шелла сейчас (шелл делает это при каждой смене)
 yami login status | log | preview         # экран входа: стоит ли, включён ли greetd, его последний запуск; его журнал; он поверх стола (пароль yami или Esc)
-yami clean [--dry-run]                    # удалить кэш сборки (исходники yami-niri, target шелла: гигабайты); --force удаляет и дерево с твоей работой над патчами
+yami clean [--dry-run] [--all]            # удалить кэш сборки (исходники yami-niri, target шелла, временные загрузки: гигабайты); --all также удаляет миниатюры и кэши; --force удаляет и дерево с твоей работой над патчами
 yami version                              # каждая часть с установленным коммитом
 yami update [check|apply|list|to X.Y.Z|rollback|status|log|need]
 yami msg <command>                        # сырая команда шеллу (yami help msg)

@@ -207,7 +207,8 @@ fn load(file: &Path) -> Result<Value, String> {
     if std::fs::metadata(file).map(|m| m.len() > MAX_FILE).unwrap_or(false) {
         return Err(crate::tf!("слишком большой файл: {}", "file too large: {}", "arquivo grande demais: {}", file.display()));
     }
-    let b: Value = std::fs::read_to_string(file).ok().and_then(|t| serde_json::from_str(&t).ok()).ok_or_else(|| crate::tf!("не читается: {}", "cannot read: {}", "não foi possível ler: {}", file.display()))?;
+    let bytes = yami_px::paths::read_capped(file, MAX_FILE).ok_or_else(|| crate::tf!("не читается: {}", "cannot read: {}", "não foi possível ler: {}", file.display()))?;
+    let b: Value = serde_json::from_slice(&bytes).ok().ok_or_else(|| crate::tf!("не читается: {}", "cannot read: {}", "não foi possível ler: {}", file.display()))?;
     if b["format"] != FORMAT {
         return Err(crate::tf!("это не файл yami (export)", "not a yami file (export)", "não é um arquivo yami (export)"));
     }
@@ -292,9 +293,15 @@ fn commit(b: &Value, p: Plan, yes: bool, y: Option<&Sty>) -> Result<PathBuf, Str
                     }
                     Value::Object(o) => {
                         if let Some(data) = o.get("data").and_then(|d| d.as_str()).and_then(unb64) {
-                            if std::fs::write(&dst, data).is_ok() && o.get("exec").and_then(|e| e.as_bool()) == Some(true) {
-                                use std::os::unix::fs::PermissionsExt;
-                                let _ = std::fs::set_permissions(&dst, std::fs::Permissions::from_mode(0o755));
+                            use std::os::unix::fs::PermissionsExt;
+                            let name = dst.file_name().map(|n| n.to_string_lossy()).unwrap_or_default();
+                            let tmp = dst.with_file_name(format!(".{name}.tmp~{}", std::process::id()));
+                            let mode = if o.get("exec").and_then(|e| e.as_bool()) == Some(true) { 0o755 } else { 0o644 };
+                            let ok = std::fs::write(&tmp, &data)
+                                .and_then(|_| std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(mode)))
+                                .and_then(|_| std::fs::rename(&tmp, &dst));
+                            if ok.is_err() {
+                                let _ = std::fs::remove_file(&tmp);
                             }
                         }
                     }

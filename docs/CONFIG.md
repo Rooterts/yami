@@ -55,7 +55,7 @@ yami cursor [NAME | yami | system | size N | add PATH]   # cursors: the yami pix
 yami export FILE | import FILE [--yes]    # every setting as one file; niri/user.kdl, custom keys and bar scripts only with --yes; before an import the current state goes to ~/.local/state/yami/before-import-*.json (undo: yami import that file --yes)
 yami login sync                           # give the login screen the shell's look now (the shell does it on every change)
 yami login status | log | preview         # the login screen: installed, greetd enabled, its last start; its log; it over the desktop (password yami or Esc)
-yami clean [--dry-run]                    # remove the build cache (yami-niri sources, the shell's target: gigabytes); --force also drops a tree with your patch work
+yami clean [--dry-run] [--all]            # remove the build cache (yami-niri sources, the shell's target, prebuilt downloads: gigabytes); --all also drops thumbnails and caches; --force also drops a tree with your patch work
 yami version                              # every part with the installed commit
 yami update [check|apply|list|to X.Y.Z|rollback|status|log|need]
 yami msg <command>                        # raw shell command (yami help msg)
