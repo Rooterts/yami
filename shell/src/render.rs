@@ -60,24 +60,47 @@ impl App {
         }
         // HiDPI: буфер в физических пикселях, холст — логический, потом увеличение
         let (pw, ph) = if scaled || s.viewport.is_none() || s.scale == 1.0 { (bw, bh) } else { crate::gfx::phys(bw, bh, s.scale) };
+        if pw <= 0 || ph <= 0 {
+            self.surfs.insert(id, s);
+            return;
+        }
         let up = (pw, ph) != (bw, bh);
-        let need = (pw * ph * 4) as usize;
+        let Some(need) = (pw as usize).checked_mul(ph as usize).and_then(|n| n.checked_mul(4)) else {
+            self.surfs.insert(id, s);
+            return;
+        };
         if s.pool.as_ref().map(|p| p.len() < need).unwrap_or(true) {
-            s.pool = SlotPool::new(need * 2, &self.shm).ok();
+            let Some(cap) = need.checked_mul(2) else {
+                self.surfs.insert(id, s);
+                return;
+            };
+            s.pool = SlotPool::new(cap, &self.shm).ok();
         }
         let Some(pool) = s.pool.as_mut() else {
             self.surfs.insert(id, s);
             return;
         };
-        let Ok((buffer, bytes)) = pool.create_buffer(pw, ph, pw * 4, wl_shm::Format::Argb8888) else {
+        let Some(stride) = pw.checked_mul(4) else {
             self.surfs.insert(id, s);
             return;
         };
+        let Ok((buffer, bytes)) = pool.create_buffer(pw, ph, stride, wl_shm::Format::Argb8888) else {
+            self.surfs.insert(id, s);
+            return;
+        };
+        if bytes.as_ptr().align_offset(std::mem::align_of::<u32>()) != 0 {
+            self.surfs.insert(id, s);
+            return;
+        }
         let (out_ptr, out_len) = (bytes.as_mut_ptr() as *mut u32, bytes.len() / 4);
         let mut scratch = std::mem::take(&mut self.scratch);
         let buf: &mut [u32] = if up {
+            let Some(log_len) = (bw as usize).checked_mul(bh as usize) else {
+                self.surfs.insert(id, s);
+                return;
+            };
             scratch.clear();
-            scratch.resize((bw * bh) as usize, 0);
+            scratch.resize(log_len, 0);
             &mut scratch
         } else {
             unsafe { std::slice::from_raw_parts_mut(out_ptr, out_len) }
@@ -258,11 +281,11 @@ fn frame_hash(px: &[u32], dims: [i32; 4]) -> u64 {
     for d in dims {
         eat(d as u32 as u64);
     }
-    let mut it = px.chunks_exact(2);
-    for c in &mut it {
+    let (chunks, rem) = px.as_chunks::<2>();
+    for c in chunks {
         eat(c[0] as u64 | (c[1] as u64) << 32);
     }
-    for c in it.remainder() {
+    for c in rem {
         eat(*c as u64);
     }
     h | 1

@@ -11,8 +11,10 @@ use crate::settings::{opt_btn, title};
 use crate::ui::{Act, Field, Tone, Ui};
 use serde_json::{json, Value};
 
+type ToggleGroup<'a> = (&'a str, &'a [(&'a str, &'a str, &'a str)]);
+
 /// переключатели: ключ connect.json, надпись, подсказка
-const TOGGLES: &[(&str, &[(&str, &str, &str)])] = &[
+const TOGGLES: &[ToggleGroup<'_>] = &[
     (
         "уведомления и звонки",
         &[

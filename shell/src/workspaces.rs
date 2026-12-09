@@ -353,6 +353,7 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str, x: i32, cy: i32, measure: bool) 
     draw_with(ui, st, out, c, x, cy, measure, true)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_with(ui: &mut Ui, st: &State, out: &str, c: &WsCfg, x: i32, cy: i32, measure: bool, live: bool) -> i32 {
     let list = slots(st, out, c);
     let ws: Vec<i32> = list.iter().map(|s| width(ui, st, c, s)).collect();

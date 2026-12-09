@@ -275,10 +275,18 @@ pub fn snapshots() -> Vec<(PathBuf, String)> {
 /// копирует их как есть, `cp -a`); один неудачный файл не останавливает остальные — ошибка в конце
 fn snapshot_back(d: &Path) -> std::io::Result<()> {
     let list = std::fs::read_to_string(d.join("paths"))?;
+    let home = yami_px::paths::home();
     let mut res = Ok(());
     for line in list.lines() {
         let Some(("G", p)) = line.split_once(' ') else { continue };
         let target = Path::new(p);
+        // точка отката трогает только пути внутри домашней папки, без `..`
+        if !target.is_absolute()
+            || target.components().any(|c| matches!(c, std::path::Component::ParentDir))
+            || !target.starts_with(&home)
+        {
+            continue;
+        }
         let src = d.join(format!("files{p}"));
         let one = || -> std::io::Result<()> {
             let Ok(m) = std::fs::symlink_metadata(&src) else {

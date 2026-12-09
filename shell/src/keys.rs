@@ -28,6 +28,7 @@ pub struct Bind {
     pub overlay: bool,
 }
 
+#[allow(clippy::too_many_arguments)]
 const fn b(id: &'static str, cat: &'static str, key: &'static str, opts: &'static str, act: &'static str, ru: &'static str, en: &'static str, overlay: bool) -> Bind {
     Bind { id, cat, key, opts, act, ru, en, overlay }
 }

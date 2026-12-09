@@ -133,20 +133,26 @@ pub fn run(y: &Sty, args: &[&str]) -> i32 {
     put("journal-shell.txt", &out("journalctl", &["--user", "-b", "--no-pager", "-o", "short-iso", "-n", "3000", "_COMM=yami-shell"]));
     put("journal-niri.txt", &out("journalctl", &["--user", "-b", "--no-pager", "-o", "short-iso", "-n", "3000", "-u", "niri"]));
     let cfg = crate::config::config_dir();
-    // свои настройки yami (~/.config/yami/*.json), конфиг niri и часть yami в нём
+    // свои настройки yami (белый список, без connect.json с устройствами), конфиг niri и часть yami в нём
     let mut files: Vec<PathBuf> = vec![];
-    for (dir, ext) in [(cfg.join("yami"), "json"), (cfg.join("niri"), "kdl"), (crate::dirs::niri_dir(), "kdl")] {
+    for name in ["shell.json", "style.json", "files.json", "view.json", "play.json", "shot.json", "agents.json", "shortcuts.json"] {
+        let p = cfg.join("yami").join(name);
+        if p.is_file() {
+            files.push(p);
+        }
+    }
+    for dir in [cfg.join("niri"), crate::dirs::niri_dir()] {
         if let Ok(rd) = std::fs::read_dir(dir) {
-            files.extend(rd.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == ext)));
+            files.extend(rd.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "kdl")));
         }
     }
     for f in files {
         if let (Some(name), Ok(t)) = (f.file_name(), std::fs::read_to_string(&f)) {
-            let t = private_keys(&t);
+            let t = if name == "binds.kdl" { scrub_custom_binds(&t) } else { private_keys(&t) };
             let _ = std::fs::write(base.join("config").join(name), scrub(&t, &h, &user, &host, false));
         }
     }
-    let ok = Command::new("tar").arg("-czf").arg(&target).arg("-C").arg(&dir).arg("yami-report").status().map(|s| s.success()).unwrap_or(false);
+    let ok = Command::new("tar").arg("--force-local").arg("-czf").arg(&target).arg("-C").arg(&dir).arg("yami-report").status().map(|s| s.success()).unwrap_or(false);
     let _ = std::fs::remove_dir_all(&dir);
     if !ok {
         eprintln!(" {} {}", y.bad("✕"), crate::tf!("tar не смог записать {}", "tar could not write {}", "tar não conseguiu gravar {}", target.display()));
@@ -161,7 +167,16 @@ pub fn run(y: &Sty, args: &[&str]) -> i32 {
 /// ключи JSON-настроек, что говорят о человеке, а не о поломке: где он живёт (ночной свет по
 /// координатам, город погоды), его серверы, имена устройств и дисков, команды на клавишах (в них
 /// бывают токены)
-const PRIVATE: &[&str] = &["nightGeo", "weatherCity", "servers", "audioNames", "devsHidden", "customBinds", "dockPins", "updateRepo"];
+const PRIVATE: &[&str] = &["nightGeo", "weatherCity", "servers", "audioNames", "devsHidden", "customBinds", "phoneCustom", "dockPins", "updateRepo"];
+
+/// в binds.kdl пользовательские команды (`spawn-sh`) могут содержать токены: прячем их так же, как customBinds
+fn scrub_custom_binds(text: &str) -> String {
+    text.lines()
+        .map(|l| if l.contains("spawn-sh ") { "    // <custom bind hidden>".to_string() } else { l.to_string() })
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n"
+}
 
 fn private_keys(text: &str) -> String {
     let Ok(serde_json::Value::Object(mut m)) = serde_json::from_str::<serde_json::Value>(text) else { return text.to_string() };
@@ -198,5 +213,9 @@ mod tests {
         assert!(!j.contains("55.7") && !j.contains("Tver") && !j.contains("nas") && !j.contains("1234-ABCD") && j.contains("\"ru\""));
         let p = super::scrub("pam: logname=ann user=ann annotation\n", "/home/ann", "ann", "annpc", true);
         assert_eq!(p, "pam: logname=<user> user=<user> annotation\n");
+        let b = super::scrub_custom_binds("    Mod+X { spawn-sh \"curl -H secret\"; }\n    Mod+T { spawn \"kitty\"; }\n");
+        assert!(!b.contains("secret") && b.contains("spawn \"kitty\""));
+        let j2 = super::private_keys(r#"{"phoneCustom":[{"cmd":"echo secret"}],"lang":"en"}"#);
+        assert!(!j2.contains("secret") && j2.contains("\"en\""));
     }
 }

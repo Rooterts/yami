@@ -189,8 +189,9 @@ fn spawn(id: String, stop: Arc<AtomicBool>, pid: Arc<AtomicU32>, tx: Sender<Msg>
             }
             term(&pid);
             let _ = child.kill();
-            let _ = child.wait();
+            // снимаем pid до wait(), чтобы чужой процесс, получивший этот же PID после wait, не получил SIGTERM
             pid.store(0, Ordering::SeqCst);
+            let _ = child.wait();
             // спим короткими шагами: убрали модуль из бара — он быстро останавливается
             for _ in 0..wait * 4 {
                 if stop.load(Ordering::SeqCst) {

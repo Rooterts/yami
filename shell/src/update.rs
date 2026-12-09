@@ -273,7 +273,7 @@ pub(crate) fn explain(e: String) -> String {
 /// свой клон: нет — клонируем (история без файлов, они придут при переходе на версию)
 pub(crate) fn ensure_clone(set: &Settings, st: &Stamp) -> Result<PathBuf, String> {
     let dir = clone_dir();
-    let url = [set.update_repo.as_str(), st.repo.as_str(), REPO].into_iter().find(|u| !u.is_empty()).unwrap_or(REPO).to_string();
+    let url = [set.update_repo.as_str(), st.repo.as_str(), REPO].into_iter().find(|u| !u.is_empty() && !u.starts_with('-')).unwrap_or(REPO).to_string();
     if !dir.join(".git").exists() {
         if let Some(p) = dir.parent() {
             let _ = std::fs::create_dir_all(p);
@@ -282,7 +282,7 @@ pub(crate) fn ensure_clone(set: &Settings, st: &Stamp) -> Result<PathBuf, String
         git(Path::new("/"), &["clone", "-q", "--filter=blob:none", "--", &url, &d]).map_err(explain)?;
     } else {
         if git(&dir, &["remote", "get-url", "origin"]).map(|u| u != url).unwrap_or(true) {
-            git(&dir, &["remote", "set-url", "origin", &url])?;
+            git(&dir, &["remote", "set-url", "--", "origin", &url])?;
         }
         // установщик клонировал с --depth 1: для сравнения версий нужна история
         if git(&dir, &["rev-parse", "--is-shallow-repository"]).map(|s| s == "true").unwrap_or(false) {

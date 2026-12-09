@@ -76,12 +76,12 @@ fn blocks(text: &str) -> Vec<B> {
     let (mut out, mut i) = (vec![], 0);
     while i < lines.len() {
         let ln = lines[i];
-        if ln.starts_with("```") {
+        if let Some(lang) = ln.strip_prefix("```") {
             let mut j = i + 1;
             while j < lines.len() && !lines[j].starts_with("```") {
                 j += 1;
             }
-            out.push(B::Code(i + 1, ln[3..].trim().to_string(), lines[i + 1..j].iter().map(|s| s.to_string()).collect()));
+            out.push(B::Code(i + 1, lang.trim().to_string(), lines[i + 1..j].iter().map(|s| s.to_string()).collect()));
             i = j + 1;
         } else if ln.trim().is_empty() {
             i += 1;

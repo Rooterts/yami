@@ -98,7 +98,7 @@ fn known_wifi() -> HashMap<String, (String, String)> {
     };
     for l in nmcli(&args).lines() {
         let Some((k, v)) = l.split_once(':') else { continue };
-        let v = v.replace("\\:", ":").replace("\\\\", "\\");
+        let v = unescape_nm(v);
         match k {
             "connection.uuid" => {
                 flush(&mut uuid, &mut ssid, &mut mgmt);
@@ -267,6 +267,36 @@ fn nm_set_secret(uuid: &str, wep: bool, pass: &str) -> Result<(), String> {
 }
 
 /// подключиться к сети. Известная — поднять её профиль (с новым паролем, если дали); новая открытая —
+/// снять экранирование `nmcli -t` за один проход (`\\:` → `\:`, а не `:`)
+fn unescape_nm(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut esc = false;
+    for ch in s.chars() {
+        if esc {
+            out.push(ch);
+            esc = false;
+        } else if ch == '\\' {
+            esc = true;
+        } else {
+            out.push(ch);
+        }
+    }
+    if esc {
+        out.push('\\');
+    }
+    out
+}
+
+/// обёртка для затирания пароля Wi-Fi при выходе из нити
+struct WifiSecret(Option<String>);
+impl Drop for WifiSecret {
+    fn drop(&mut self) {
+        if let Some(s) = self.0.as_mut() {
+            yami_px::ui::wipe(s);
+        }
+    }
+}
+
 /// `device wifi connect`; новая с паролем — профиль без секрета, секрет по D-Bus, затем подъём.
 /// Не хватило пароля — `ask` открывает поле под сетью; профиль, созданный этой попыткой, удаляется
 pub fn wifi_connect(n: WifiNet, pass: Option<String>, tx: Sender<Msg>, mut cur: NetState) {
@@ -275,6 +305,7 @@ pub fn wifi_connect(n: WifiNet, pass: Option<String>, tx: Sender<Msg>, mut cur: 
     cur.ask.clear();
     let _ = tx.send(Msg::Net(cur));
     std::thread::spawn(move || {
+        let pass = WifiSecret(pass);
         let done = |msg: String, ask: bool| {
             let mut s = query_wifi(false);
             s.msg = msg;
@@ -289,7 +320,7 @@ pub fn wifi_connect(n: WifiNet, pass: Option<String>, tx: Sender<Msg>, mut cur: 
             return done("корпоративная сеть (802.1X): настрой профиль в NetworkManager".into(), false);
         }
         if !n.known && (mgmt.is_empty() || !n.secure) {
-            let o = nm().args(["-w", "40", "device", "wifi", "connect", &n.ssid]).output();
+            let o = nm().args(["-w", "40", "device", "wifi", "connect", "--", &n.ssid]).output();
             return match o {
                 Ok(o) if o.status.success() => done(String::new(), false),
                 Ok(o) => done(nm_err(&String::from_utf8_lossy(&o.stderr)), false),
@@ -297,7 +328,7 @@ pub fn wifi_connect(n: WifiNet, pass: Option<String>, tx: Sender<Msg>, mut cur: 
             };
         }
         // WPA: 8–63 символа (или 64 hex); короче NetworkManager не примет — скажем сразу
-        if let Some(p) = pass.as_ref().filter(|p| !p.is_empty()) {
+        if let Some(p) = pass.0.as_ref().filter(|p| !p.is_empty()) {
             if mgmt != "none" && !(8..=64).contains(&p.chars().count()) {
                 return done("пароль — от 8 до 63 символов".into(), true);
             }
@@ -306,10 +337,10 @@ pub fn wifi_connect(n: WifiNet, pass: Option<String>, tx: Sender<Msg>, mut cur: 
         let uuid = if n.known {
             n.uuid.clone()
         } else {
-            if pass.as_ref().is_none_or(|p| p.is_empty()) {
+            if pass.0.as_ref().is_none_or(|p| p.is_empty()) {
                 return done("нужен пароль".into(), true);
             }
-            let mut a = vec!["-t", "connection", "add", "type", "wifi", "con-name", &n.ssid, "ssid", &n.ssid, "wifi-sec.key-mgmt", &mgmt];
+            let mut a = vec!["-t", "connection", "add", "type", "wifi", "--", "con-name", &n.ssid, "ssid", &n.ssid, "wifi-sec.key-mgmt", &mgmt];
             a.extend(if mgmt == "none" { ["wifi-sec.wep-key-flags", "0"] } else { ["wifi-sec.psk-flags", "0"] });
             let out = nm().args(&a).output();
             let txt = out.as_ref().map(|o| String::from_utf8_lossy(&o.stdout).to_string()).unwrap_or_default();
@@ -320,7 +351,7 @@ pub fn wifi_connect(n: WifiNet, pass: Option<String>, tx: Sender<Msg>, mut cur: 
             created = true;
             u
         };
-        if let Some(p) = pass.as_ref().filter(|p| !p.is_empty()) {
+        if let Some(p) = pass.0.as_ref().filter(|p| !p.is_empty()) {
             if let Err(e) = nm_set_secret(&uuid, mgmt == "none", p) {
                 if created {
                     let _ = nm().args(["connection", "delete", "uuid", &uuid]).output();
@@ -337,7 +368,7 @@ pub fn wifi_connect(n: WifiNet, pass: Option<String>, tx: Sender<Msg>, mut cur: 
                     let _ = nm().args(["connection", "delete", "uuid", &uuid]).output();
                 }
                 if needs_secret(&e) {
-                    done(if pass.is_some() { "неверный пароль" } else { "нужен пароль" }.into(), true)
+                    done(if pass.0.is_some() { "неверный пароль" } else { "нужен пароль" }.into(), true)
                 } else {
                     done(nm_err(&e), false)
                 }

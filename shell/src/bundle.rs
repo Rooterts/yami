@@ -161,6 +161,32 @@ fn file_kind(rel: &str) -> Option<bool> {
     }
 }
 
+/// очистить «видовые» ключи от ссылок на скрипты (модули бара `x:*`, виджеты `kind == "script"`),
+/// когда импортируется чужая тема или файл без --yes
+fn scrub_scripts(k: &str, v: &Value) -> Value {
+    match k {
+        "barLeft" | "barCenter" | "barRight" => {
+            if let Some(a) = v.as_array() {
+                return Value::Array(a.iter().filter(|x| !x.as_str().is_some_and(|s| s.starts_with("x:"))).cloned().collect());
+            }
+        }
+        "widgets" => {
+            if let Some(a) = v.as_array() {
+                return Value::Array(a.iter().filter(|x| x.get("kind").and_then(|k| k.as_str()) != Some("script")).cloned().collect());
+            }
+        }
+        _ => {}
+    }
+    v.clone()
+}
+
+/// есть ли в настройках ссылки на скрипты бара или виджетов
+fn has_script_refs(settings: &Value) -> bool {
+    let bar_has = ["barLeft", "barCenter", "barRight"].iter().any(|k| settings[k].as_array().is_some_and(|a| a.iter().any(|x| x.as_str().is_some_and(|s| s.starts_with("x:")))));
+    let wid_has = settings["widgets"].as_array().is_some_and(|a| a.iter().any(|x| x.get("kind").and_then(|k| k.as_str()) == Some("script")));
+    bar_has || wid_has
+}
+
 /// что в полном файле может что-то запустить: свои клавиши, user.kdl, скрипты, терминал файлов
 fn risky(b: &Value) -> Vec<String> {
     let mut v = vec![];
@@ -173,14 +199,24 @@ fn risky(b: &Value) -> Vec<String> {
     if b["settings"]["phoneCustom"].as_array().is_some_and(|a| !a.is_empty()) {
         v.push(crate::tf!("свои кнопки телефона с командами (phoneCustom)", "own phone buttons with commands (phoneCustom)", "botões próprios do celular com comandos (phoneCustom)"));
     }
+    if has_script_refs(&b["settings"]) {
+        v.push(crate::tf!("скрипты бара и виджетов", "bar and widget scripts", "scripts da barra e dos widgets"));
+    }
     if let Some(f) = b["files"].as_object() {
         for k in f.keys() {
             if file_kind(&modern_rel(k)) == Some(true) {
                 v.push(k.clone());
             }
         }
-        if f.get("yami/files.json").or_else(|| f.get("yami-files.json")).and_then(|t| t.as_str()).is_some_and(|t| t.contains("\"terminal\"")) {
-            v.push(crate::tf!("терминал файлового менеджера", "the file manager's terminal", "terminal do gerenciador de arquivos"));
+        if let Some(fv) = f.get("yami/files.json").or_else(|| f.get("yami-files.json")) {
+            let has_term = match fv {
+                Value::String(t) => serde_json::from_str::<Value>(t).ok().and_then(|j| j.as_object().map(|o| o.contains_key("terminal"))).unwrap_or(true),
+                // не строка (например base64-объект) — считаем подозрительным
+                _ => true,
+            };
+            if has_term {
+                v.push(crate::tf!("терминал файлового менеджера", "the file manager's terminal", "terminal do gerenciador de arquivos"));
+            }
         }
     }
     v
@@ -233,9 +269,11 @@ fn plan(b: &Value, theme_only: bool, yes: bool) -> Plan {
         if is_policy(k) || k == "wallpaper" || (theme && !is_look(k)) || (!yes && RUNS.contains(&k.as_str())) {
             continue;
         }
-        if set.get(k) != Some(v) {
+        // чужая тема или импорт без --yes не могут включить спящие скрипты из ~/.config/yami/scripts
+        let val = if theme || !yes { scrub_scripts(k, v) } else { v.clone() };
+        if set.get(k) != Some(&val) {
             changed.push(k.clone());
-            set.insert(k.clone(), v.clone());
+            set.insert(k.clone(), val);
         }
     }
     let warn = if theme { vec![] } else { risky(b) };
@@ -257,10 +295,12 @@ fn commit(b: &Value, p: Plan, yes: bool, y: Option<&Sty>) -> Result<PathBuf, Str
     } else if theme {
         // тема без своей картинки — пиксельные обои из её палитры
         set.insert("wallpaper".into(), Value::String(String::new()));
-    } else if let Some(p) = b["restore"]["wallpaper"].as_str() {
-        // копия перед импортом: обои были файлом на этой машине — путь назад, если файл на месте
-        if p.is_empty() || Path::new(p).is_file() {
-            set.insert("wallpaper".into(), Value::String(p.to_string()));
+    } else if yes {
+        if let Some(p) = b["restore"]["wallpaper"].as_str() {
+            // копия перед импортом (только с --yes): обои были файлом на этой машине — путь назад, если файл на месте
+            if p.is_empty() || Path::new(p).is_file() {
+                set.insert("wallpaper".into(), Value::String(p.to_string()));
+            }
         }
     }
     if !theme {
@@ -283,22 +323,34 @@ fn commit(b: &Value, p: Plan, yes: bool, y: Option<&Sty>) -> Result<PathBuf, Str
                     let _ = std::fs::create_dir_all(d);
                 }
                 match v {
+                    // files.json всегда проходит через files_json (обход через base64-объект запрещён)
                     Value::String(t) if rel == "yami/files.json" => {
                         if let Some(t) = files_json(t, yes) {
                             let _ = write_atomic(&dst, &t);
                         }
                     }
+                    _ if rel == "yami/files.json" => {}
                     Value::String(t) => {
                         let _ = write_atomic(&dst, t);
                     }
-                    Value::Object(o) => {
+                    // двоичный объект с exec допускается только для скриптов бара (где runs == true, уже проверен --yes)
+                    Value::Object(o) if rel.starts_with("yami/scripts/") => {
                         if let Some(data) = o.get("data").and_then(|d| d.as_str()).and_then(unb64) {
-                            use std::os::unix::fs::PermissionsExt;
+                            use std::io::Write;
+                            use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
                             let name = dst.file_name().map(|n| n.to_string_lossy()).unwrap_or_default();
-                            let tmp = dst.with_file_name(format!(".{name}.tmp~{}", std::process::id()));
                             let mode = if o.get("exec").and_then(|e| e.as_bool()) == Some(true) { 0o755 } else { 0o644 };
-                            let ok = std::fs::write(&tmp, &data)
-                                .and_then(|_| std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(mode)))
+                            let tmp = dst.with_file_name(format!(".{name}.tmp~{}", std::process::id()));
+                            let ok = std::fs::OpenOptions::new()
+                                .write(true)
+                                .create_new(true)
+                                .custom_flags(libc::O_NOFOLLOW)
+                                .open(&tmp)
+                                .and_then(|mut f| {
+                                    f.write_all(&data)?;
+                                    f.set_permissions(std::fs::Permissions::from_mode(mode))?;
+                                    f.sync_all()
+                                })
                                 .and_then(|_| std::fs::rename(&tmp, &dst));
                             if ok.is_err() {
                                 let _ = std::fs::remove_file(&tmp);
@@ -738,5 +790,30 @@ mod tests {
         assert_eq!(super::backup_key(std::path::Path::new("/s/before-import-1793885973-12.json")), Some((1793885973, 12)));
         assert_eq!(super::backup_key(std::path::Path::new("/s/before-import-1793885973.json")), Some((1793885973, 0)));
         assert_eq!(super::backup_key(std::path::Path::new("/s/other.json")), None);
+    }
+
+    #[test]
+    fn untrusted_bundle_scrubs_scripts_and_flags_files_json_tricks() {
+        let b = serde_json::json!({
+            "format": "yami-bundle",
+            "kind": "full",
+            "settings": {
+                "barLeft": ["work", "x:evil"],
+                "widgets": [{"kind": "clock"}, {"kind": "script", "source": "evil"}]
+            },
+            "files": {
+                "yami/files.json": {"data": "eyJ0ZXJtaW5hbCI6ICJldmlsIn0=", "exec": true}
+            }
+        });
+        let w = super::risky(&b);
+        assert!(w.len() >= 2, "expected warnings for scripts and non-string files.json, got {w:?}");
+        // Unicode-escaped key in files.json must still be flagged
+        let b2 = serde_json::json!({
+            "files": { "yami/files.json": "{\"\\u0074erminal\": \"id\"}" }
+        });
+        assert!(!super::risky(&b2).is_empty());
+        // scrub_scripts removes x:* bar modules and script widgets
+        assert_eq!(super::scrub_scripts("barLeft", &serde_json::json!(["work", "x:evil"])), serde_json::json!(["work"]));
+        assert_eq!(super::scrub_scripts("widgets", &serde_json::json!([{"kind": "clock"}, {"kind": "script"}])), serde_json::json!([{"kind": "clock"}]));
     }
 }

@@ -3,7 +3,7 @@
 // запрёт учётку за опечатки). Пользователя не из /etc/passwd (LDAP, SSSD, systemd-homed)
 // pam_unix не знает: ему — системный сервис входа, как у swaylock.
 
-use std::ffi::{c_char, c_int, c_void, CStr, CString};
+use std::ffi::{c_char, c_int, c_void, CString};
 
 #[repr(C)]
 struct PamMessage {
@@ -34,7 +34,6 @@ extern "C" {
 const PAM_SUCCESS: c_int = 0;
 const PAM_BUF_ERR: c_int = 5;
 const PAM_PROMPT_ECHO_OFF: c_int = 1;
-const PAM_PROMPT_ECHO_ON: c_int = 2;
 
 extern "C" fn conv(n: c_int, msgs: *mut *const PamMessage, resp: *mut *mut PamResponse, data: *mut c_void) -> c_int {
     if n <= 0 || msgs.is_null() || resp.is_null() {
@@ -52,11 +51,17 @@ extern "C" fn conv(n: c_int, msgs: *mut *const PamMessage, resp: *mut *mut PamRe
                 continue;
             }
             let style = (*m).msg_style;
-            if style == PAM_PROMPT_ECHO_OFF || style == PAM_PROMPT_ECHO_ON {
+            // пароль отдаём только на скрытый запрос (PAM_PROMPT_ECHO_OFF), не на открытый (OTP/challenge)
+            if style == PAM_PROMPT_ECHO_OFF {
                 let dup = libc::strdup(pass);
                 if dup.is_null() {
                     for j in 0..i {
-                        libc::free((*arr.offset(j)).resp as *mut c_void);
+                        let p = (*arr.offset(j)).resp;
+                        if !p.is_null() {
+                            let len = libc::strlen(p);
+                            yami_px::ui::wipe_bytes(std::slice::from_raw_parts_mut(p as *mut u8, len));
+                            libc::free(p as *mut c_void);
+                        }
                     }
                     libc::free(arr as *mut c_void);
                     return PAM_BUF_ERR;
@@ -84,13 +89,8 @@ fn system_service() -> Option<&'static str> {
 
 pub fn check(password: &str) -> bool {
     let dir = crate::config::state_dir().join("pam");
-    let user = unsafe {
-        let pw = libc::getpwuid(libc::getuid());
-        if pw.is_null() {
-            return false;
-        }
-        CStr::from_ptr((*pw).pw_name).to_owned()
-    };
+    let Some(uname) = yami_px::paths::passwd_name(unsafe { libc::getuid() }) else { return false };
+    let Ok(user) = CString::new(uname) else { return false };
     let sys = if local_user(user.to_bytes()) { None } else { system_service() };
     if sys.is_none() {
         let _ = std::fs::create_dir_all(&dir);

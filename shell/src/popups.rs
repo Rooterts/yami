@@ -291,6 +291,7 @@ fn sound(ui: &mut Ui, st: &State, b: R) {
 }
 
 /// выбор устройства (выход или микрофон), когда их больше одного
+#[allow(clippy::too_many_arguments)]
 fn devices(ui: &mut Ui, st: &State, b: R, y: i32, title: &str, list: &[crate::audio::Dev], cur: &str, act: fn(String) -> Act) -> i32 {
     let rows: Vec<(&str, String)> = list.iter().map(|d| (d.name.as_str(), crate::audio::label(&st.set, d))).collect();
     pick(ui, b, y, title, &rows, cur, act)
@@ -678,7 +679,7 @@ impl App {
         let typed = self.st.wifi_target == ssid && !self.st.wifi_pass.text.is_empty();
         if !n.known && n.secure && !typed && !n.sec.contains("802.1X") {
             self.st.wifi_target = ssid.to_string();
-            self.st.wifi_pass.clear();
+            self.st.wifi_pass.wipe();
             self.st.field_focus = Some("wifi");
             self.resize_popup();
             self.dirty_where(|k| matches!(k, SKind::Popup | SKind::Modal));
@@ -686,7 +687,7 @@ impl App {
         }
         let pass = typed.then(|| std::mem::take(&mut self.st.wifi_pass.text));
         self.st.wifi_target.clear();
-        self.st.wifi_pass.clear();
+        self.st.wifi_pass.wipe();
         self.st.field_focus = None;
         crate::net::wifi_connect(n, pass, self.tx.clone(), self.st.net.clone());
         self.resize_popup();

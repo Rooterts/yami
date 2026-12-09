@@ -53,11 +53,35 @@ pub fn serve(tx: Sender<Msg>) {
                 if !same_user(&s) {
                     continue;
                 }
-                let _ = s.set_read_timeout(Some(std::time::Duration::from_secs(2)));
-                let mut line = String::new();
-                if BufReader::new((&s).take(4096)).read_line(&mut line).is_err() {
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+                let mut raw = Vec::with_capacity(128);
+                let mut buf = [0u8; 256];
+                let mut ok = true;
+                while raw.len() < 4096 {
+                    let Some(rem) = deadline.checked_duration_since(std::time::Instant::now()) else {
+                        ok = false;
+                        break;
+                    };
+                    let _ = s.set_read_timeout(Some(rem));
+                    match (&s).read(&mut buf) {
+                        Ok(0) => break,
+                        Ok(n) => {
+                            let take = n.min(4096 - raw.len());
+                            raw.extend_from_slice(&buf[..take]);
+                            if raw.contains(&b'\n') {
+                                break;
+                            }
+                        }
+                        Err(_) => {
+                            ok = false;
+                            break;
+                        }
+                    }
+                }
+                if !ok {
                     continue;
                 }
+                let line = String::from_utf8_lossy(&raw);
                 let _ = s.set_read_timeout(None);
                 let line = line.trim();
                 if !line.is_empty() {
@@ -94,6 +118,9 @@ impl crate::app::App {
             "lock" => self.lock_now(),
             "bar" => self.toggle_bar(),
             "stacking" => {
+                if self.st.locked {
+                    return;
+                }
                 let on = !self.st.niri.stacking;
                 self.st.niri.set_stacking(on);
                 self.st.set.stacking = on;
@@ -103,12 +130,22 @@ impl crate::app::App {
                 self.dirty_all();
             }
             "minimize" => {
+                if self.st.locked {
+                    return;
+                }
                 if let Some(id) = self.st.niri.focused_win().map(|w| w.id) {
                     self.st.niri.minimize(id);
                 }
             }
-            "restore" => self.st.niri.restore_last(),
+            "restore" => {
+                if !self.st.locked {
+                    self.st.niri.restore_last();
+                }
+            }
             "edit" => {
+                if self.st.locked {
+                    return;
+                }
                 self.close_all();
                 self.set_editing(!self.st.editing);
             }
@@ -117,10 +154,19 @@ impl crate::app::App {
                 self.st.apps = crate::icons::load_apps();
                 self.settings_changed();
             }
-            "quit" => self.quit = true,
+            // под замком quit/restart снимают ext-session-lock (на Hyprland — «lockscreen app died»)
+            "quit" => {
+                if !self.st.locked {
+                    self.quit = true;
+                }
+            }
             // «жив ли шелл» для install.sh и deploy.sh: ответ сокета, ничего не делает
             "ping" => {}
-            "restart" => self.restart = true,
+            "restart" => {
+                if !self.st.locked {
+                    self.restart = true;
+                }
+            }
             c if self.update_ipc(c) => {}
             // медиаклавиши и бар: команда показанному плееру; player — другой плеер (#24)
             c if c.starts_with("media ") => match c[6..].trim() {
@@ -138,13 +184,8 @@ impl crate::app::App {
                     self.toast_note("скриншоты не установлены", "модуль yami-shot ставится из первой настройки: yami setup");
                     return;
                 }
+                let Some(a) = screenshot_argv(c) else { return };
                 self.close_all();
-                let mut a = vec!["yami-shot".to_string()];
-                let mut w = c.split_whitespace().skip(1);
-                a.push(w.next().unwrap_or("area").to_string());
-                if let Some(d) = w.next() {
-                    a.extend(["--delay".to_string(), d.to_string()]);
-                }
                 crate::app::App::spawn(&a);
             }
             // следующий профиль питания (для хоткея)
@@ -153,6 +194,9 @@ impl crate::app::App {
             c if c.starts_with("bright ") => self.bright_cmd(&c[7..]),
             // панель управления (#39): Mod+A, модуль бара `control`, ПКМ по бару
             "control" => {
+                if self.st.locked {
+                    return;
+                }
                 // открыта она или её страница — закрыть; иначе — как `popup control`, у бара на любом краю
                 if self.st.popup_is("control") || self.st.popup.as_ref().is_some_and(|p| p.back.is_some()) {
                     self.close_popup();
@@ -161,6 +205,9 @@ impl crate::app::App {
                 }
             }
             c if c.starts_with("popup ") => {
+                if self.st.locked {
+                    return;
+                }
                 let kind = crate::popups::KINDS.iter().copied().find(|k| *k == &c[6..]).unwrap_or("sys");
                 // из терминала или хоткея: у правого (бокового — у нижнего) конца бара
                 let out = self.focus_out();
@@ -171,7 +218,10 @@ impl crate::app::App {
             // свои обои: путь; без пути — пиксельные из палитры
             c if c == "wallpaper" || c.starts_with("wallpaper ") => self.set_wall(&c["wallpaper".len()..]),
             c if c == "curtain" || c.starts_with("curtain ") => self.curtain_cmd(&c["curtain".len()..]),
-            "cast-hide" => self.cast_pick(),
+            "cast-hide"
+                if !self.st.locked => {
+                    self.cast_pick();
+                }
             _ => {}
         }
     }
@@ -186,5 +236,37 @@ impl crate::app::App {
             self.tab_probe();
         }
         self.dirty(&SKind::Modal);
+    }
+}
+
+/// разбор аргументов `screenshot [area|window|screen] [delay_sec]`: отклоняем флаги и мусор
+fn screenshot_argv(cmd: &str) -> Option<Vec<String>> {
+    let mut w = cmd.split_whitespace().skip(1);
+    let mode = w.next().unwrap_or("area");
+    if !matches!(mode, "area" | "window" | "screen") {
+        return None;
+    }
+    let mut a = vec!["yami-shot".to_string(), mode.to_string()];
+    if let Some(d) = w.next() {
+        let secs: u32 = d.parse().ok()?;
+        a.extend(["--delay".to_string(), secs.to_string()]);
+    }
+    if w.next().is_some() {
+        return None;
+    }
+    Some(a)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::screenshot_argv;
+
+    #[test]
+    fn screenshot_validates_mode_and_delay() {
+        assert_eq!(screenshot_argv("screenshot"), Some(vec!["yami-shot".into(), "area".into()]));
+        assert_eq!(screenshot_argv("screenshot window 3"), Some(vec!["yami-shot".into(), "window".into(), "--delay".into(), "3".into()]));
+        assert_eq!(screenshot_argv("screenshot --evil"), None);
+        assert_eq!(screenshot_argv("screenshot area --bad"), None);
+        assert_eq!(screenshot_argv("screenshot area 1 extra"), None);
     }
 }

@@ -157,7 +157,7 @@ impl Dispatch<top::ZwlrForeignToplevelHandleV1, ()> for App {
             top::Event::OutputLeave { output } => t.outputs.retain(|o| *o != output),
             top::Event::State { state } => {
                 // массив u32 в порядке байт машины: 0 maximized, 1 minimized, 2 activated, 3 fullscreen
-                let st: Vec<u32> = state.chunks_exact(4).map(|c| u32::from_ne_bytes([c[0], c[1], c[2], c[3]])).collect();
+                let st: Vec<u32> = state.as_chunks::<4>().0.iter().map(|c| u32::from_ne_bytes([c[0], c[1], c[2], c[3]])).collect();
                 let was = t.active;
                 t.max = st.contains(&0);
                 t.min = st.contains(&1);

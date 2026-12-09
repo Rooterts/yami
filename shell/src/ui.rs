@@ -205,6 +205,7 @@ pub enum Act {
     Dnd,
     NotifClear,
     NotifDel(u32),
+    #[allow(clippy::enum_variant_names)]
     NotifAct(u32, String),
     NotifClick(u32),
     SysMon,

@@ -55,6 +55,8 @@ impl Out {
     }
 }
 
+type RevertSnap = (Vec<(std::path::PathBuf, Option<String>)>, Instant);
+
 #[derive(Default)]
 pub struct Disp {
     pub outs: Vec<Out>,
@@ -63,8 +65,8 @@ pub struct Disp {
     pub edited: bool,
     /// откуда начали тащить экран
     pub drag: Option<(i32, i32)>,
-    /// прежний outputs.kdl (None — его не было) и когда откатить
-    pub revert: Option<(Option<String>, Instant)>,
+    /// прежние файлы экранов (на Hyprland — и monitors.lua, и monitors.conf) и когда откатить
+    pub revert: Option<RevertSnap>,
     pub reload_at: Option<Instant>,
     /// масштаб схемы и её начало (замирают, пока тащим)
     view: Cell<(f64, f64, f64)>,
@@ -526,12 +528,20 @@ impl App {
     }
 
     fn disp_apply(&mut self) {
-        let p = path();
-        let prev = std::fs::read_to_string(&p).ok();
+        let targets: Vec<std::path::PathBuf> = if hypr() {
+            let d = crate::hyprcfg::monitors_path().parent().map(|p| p.to_path_buf()).unwrap_or_else(|| crate::config::config_dir().join("yami/hypr"));
+            vec![d.join("monitors.lua"), d.join("monitors.conf")]
+        } else {
+            vec![path()]
+        };
+        let prev: Vec<(std::path::PathBuf, Option<String>)> = targets.into_iter().map(|p| {
+            let old = std::fs::read_to_string(&p).ok();
+            (p, old)
+        }).collect();
         if hypr() {
             crate::hyprcfg::write_monitors(&self.st.disp.outs);
         } else {
-            let _ = crate::config::write_atomic(&p, &kdl(&self.st.disp.outs));
+            let _ = crate::config::write_atomic(&path(), &kdl(&self.st.disp.outs));
         }
         crate::login::publish(&self.st.set);
         self.st.disp.edited = false;
@@ -540,16 +550,19 @@ impl App {
 
     fn disp_revert(&mut self) {
         let Some((prev, _)) = self.st.disp.revert.take() else { return };
-        let p = path();
-        match prev {
-            Some(t) => {
-                let _ = crate::config::write_atomic(&p, &t);
-            }
-            None => {
-                let _ = std::fs::remove_file(&p);
+        for (p, old) in prev {
+            match old {
+                Some(t) => {
+                    let _ = crate::config::write_atomic(&p, &t);
+                }
+                None => {
+                    let _ = std::fs::remove_file(&p);
+                }
             }
         }
         if hypr() {
+            // обновить yami.lua/yami.conf, чтобы не оставался битый source на удалённый monitors.conf
+            crate::hyprcfg::write(&self.st.set, self.st.curtain.is_some());
             crate::hyprcfg::reload_now();
         }
         crate::login::publish(&self.st.set);

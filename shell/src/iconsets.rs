@@ -216,33 +216,69 @@ pub fn install(src: &Path) -> Result<Vec<String>, String> {
 }
 
 /// архив в папку to. bsdtar и GNU tar не пишут за её пределы (`..` и абсолютные пути режутся),
-/// unzip — тоже
+/// unzip — тоже; после распаковки проверяем лимиты (защита от zip-bomb) и убираем внешние ссылки
 fn unpack(src: &Path, to: &Path) -> Result<(), String> {
-    let low = src.to_string_lossy().to_lowercase();
+    let abs = std::fs::canonicalize(src).unwrap_or_else(|_| src.to_path_buf());
+    let low = abs.to_string_lossy().to_lowercase();
     let mut c = if crate::proc::have("bsdtar") {
         let mut c = std::process::Command::new("bsdtar");
-        c.arg("-xf").arg(src).arg("-C").arg(to);
+        c.arg("-xf").arg(&abs).arg("-C").arg(to);
         c
     } else if low.ends_with(".zip") {
         let mut c = std::process::Command::new("unzip");
-        c.arg("-qq").arg("-o").arg(src).arg("-d").arg(to);
+        c.arg("-qq").arg("-o").arg("-d").arg(to).arg("--").arg(&abs);
         c
     } else {
         let mut c = std::process::Command::new("tar");
-        c.arg("-xf").arg(src).arg("-C").arg(to).arg("--no-same-owner");
+        c.arg("--force-local").arg("-xf").arg(&abs).arg("-C").arg(to).arg("--no-same-owner");
         c
     };
     let out = c.stdin(std::process::Stdio::null()).output().map_err(|e| e.to_string())?;
-    if out.status.success() {
-        Ok(())
-    } else {
-        Err(String::from_utf8_lossy(&out.stderr).lines().next().unwrap_or("unpack failed").chars().take(160).collect())
+    if !out.status.success() {
+        return Err(String::from_utf8_lossy(&out.stderr).lines().next().unwrap_or("unpack failed").chars().take(160).collect());
     }
+    sanitize_extracted(to)
+}
+
+/// проверка распакованного архива: потолок файлов/размера и удаление симлинков наружу
+fn sanitize_extracted(root: &Path) -> Result<(), String> {
+    const MAX_FILES: usize = 30_000;
+    const MAX_BYTES: u64 = 512 << 20;
+    let canon_root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let mut stack = vec![canon_root.clone()];
+    let (mut files, mut bytes) = (0usize, 0u64);
+    while let Some(d) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(&d) else { continue };
+        for e in rd.flatten() {
+            files += 1;
+            if files > MAX_FILES {
+                return Err(crate::tf!("в архиве слишком много файлов", "the archive has too many files", "o arquivo tem arquivos demais"));
+            }
+            let p = e.path();
+            let Ok(m) = std::fs::symlink_metadata(&p) else { continue };
+            if m.file_type().is_symlink() {
+                let safe = std::fs::canonicalize(&p).is_ok_and(|t| t.starts_with(&canon_root));
+                if !safe {
+                    let _ = std::fs::remove_file(&p);
+                }
+            } else if m.is_dir() {
+                stack.push(p);
+            } else {
+                bytes = bytes.saturating_add(m.len());
+                if bytes > MAX_BYTES {
+                    return Err(crate::tf!("распакованный архив больше 512 МБ", "the unpacked archive is over 512 MB", "o arquivo descompactado passa de 512 MB"));
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// папки наборов: сама папка, если это набор, иначе наборы в ней (до трёх уровней)
 fn theme_dirs(root: &Path) -> Vec<PathBuf> {
-    let is_set = |d: &Path| d.join("index.theme").is_file() || d.join("cursors").is_dir();
+    let real_file = |p: PathBuf| std::fs::symlink_metadata(p).is_ok_and(|m| m.is_file());
+    let real_dir = |p: PathBuf| std::fs::symlink_metadata(p).is_ok_and(|m| m.is_dir());
+    let is_set = |d: &Path| real_file(d.join("index.theme")) || real_dir(d.join("cursors"));
     if is_set(root) {
         return vec![root.to_path_buf()];
     }

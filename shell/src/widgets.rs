@@ -327,9 +327,9 @@ pub fn graph(ui: &mut Ui, r: R, data: &[f32], style: &str, anim: &str, phase: f3
         let p2: Vec<f32> = d2.iter().rev().take(n).rev().copied().collect();
         let cnt2 = p2.len();
         let mut py: Option<i32> = None;
-        for i in 0..cnt2 {
+        for (i, val) in p2.iter().enumerate() {
             let x = r.right() - ((cnt2 - i) as i32) * col - shift + col;
-            let y = base - (p2[i].clamp(0.0, 1.0) * r.h as f32).round().max(1.0) as i32;
+            let y = base - (val.clamp(0.0, 1.0) * r.h as f32).round().max(1.0) as i32;
             ui.cv.fill(R::new(x, y - 1, col, 2), c2);
             if let Some(p) = py {
                 let (a, b) = (p.min(y), p.max(y));

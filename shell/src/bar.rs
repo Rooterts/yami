@@ -39,45 +39,6 @@ pub fn geo(s: &Settings, ow: i32) -> (i32, i32, i32) {
     (m, side, H + SHADE)
 }
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn shapes() {
-        let mut s = crate::config::Settings::default();
-        assert_eq!(super::geo(&s, 1920), (0, 0, super::H));
-        s.bar_float = true;
-        assert_eq!(super::geo(&s, 1920), (6, 6, super::H + super::SHADE));
-        s.bar_width_pc = 60;
-        let (top, side, _) = super::geo(&s, 1920);
-        // 60 % монитора; поля по бокам одинаковые, поэтому ±1 px
-        assert_eq!(top, 6);
-        assert!((1920 - 2 * side - super::SHADE - 1152).abs() <= 1);
-        // узкий монитор и большой отступ — без паники, плашка в пределах экрана
-        s.bar_margin = 32;
-        s.bar_width_pc = 30;
-        for ow in [0, 1, 100, 250, 300] {
-            assert!(super::geo(&s, ow).1 >= 0);
-        }
-        for ow in [640, 1280, 3840] {
-            let (_, side, _) = super::geo(&s, ow);
-            assert!(side >= 32 && 2 * side + 240 <= ow, "{ow}");
-        }
-    }
-
-    #[test]
-    fn rate_fits_three_signs() {
-        use super::rate3;
-        assert_eq!(rate3(0.0), "0K");
-        assert_eq!(rate3(9.0 * 1024.0), "9K");
-        assert_eq!(rate3(596.0 * 1024.0), ".6M");
-        assert_eq!(rate3(12.0 * 1048576.0), "12M");
-        assert_eq!(rate3(1.5 * 1073741824.0), "2G");
-        for b in [0.0, 1e3, 1e5, 101_900.0, 1e6, 1e7, 1.04e8, 1e8, 1e9, 1e10, 1e11] {
-            assert!(rate3(b).chars().count() <= 3, "{b} → {}", rate3(b));
-        }
-    }
-}
-
 /// бар у нижнего края экрана
 pub fn low(s: &Settings) -> bool {
     s.bar_pos == "bottom"
@@ -153,6 +114,7 @@ pub fn draw(ui: &mut Ui, st: &State, out: &str, w: i32, h: i32) {
 /// ряд модулей от x0 в сторону dir (1 — вправо, -1 — влево). Разделитель — только между двумя
 /// видимыми модулями: без пар и висячих по краям. Возвращает внешний край последнего модуля (x0,
 /// если модулей нет); draw = false — только меряет; tw — ширина окон стола в этом ряду (0 — их нет)
+#[allow(clippy::too_many_arguments)]
 fn row(ui: &mut Ui, st: &State, out: &str, list: &mut dyn Iterator<Item = &String>, x0: i32, dir: i32, draw: bool, tw: i32) -> i32 {
     let (gap, sw) = (st.set.num("bar_gap"), st.set.num("bar_sep_w"));
     let mut x = x0;
@@ -674,6 +636,7 @@ fn draw_v(ui: &mut Ui, st: &State, out: &str, h: i32) {
 }
 
 /// столбец модулей от y0 вниз (dir 1) или вверх (-1); как `row`, только по вертикали
+#[allow(clippy::too_many_arguments)]
 fn col(ui: &mut Ui, st: &State, out: &str, list: &mut dyn Iterator<Item = &String>, y0: i32, dir: i32, draw: bool, th: i32) -> i32 {
     let (gap, sw) = (st.set.num("bar_gap"), st.set.num("bar_sep_w"));
     let mut y = y0;
@@ -747,6 +710,7 @@ fn vtext(ui: &mut Ui, st: &State, y: i32, s: &str, c: crate::gfx::C) {
 }
 
 /// значок и под ним короткая подпись (громкость, погода, батарея…): высота 30 или 14 без подписи
+#[allow(clippy::too_many_arguments)]
 fn vstack(ui: &mut Ui, st: &State, y: i32, icon: &str, ic: crate::gfx::C, label: &str, lc: crate::gfx::C, act: Act, measure: bool) -> i32 {
     let h = if label.is_empty() { 14 } else { 30 };
     if !measure {
@@ -1357,4 +1321,43 @@ struct BarPlace {
 /// экрана из списка нет (ноутбук без своего монитора) — тоже везде, иначе бара не осталось бы нигде
 pub fn shown_on(list: &[String], present: &[String], out: &str) -> bool {
     list.is_empty() || list.iter().any(|o| o == out) || !present.iter().any(|n| list.contains(n))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn shapes() {
+        let mut s = crate::config::Settings::default();
+        assert_eq!(super::geo(&s, 1920), (0, 0, super::H));
+        s.bar_float = true;
+        assert_eq!(super::geo(&s, 1920), (6, 6, super::H + super::SHADE));
+        s.bar_width_pc = 60;
+        let (top, side, _) = super::geo(&s, 1920);
+        // 60 % монитора; поля по бокам одинаковые, поэтому ±1 px
+        assert_eq!(top, 6);
+        assert!((1920 - 2 * side - super::SHADE - 1152).abs() <= 1);
+        // узкий монитор и большой отступ — без паники, плашка в пределах экрана
+        s.bar_margin = 32;
+        s.bar_width_pc = 30;
+        for ow in [0, 1, 100, 250, 300] {
+            assert!(super::geo(&s, ow).1 >= 0);
+        }
+        for ow in [640, 1280, 3840] {
+            let (_, side, _) = super::geo(&s, ow);
+            assert!(side >= 32 && 2 * side + 240 <= ow, "{ow}");
+        }
+    }
+
+    #[test]
+    fn rate_fits_three_signs() {
+        use super::rate3;
+        assert_eq!(rate3(0.0), "0K");
+        assert_eq!(rate3(9.0 * 1024.0), "9K");
+        assert_eq!(rate3(596.0 * 1024.0), ".6M");
+        assert_eq!(rate3(12.0 * 1048576.0), "12M");
+        assert_eq!(rate3(1.5 * 1073741824.0), "2G");
+        for b in [0.0, 1e3, 1e5, 101_900.0, 1e6, 1e7, 1.04e8, 1e8, 1e9, 1e10, 1e11] {
+            assert!(rate3(b).chars().count() <= 3, "{b} → {}", rate3(b));
+        }
+    }
 }

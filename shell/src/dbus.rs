@@ -328,19 +328,31 @@ fn name_owner(c: &Connection, bus: &str) -> String {
 
 struct Watcher {
     items: Regs,
-    tx: Sender<Msg>,
+    refresh: std::sync::mpsc::SyncSender<(String, String)>,
 }
 
 #[zbus::interface(name = "org.kde.StatusNotifierWatcher")]
 impl Watcher {
     fn register_status_notifier_item(&self, service: &str, #[zbus(header)] hdr: zbus::message::Header<'_>) {
         let sender = hdr.sender().map(|s| s.to_string()).unwrap_or_default();
-        let (bus, path) = if service.starts_with('/') { (sender.clone(), service.to_string()) } else { (service.to_string(), "/StatusNotifierItem".to_string()) };
+        if sender.is_empty() {
+            return;
+        }
+        let (bus, path) = if service.starts_with('/') {
+            (sender.clone(), service.to_string())
+        } else {
+            // чужой клиент не может захватить well-known имя другого приложения
+            if let Some(c) = CONN.get() {
+                if name_owner(c, service) != sender {
+                    return;
+                }
+            }
+            (service.to_string(), "/StatusNotifierItem".to_string())
+        };
         if !reg_put(&self.items, Reg { bus: bus.clone(), path: path.clone(), owner: sender }) {
             return;
         }
-        let tx = self.tx.clone();
-        std::thread::spawn(move || refresh_item(&bus, &path, &tx));
+        let _ = self.refresh.try_send((bus, path));
     }
     fn register_status_notifier_host(&self, _service: &str) {}
     #[zbus(property)]
@@ -387,7 +399,7 @@ fn pixmap(v: Option<OwnedValue>) -> Option<Img> {
         return None;
     }
     let mut img = image::RgbaImage::new(w as u32, h as u32);
-    for (i, px) in d.chunks_exact(4).take((w * h) as usize).enumerate() {
+    for (i, px) in d.as_chunks::<4>().0.iter().take((w * h) as usize).enumerate() {
         // ARGB32 в сетевом порядке
         img.put_pixel(i as u32 % w as u32, i as u32 / w as u32, image::Rgba([px[1], px[2], px[3], px[0]]));
     }
@@ -490,7 +502,11 @@ pub fn tray_call(bus: &str, path: &str, method: &'static str, x: i32, y: i32) {
     });
 }
 
-fn menu_item(v: &Value, svc: &str, mpath: &str) -> Option<MItem> {
+fn menu_item(v: &Value, svc: &str, mpath: &str, depth: usize, budget: &mut usize) -> Option<MItem> {
+    if depth > 8 || *budget == 0 {
+        return None;
+    }
+    *budget -= 1;
     let v = match v {
         Value::Value(b) => b.as_ref(),
         x => x,
@@ -527,7 +543,10 @@ fn menu_item(v: &Value, svc: &str, mpath: &str) -> Option<MItem> {
     let mut children = vec![];
     if let Some(Value::Array(a)) = f.get(2) {
         for c in a.inner() {
-            if let Some(m) = menu_item(c, svc, mpath) {
+            if *budget == 0 {
+                break;
+            }
+            if let Some(m) = menu_item(c, svc, mpath, depth + 1, budget) {
                 children.push(m);
             }
         }
@@ -559,9 +578,11 @@ pub fn tray_menu(service: &str, bus: &str, menu: &str, tx: Sender<Msg>) {
         let Ok(p) = Proxy::new(c, bus.clone(), menu.clone(), "com.canonical.dbusmenu") else { return };
         let _ = p.call_method("AboutToShow", &(0i32,));
         let Ok(m) = p.call_method("GetLayout", &(0i32, -1i32, Vec::<String>::new())) else { return };
-        let Ok((_rev, (_, _, kids))): Result<(u32, (i32, HashMap<String, OwnedValue>, Vec<OwnedValue>)), _> = m.body().deserialize() else { return };
+        type LayoutReply = (u32, (i32, HashMap<String, OwnedValue>, Vec<OwnedValue>));
+        let Ok((_rev, (_, _, kids))): Result<LayoutReply, _> = m.body().deserialize() else { return };
         let key = format!("{bus}|{menu}");
-        let items: Vec<MItem> = kids.iter().filter_map(|k| menu_item(k, &key, &menu)).collect();
+        let mut budget = 256usize;
+        let items: Vec<MItem> = kids.iter().filter_map(|k| menu_item(k, &key, &menu, 0, &mut budget)).collect();
         let _ = tx.send(Msg::TrayMenu(svc, items));
     });
 }
@@ -604,7 +625,14 @@ pub fn spawn(tx: Sender<Msg>, notif: bool, tray: bool) {
             }
             // трей: свой наблюдатель, а если он уже есть — подключаемся к нему хостом
             let items: Regs = Arc::new(Mutex::new(Vec::new()));
-            let _ = c.object_server().at("/StatusNotifierWatcher", Watcher { items: items.clone(), tx: tx.clone() });
+            let (rtx, rrx) = std::sync::mpsc::sync_channel::<(String, String)>(64);
+            let r_tx = tx.clone();
+            let _ = std::thread::Builder::new().name("tray-refresh".into()).spawn(move || {
+                for (bus, path) in rrx {
+                    refresh_item(&bus, &path, &r_tx);
+                }
+            });
+            let _ = c.object_server().at("/StatusNotifierWatcher", Watcher { items: items.clone(), refresh: rtx });
             let own = c.request_name_with_flags("org.kde.StatusNotifierWatcher", RequestNameFlags::DoNotQueue.into()).is_ok();
             let host = format!("org.kde.StatusNotifierHost-{}", std::process::id());
             let _ = c.request_name(host.as_str());

@@ -754,8 +754,7 @@ mod tests {
         assert!(rules(&s, Dialect::Lua, false).contains(r#"layer({ match = { namespace = "^yami-" }, no_anim = true })"#));
         assert!(rules(&s, Dialect::Legacy, false).contains("layerrule = noanim, ^yami-\n"));
         // значок шторки зрители не видят, даже когда уведомления им показывают
-        let mut s = Settings::default();
-        s.notif_cast = true;
+        let s = Settings { notif_cast: true, ..Settings::default() };
         assert!(rules(&s, Dialect::Lua, true).contains(r#"layer({ match = { namespace = "^yami-curtain-badge$" }, no_screen_share = true })"#));
         assert!(rules(&s, Dialect::Lua, true).contains(r#"rule({ match = { class = ".*" }, no_screen_share = true })"#));
     }

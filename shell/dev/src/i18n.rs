@@ -42,17 +42,25 @@ fn fields(s: &str) -> Vec<String> {
     out
 }
 
-/// строка без её // комментария (содержимое строк остаётся)
+/// строка без её // комментария (содержимое строк остаётся; учитываются экранированные `\\`)
 fn code_part(line: &str) -> String {
-    let (mut out, mut instr, chars) = (String::new(), false, line.char_indices().collect::<Vec<_>>());
-    for (k, (at, c)) in chars.iter().enumerate() {
-        if !instr && line[*at..].starts_with("//") {
+    let (mut out, mut instr, mut esc) = (String::new(), false, false);
+    for (at, c) in line.char_indices() {
+        if !instr && line[at..].starts_with("//") {
             break;
         }
-        if *c == '"' && (k == 0 || chars[k - 1].1 != '\\') {
-            instr = !instr;
+        if instr {
+            if esc {
+                esc = false;
+            } else if c == '\\' {
+                esc = true;
+            } else if c == '"' {
+                instr = false;
+            }
+        } else if c == '"' {
+            instr = true;
         }
-        out.push(*c);
+        out.push(c);
     }
     out
 }
@@ -337,8 +345,8 @@ fn coverage(dirs: &[PathBuf]) -> (Vec<String>, String) {
             got += k;
             all += need.len();
         }
-        if all > 0 {
-            line.push(format!("{code} {}%", got * 100 / all));
+        if let Some(pct) = (got * 100).checked_div(all) {
+            line.push(format!("{code} {pct}%"));
         }
     }
     (problems, line.join(", "))

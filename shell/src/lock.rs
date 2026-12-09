@@ -96,10 +96,10 @@ impl App {
                     let _ = tx.send(crate::app::Msg::Pam(ok));
                 });
             }
-            Keysym::Escape => self.st.lock_field.clear(),
+            Keysym::Escape => self.st.lock_field.wipe(),
             _ => {
                 let mods = self.mods;
-                App::edit_field(&mut self.st.lock_field, e, &mods);
+                App::edit_secret(&mut self.st.lock_field, e, &mods);
             }
         }
         for l in self.lock_surfs.iter_mut() {
@@ -193,7 +193,10 @@ impl App {
     }
 
     pub(crate) fn draw_lock(&mut self, i: usize) {
-        let main = self.lock_surfs[i].output == self.focus_out() || self.lock_surfs.len() == 1;
+        let focus = self.focus_out();
+        let has_focus = self.lock_surfs.iter().any(|l| l.output == focus && self.outputs.outputs().any(|o| o == l.wl));
+        let first_live = self.lock_surfs.iter().position(|l| self.outputs.outputs().any(|o| o == l.wl)).unwrap_or(0);
+        let main = self.lock_surfs.len() == 1 || (has_focus && self.lock_surfs[i].output == focus) || (!has_focus && i == first_live);
         let ls = &mut self.lock_surfs[i];
         ls.dirty = false;
         let (w, h) = (ls.w, ls.h);
@@ -201,15 +204,24 @@ impl App {
             return;
         }
         let (pw, ph) = if ls.vp.is_none() || ls.scale == 1.0 { (w, h) } else { crate::gfx::phys(w, h, ls.scale) };
+        if pw <= 0 || ph <= 0 {
+            return;
+        }
         let up = (pw, ph) != (w, h);
-        let need = (pw * ph * 4) as usize;
+        let Some(need) = (pw as usize).checked_mul(ph as usize).and_then(|n| n.checked_mul(4)) else { return };
         if ls.pool.as_ref().map(|p| p.len() < need).unwrap_or(true) {
-            ls.pool = SlotPool::new(need * 2, &self.shm).ok();
+            let Some(cap) = need.checked_mul(2) else { return };
+            ls.pool = SlotPool::new(cap, &self.shm).ok();
         }
         let Some(pool) = ls.pool.as_mut() else { return };
-        let Ok((buffer, bytes)) = pool.create_buffer(pw, ph, pw * 4, wl_shm::Format::Argb8888) else { return };
+        let Some(stride) = pw.checked_mul(4) else { return };
+        let Ok((buffer, bytes)) = pool.create_buffer(pw, ph, stride, wl_shm::Format::Argb8888) else { return };
+        if bytes.as_ptr().align_offset(std::mem::align_of::<u32>()) != 0 {
+            return;
+        }
         let (out_ptr, out_len) = (bytes.as_mut_ptr() as *mut u32, bytes.len() / 4);
-        let mut scratch: Vec<u32> = if up { vec![0; (w * h) as usize] } else { vec![] };
+        let Some(log_len) = (w as usize).checked_mul(h as usize) else { return };
+        let mut scratch: Vec<u32> = if up { vec![0; log_len] } else { vec![] };
         let buf: &mut [u32] = if up { &mut scratch } else { unsafe { std::slice::from_raw_parts_mut(out_ptr, out_len) } };
         let sid = LOCK_BASE + i as u32;
         let ptr = self.ptr.filter(|p| p.0 == sid).map(|p| (p.1, p.2));

@@ -69,6 +69,34 @@ pub fn look(set: &Settings) -> String {
 
 static LAST: Mutex<String> = Mutex::new(String::new());
 
+/// записать байты в папку вида экрана входа атомарно (O_EXCL | O_NOFOLLOW) с правами 0644 до rename
+fn write_look_bytes(dst: &Path, data: &[u8]) -> bool {
+    use std::io::Write;
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let name = dst.file_name().map(|n| n.to_string_lossy()).unwrap_or_default();
+    let pid = std::process::id();
+    let Some((tmp, mut f)) = (0..32).find_map(|_| {
+        let s = SEQ.fetch_add(1, Ordering::Relaxed);
+        let cand = dst.with_file_name(format!(".{name}.tmp~{pid}-{s}"));
+        std::fs::OpenOptions::new().write(true).create_new(true).custom_flags(libc::O_NOFOLLOW).open(&cand).ok().map(|f| (cand, f))
+    }) else {
+        return false;
+    };
+    let ok = f.write_all(data)
+        .and_then(|_| f.set_permissions(std::fs::Permissions::from_mode(0o644)))
+        .and_then(|_| f.sync_all())
+        .is_ok();
+    drop(f);
+    if ok && std::fs::rename(&tmp, dst).is_ok() {
+        true
+    } else {
+        let _ = std::fs::remove_file(&tmp);
+        false
+    }
+}
+
 /// look.json, если вид изменился (настройки, палитра, мониторы, раскладки)
 pub fn publish(set: &Settings) {
     let text = look(set);
@@ -78,16 +106,9 @@ pub fn publish(set: &Settings) {
     }
     let p = dir().join("look.json");
     if std::fs::read_to_string(&p).ok().as_deref() != Some(text.as_str()) {
-        let _ = crate::config::write_atomic(&p, &text);
+        let _ = write_look_bytes(&p, text.as_bytes());
     }
-    readable(&p);
     *last = text;
-}
-
-/// экран входа работает от своего пользователя: файл — на чтение всем, какой бы ни была umask
-fn readable(p: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o644)).is_ok()
 }
 
 fn key_file() -> PathBuf {
@@ -114,11 +135,9 @@ pub fn wall(img: &Img, key: &str) {
     let kf = key_file();
     let rgb: Vec<u8> = img.px.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]).collect();
     let Some(buf) = image::RgbImage::from_raw(img.w as u32, img.h as u32, rgb) else { return };
-    let (tmp, dst) = (dir().join(".wall.png.tmp"), dir().join("wall.png"));
-    if buf.save_with_format(&tmp, image::ImageFormat::Png).is_ok() && readable(&tmp) && std::fs::rename(&tmp, &dst).is_ok() {
+    let mut png = std::io::Cursor::new(Vec::new());
+    if buf.write_to(&mut png, image::ImageFormat::Png).is_ok() && write_look_bytes(&dir().join("wall.png"), png.get_ref()) {
         let _ = crate::config::write_atomic(&kf, key);
-    } else {
-        let _ = std::fs::remove_file(&tmp);
     }
 }
 

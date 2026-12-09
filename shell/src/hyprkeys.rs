@@ -247,8 +247,7 @@ mod tests {
         // своя клавиша ниже строки yami убирает нашу: обёртка hl.bind — после всех наших
         assert!(lua.find("hl.bind = function(keys, ...)").unwrap() > lua.rfind("bind(\"SUPER").unwrap(), "{lua}");
         // кавычки и переводы строк из своих команд не ломают Lua
-        let mut s = Settings::default();
-        s.custom_binds = vec![crate::keys::Custom { key: "Mod+Y".into(), cmd: "notify-send \"a\nb\"".into() }];
+        let s = Settings { custom_binds: vec![crate::keys::Custom { key: "Mod+Y".into(), cmd: "notify-send \"a\nb\"".into() }], ..Settings::default() };
         assert!(binds(&s, Dialect::Lua).contains(r#"hl.dsp.exec_cmd("notify-send \"a\nb\"")"#));
         assert!(binds(&s, Dialect::Legacy).contains("exec, notify-send \"a; b\"\n"));
         // # в старом конфиге — комментарий: команда «#1» осталась бы без конца

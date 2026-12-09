@@ -164,13 +164,12 @@ mod tests {
     fn murmur2(b: &[u8]) -> u32 {
         let m = 0x5bd1_e995u32;
         let mut h = b.len() as u32;
-        let mut c = b.chunks_exact(4);
-        for k in &mut c {
-            let mut k = u32::from_le_bytes([k[0], k[1], k[2], k[3]]).wrapping_mul(m);
+        let (chunks, r) = b.as_chunks::<4>();
+        for k in chunks {
+            let mut k = u32::from_le_bytes(*k).wrapping_mul(m);
             k ^= k >> 24;
             h = h.wrapping_mul(m) ^ k.wrapping_mul(m);
         }
-        let r = c.remainder();
         if !r.is_empty() {
             for (i, x) in r.iter().enumerate() {
                 h ^= (*x as u32) << (8 * i);

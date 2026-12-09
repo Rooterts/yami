@@ -315,6 +315,10 @@ fn status(y: &Sty) -> i32 {
 }
 
 fn restart(y: &Sty, force: bool) -> i32 {
+    if !force && crate::lock::was_locked() {
+        eprintln!(" {} {}", y.warn("!"), crate::tf!("экран заблокирован — не перезапускаю (yami restart --force)", "screen is locked: not restarting (yami restart --force)", "a tela está bloqueada: sem reiniciar (yami restart --force)"));
+        return 3;
+    }
     if !force && crate::niri::game_focused() {
         eprintln!(" {} {}", y.warn("!"), crate::tf!("в фокусе игра — не перезапускаю (yami restart --force)", "a game has focus: not restarting (yami restart --force)", "um jogo está em foco: sem reiniciar (yami restart --force)"));
         return 3;

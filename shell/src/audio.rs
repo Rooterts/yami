@@ -444,8 +444,8 @@ fn viz_thread(tx: Sender<Msg>) {
                     }
                     // кольцо: старое влево, новые отсчёты в хвост — без выделений на каждые 12 мс
                     ring.copy_within(CHUNK.., 0);
-                    for (d, b) in ring[N - CHUNK..].iter_mut().zip(buf.chunks_exact(2)) {
-                        *d = i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0;
+                    for (d, b) in ring[N - CHUNK..].iter_mut().zip(buf.as_chunks::<2>().0) {
+                        *d = i16::from_le_bytes(*b) as f32 / 32768.0;
                     }
                     // спектр — раз в кадр (~30 мс), а не на каждый кусок: втрое меньше работы
                     if last_send.elapsed().as_millis() < 30 {

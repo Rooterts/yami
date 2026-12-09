@@ -113,7 +113,7 @@ impl App {
                 // сети не хватило пароля — поле под ней, курсор в нём
                 if !n.ask.is_empty() && (self.st.popup_is("net") || tab) {
                     self.st.wifi_target = n.ask.clone();
-                    self.st.wifi_pass.clear();
+                    self.st.wifi_pass.wipe();
                     self.st.field_focus = Some("wifi");
                 }
                 self.st.net = n;

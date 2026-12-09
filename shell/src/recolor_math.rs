@@ -102,6 +102,16 @@ pub fn scale_v(h: &str, k: f64) -> String {
 #[derive(Clone, Default)]
 pub struct P(pub HashMap<String, String>);
 
+/// строгий шестнадцатеричный цвет `#rrggbb`: ничего лишнего не попадёт в KDL/CSS/kitty
+fn clean_hex(s: &str) -> Option<String> {
+    let h = s.trim().strip_prefix('#').unwrap_or(s.trim());
+    if h.len() == 6 && h.bytes().all(|b| b.is_ascii_hexdigit()) {
+        Some(format!("#{}", h.to_ascii_lowercase()))
+    } else {
+        None
+    }
+}
+
 impl P {
     pub fn g(&self, k: &str) -> &str {
         self.0.get(k).map_or("#000000", |s| s.as_str())
@@ -118,12 +128,23 @@ impl P {
     }
     pub fn parse(text: &str) -> Option<P> {
         let v: serde_json::Value = serde_json::from_str(text).ok()?;
-        Some(P(v.as_object()?.iter().filter_map(|(k, x)| Some((k.clone(), x.as_str()?.to_string()))).collect()))
+        let mut out = HashMap::new();
+        for (k, x) in v.as_object()? {
+            let Some(s) = x.as_str() else { continue };
+            if k == "mode" {
+                out.insert(k.clone(), if s == "light" { "light" } else { "dark" }.to_string());
+            } else if let Some(c) = clean_hex(s) {
+                out.insert(k.clone(), c);
+            }
+        }
+        (!out.is_empty()).then_some(P(out))
     }
 }
 
 /// те же оттенки, что выводит шелл (theme.rs), — для запуска без шелла
 pub fn derive(accent: &str, tint: f64, light: bool) -> P {
+    let accent_clean = clean_hex(accent).unwrap_or_else(|| "#c4161c".to_string());
+    let accent = accent_clean.as_str();
     if light {
         return derive_light(accent, tint);
     }
@@ -222,4 +243,20 @@ pub fn wallpaper_img(p: &P, w: u32, h: u32) -> RgbImage {
         }
     }
     img
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn palette_rejects_config_injection() {
+        let bad = r##"{"accent": "#ff0000\"\nspawn \"id\"", "bg": "#101010", "mode": "light"}"##;
+        let p = P::parse(bad).unwrap();
+        assert_eq!(p.g("bg"), "#101010");
+        assert_eq!(p.g("mode"), "light");
+        assert!(!p.0.contains_key("accent"));
+        let d = derive("#00ff00\"\nspawn \"evil\"", 1.0, false);
+        assert_eq!(d.g("accent"), "#c4161c");
+    }
 }

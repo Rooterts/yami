@@ -107,6 +107,7 @@ impl SessionLockHandler for App {
         self.lock = None;
         self.drop_lock_surfs();
         self.st.locked = false;
+        self.st.lock_field.wipe();
         crate::lock::flag(false);
     }
     fn configure(&mut self, _: &Connection, _: &QueueHandle<Self>, surface: SessionLockSurface, c: SessionLockSurfaceConfigure, _: u32) {

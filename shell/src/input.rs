@@ -418,7 +418,7 @@ impl App {
                 if mods.ctrl {
                     // Ctrl+A/U/V — и в русской раскладке (по положению), и в AZERTY/Dvorak (по букве)
                     match crate::keys::latin_letter(e) {
-                        Some('U') => f.clear(),
+                        Some('U') => f.wipe(),
                         Some('A') => f.select_all(),
                         Some('V') => {
                             if let Some(t) = yami_px::ui::paste() {
@@ -436,5 +436,13 @@ impl App {
             }
         }
         true
+    }
+
+    /// ввод в поле пароля экрана блокировки: без Ctrl+V из буфера сессии, Ctrl+U затирает память
+    pub(crate) fn edit_secret(f: &mut Field, e: &KeyEvent, mods: &Modifiers) -> bool {
+        if mods.ctrl && crate::keys::latin_letter(e) == Some('V') {
+            return true;
+        }
+        App::edit_field(f, e, mods)
     }
 }

@@ -176,11 +176,7 @@ impl Welcome {
 
     /// нужен ли root/sudo для выбранного изменения (снятие модулей и установка yami-view идут в домашней папке)
     pub fn needs_root(&self) -> bool {
-        self.mods.iter().any(|m| match (m.have, m.want, m.id) {
-            (false, true, "files" | "play" | "shot" | "connect" | "login" | "games" | "fork") => true,
-            (true, false, "login") => true,
-            _ => false,
-        })
+        self.mods.iter().any(|m| matches!((m.have, m.want, m.id), (false, true, "files" | "play" | "shot" | "connect" | "login" | "games" | "fork") | (true, false, "login")))
     }
 
     fn more_tab(&self) -> Option<&'static Tab> {

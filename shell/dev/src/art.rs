@@ -50,6 +50,7 @@ impl D<'_> {
         }
     }
     /// прямоугольник со срезанными углами, рамка 1 px и жёсткая тень (как gfx.rs pxbox)
+    #[allow(clippy::too_many_arguments)]
     fn pxbox(&mut self, x: i64, y: i64, w: i64, h: i64, fill: C, edge: C, shadow: Option<C>) {
         if let Some(s) = shadow {
             self.notched(x + 3, y + 3, w, h, s);

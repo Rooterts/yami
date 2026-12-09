@@ -49,6 +49,7 @@ struct Askpass {
     dir: PathBuf,
     pass: Arc<Mutex<String>>,
     stop: Arc<AtomicBool>,
+    join: Option<std::thread::JoinHandle<()>>,
 }
 
 /// обёртка над паролем: затирается на любом выходе из функции (включая ошибки)
@@ -70,12 +71,15 @@ fn same_user(s: &UnixStream) -> bool {
 
 impl Askpass {
     fn start(password: &str) -> Option<Askpass> {
+        use std::os::unix::fs::PermissionsExt;
         let dir = yami_px::paths::private_tmp("yami-askpass").ok()?;
-        let a = Askpass { dir, pass: Arc::new(Mutex::new(password.to_string())), stop: Arc::new(AtomicBool::new(false)) };
+        let mut a = Askpass { dir, pass: Arc::new(Mutex::new(password.to_string())), stop: Arc::new(AtomicBool::new(false)), join: None };
         std::os::unix::fs::symlink(yami_px::paths::self_exe(), a.program()).ok()?;
-        let l = UnixListener::bind(a.dir.join("askpass")).ok()?;
+        let sock = a.dir.join("askpass");
+        let l = UnixListener::bind(&sock).ok()?;
+        let _ = std::fs::set_permissions(&sock, std::fs::Permissions::from_mode(0o600));
         let (pass, stop) = (a.pass.clone(), a.stop.clone());
-        std::thread::spawn(move || {
+        let jh = std::thread::spawn(move || {
             for s in l.incoming().flatten() {
                 if stop.load(Ordering::SeqCst) {
                     break;
@@ -88,6 +92,7 @@ impl Askpass {
                 yami_px::ui::wipe(&mut buf);
             }
         });
+        a.join = Some(jh);
         Some(a)
     }
 
@@ -102,6 +107,9 @@ impl Drop for Askpass {
         self.stop.store(true, Ordering::SeqCst);
         // нить ждёт в accept: подключение её будит, и она видит stop
         let _ = UnixStream::connect(self.dir.join("askpass"));
+        if let Some(j) = self.join.take() {
+            let _ = j.join();
+        }
         if let Ok(mut p) = self.pass.lock() {
             yami_px::ui::wipe(&mut p);
         }
@@ -152,20 +160,38 @@ pub fn start(modules: Vec<String>, lang: String, password: String, tx: calloop::
         // первая установка шла из папки, которой уже нет (/tmp после перезагрузки): своя копия заново
         if !script.exists() {
             send(Ev::Line("git clone yami".into()));
-            let ok = Command::new("git").env("GIT_TERMINAL_PROMPT", "0").args(["clone", "-q", "--filter=blob:none", REPO]).arg(&src).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success());
+            let ok = Command::new("git")
+                .env("GIT_TERMINAL_PROMPT", "0")
+                .args(["-c", "core.hooksPath=/dev/null", "clone", "-q", "--filter=blob:none", "--", REPO])
+                .arg(&src)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .is_ok_and(|s| s.success());
             if !ok {
                 return send(Ev::Done(Err(crate::tf!("нет исходников yami и не удалось их скачать: проверь интернет", "the yami sources are gone and could not be downloaded: check the internet", "os fontes do yami sumiram e não foi possível baixá-los: verifique a internet"))));
             }
-            // свежий клон стоит на main: модули ставятся от той версии, что стоит (её коммит, иначе её тег),
-            // а не от новее — её modules.lock и установщик могут ждать другой шелл
+            // свежий клон стоит на main: берём только проверенный тег или зафиксированный коммит установленной версии
             let st = crate::update::installed();
+            let set = crate::config::Settings::load();
+            let tag_ver = if st.version.is_empty() { env!("CARGO_PKG_VERSION").to_string() } else { st.version.clone() };
+            let tag_ref = format!("refs/tags/v{tag_ver}");
             let hex = !st.commit.is_empty() && st.commit.chars().all(|c| c.is_ascii_hexdigit());
-            let want = [if hex { st.commit.clone() } else { String::new() }, if st.version.is_empty() { String::new() } else { format!("refs/tags/v{}", st.version) }];
-            // оборванный переход откатывается сам (update::checkout): следующий вариант берётся с чистого дерева
-            for w in want.iter().filter(|w| !w.is_empty()) {
-                if crate::update::checkout(&src, w).is_ok() {
-                    break;
+            let mut picked = false;
+            if crate::update::checkout(&src, &tag_ref).is_ok() {
+                let sig = crate::update::verify(&src, &st, true, &set.update_verify, "tag", &tag_ref);
+                if !sig.is_empty() {
+                    let _ = std::fs::remove_dir_all(&src);
+                    return send(Ev::Done(Err(sig)));
                 }
+                picked = true;
+            } else if hex && crate::update::checkout(&src, &st.commit).is_ok() {
+                picked = true;
+            }
+            if !picked {
+                let _ = std::fs::remove_dir_all(&src);
+                return send(Ev::Done(Err(crate::tf!("не удалось проверить исходники версии yami", "could not verify the yami source version", "não foi possível verificar os fontes da versão do yami"))));
             }
         }
         let mut c = Command::new("bash");
