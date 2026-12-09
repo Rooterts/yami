@@ -133,22 +133,30 @@ fn lib() -> Option<&'static Lib> {
             let p = unsafe { libc::dlsym(h, name.as_ptr().cast()) };
             (!p.is_null()).then_some(p)
         };
-        // SAFETY: типы — из freetype.h для этих символов
-        unsafe {
-            let init: unsafe extern "C" fn(*mut P) -> c_int = std::mem::transmute(sym("FT_Init_FreeType\0")?);
-            let l = Lib {
-                lib: std::ptr::null_mut(),
-                new_memory_face: std::mem::transmute::<P, unsafe extern "C" fn(P, *const u8, c_long, c_long, *mut *mut FaceRec) -> c_int>(sym("FT_New_Memory_Face\0")?),
-                set_char_size: std::mem::transmute::<P, unsafe extern "C" fn(*mut FaceRec, c_long, c_long, c_uint, c_uint) -> c_int>(sym("FT_Set_Char_Size\0")?),
-                get_char_index: std::mem::transmute::<P, unsafe extern "C" fn(*mut FaceRec, c_ulong) -> c_uint>(sym("FT_Get_Char_Index\0")?),
-                load_glyph: std::mem::transmute::<P, unsafe extern "C" fn(*mut FaceRec, c_uint, i32) -> c_int>(sym("FT_Load_Glyph\0")?),
-            };
-            let mut lib: P = std::ptr::null_mut();
-            if init(&mut lib) != 0 || lib.is_null() {
-                return None;
+        let load = || -> Option<Lib> {
+            // SAFETY: типы — из freetype.h для этих символов
+            unsafe {
+                let init: unsafe extern "C" fn(*mut P) -> c_int = std::mem::transmute(sym("FT_Init_FreeType\0")?);
+                let l = Lib {
+                    lib: std::ptr::null_mut(),
+                    new_memory_face: std::mem::transmute::<P, unsafe extern "C" fn(P, *const u8, c_long, c_long, *mut *mut FaceRec) -> c_int>(sym("FT_New_Memory_Face\0")?),
+                    set_char_size: std::mem::transmute::<P, unsafe extern "C" fn(*mut FaceRec, c_long, c_long, c_uint, c_uint) -> c_int>(sym("FT_Set_Char_Size\0")?),
+                    get_char_index: std::mem::transmute::<P, unsafe extern "C" fn(*mut FaceRec, c_ulong) -> c_uint>(sym("FT_Get_Char_Index\0")?),
+                    load_glyph: std::mem::transmute::<P, unsafe extern "C" fn(*mut FaceRec, c_uint, i32) -> c_int>(sym("FT_Load_Glyph\0")?),
+                };
+                let mut lib: P = std::ptr::null_mut();
+                if init(&mut lib) != 0 || lib.is_null() {
+                    return None;
+                }
+                Some(Lib { lib, ..l })
             }
-            Some(Lib { lib, ..l })
+        };
+        let res = load();
+        if res.is_none() {
+            // SAFETY: библиотека не используется, закрываем дескриптор
+            unsafe { libc::dlclose(h) };
         }
+        res
     })
     .as_ref()
 }
@@ -181,11 +189,13 @@ unsafe impl Sync for Face {}
 impl Face {
     /// index — как у fontconfig: номер в коллекции и, в старших 16 битах, именованный вариант
     fn new(data: &'static [u8], index: u32) -> Option<Face> {
+        let len = c_long::try_from(data.len()).ok()?;
+        let idx = index as c_long;
         let l = lib()?;
         let _g = LOCK.lock().ok()?;
         let mut f: *mut FaceRec = std::ptr::null_mut();
         // SAFETY: данные живут до конца процесса и не меняются; f заполняет FreeType
-        let e = unsafe { (l.new_memory_face)(l.lib, data.as_ptr(), data.len() as c_long, index as c_long, &mut f) };
+        let e = unsafe { (l.new_memory_face)(l.lib, data.as_ptr(), len, idx, &mut f) };
         (e == 0 && !f.is_null()).then(|| Face { face: f, size: std::sync::atomic::AtomicI64::new(0) })
     }
 
@@ -216,7 +226,9 @@ impl Face {
             return None;
         }
         let m = unsafe { &(*sz).metrics };
-        Some((((m.ascender + 32) >> 6) as i32, ((-m.descender + 32) >> 6) as i32))
+        let asc = (m.ascender.saturating_add(32) >> 6).clamp(i32::MIN as c_long, i32::MAX as c_long) as i32;
+        let desc = (m.descender.saturating_neg().saturating_add(32) >> 6).clamp(i32::MIN as c_long, i32::MAX as c_long) as i32;
+        Some((asc, desc))
     }
 
     /// знак с хинтингом: покрытие 0…255, смещения от точки на базовой линии (верх — вверх отрицательный)
@@ -237,12 +249,12 @@ impl Face {
                 return None;
             }
             let s = &*sp;
-            let adv = ((s.advance[0] + 32) >> 6) as i32;
+            let adv = (s.advance[0].saturating_add(32) >> 6).clamp(i32::MIN as c_long, i32::MAX as c_long) as i32;
             let b = &s.bitmap;
             let (w, h) = (b.width as usize, b.rows as usize);
             if b.pixel_mode == PIXEL_MODE_GRAY && w > 0 && h > 0 {
-                if let Some(cov) = copy_bitmap(b.buffer, w, h, b.pitch) {
-                    return Some(Glyph { w: w as i32, h: h as i32, left: s.bitmap_left, top: -s.bitmap_top, adv, cov });
+                if let (Ok(wi), Ok(hi), Some(cov)) = (i32::try_from(w), i32::try_from(h), copy_bitmap(b.buffer, w, h, b.pitch)) {
+                    return Some(Glyph { w: wi, h: hi, left: s.bitmap_left, top: -s.bitmap_top, adv, cov });
                 }
             }
             Some(Glyph { w: 0, h: 0, left: 0, top: 0, adv, cov: vec![] })
@@ -266,7 +278,7 @@ impl Face {
             if sp.is_null() {
                 return None;
             }
-            Some((((*sp).advance[0] + 32) >> 6) as i32)
+            Some((((*sp).advance[0].saturating_add(32) >> 6).clamp(i32::MIN as c_long, i32::MAX as c_long)) as i32)
         }
     }
 }
@@ -274,8 +286,13 @@ impl Face {
 /// копия растра FT_Bitmap в плотный буфер сверху вниз; при отрицательном pitch у FreeType
 /// buffer указывает на нижнюю строку (младший адрес), а не на верхнюю
 unsafe fn copy_bitmap(buf: *const u8, w: usize, h: usize, pitch: i32) -> Option<Vec<u8>> {
+    const MAX_DIM: usize = 4096;
     let stride = pitch.unsigned_abs() as usize;
-    if buf.is_null() || w == 0 || h == 0 || stride < w {
+    if buf.is_null() || w == 0 || h == 0 || w > MAX_DIM || h > MAX_DIM || stride < w {
+        return None;
+    }
+    let span = h.checked_mul(stride)?;
+    if span > isize::MAX as usize {
         return None;
     }
     let total = w.checked_mul(h)?;
@@ -303,8 +320,9 @@ mod tests {
         let bottom_up = unsafe { copy_bitmap(raw.as_ptr(), 2, 2, -3) }.unwrap();
         assert_eq!(bottom_up, vec![30, 40, 10, 20]);
 
-        // шаг меньше ширины или нулевые размеры — безопасно None
+        // шаг меньше ширины, нулевые или гигантские размеры — безопасно None
         assert!(unsafe { copy_bitmap(raw.as_ptr(), 4, 2, 3) }.is_none());
         assert!(unsafe { copy_bitmap(std::ptr::null(), 2, 2, 2) }.is_none());
+        assert!(unsafe { copy_bitmap(raw.as_ptr(), 5000, 2, 5000) }.is_none());
     }
 }

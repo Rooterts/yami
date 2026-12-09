@@ -178,8 +178,32 @@ fn put_self(to: &Path) -> std::io::Result<()> {
     }
     let dir = to.parent().unwrap_or(Path::new("."));
     std::fs::create_dir_all(dir)?;
-    let tmp = dir.join(format!(".{}.new", to.file_name().unwrap_or_default().to_string_lossy()));
-    let done = std::fs::copy(&me, &tmp).and_then(|_| std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))).and_then(|_| std::fs::rename(&tmp, to));
+    let name = to.file_name().unwrap_or_default().to_string_lossy();
+    let pid = std::process::id();
+    let (tmp, mut dst) = {
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut opened = None;
+        for i in 0..32u32 {
+            let cand = dir.join(format!(".{name}.new~{pid}-{i}"));
+            match std::fs::OpenOptions::new().write(true).create_new(true).custom_flags(libc::O_NOFOLLOW).open(&cand) {
+                Ok(f) => {
+                    opened = Some((cand, f));
+                    break;
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(e),
+            }
+        }
+        opened.ok_or_else(|| std::io::Error::from(std::io::ErrorKind::AlreadyExists))?
+    };
+    let done = std::fs::File::open(&me)
+        .and_then(|mut src| std::io::copy(&mut src, &mut dst))
+        .and_then(|_| dst.set_permissions(std::fs::Permissions::from_mode(0o755)))
+        .and_then(|_| dst.sync_all())
+        .and_then(|_| {
+            drop(dst);
+            std::fs::rename(&tmp, to)
+        });
     if done.is_err() {
         let _ = std::fs::remove_file(&tmp);
     }
@@ -248,7 +272,19 @@ fn install(spec: &Spec, o: &Opts) -> i32 {
     }
 
     let bin_text = bin.to_string_lossy().to_string();
-    let wrote = assets.iter().try_for_each(|a| paths::write_atomic(&data.join(a.path), &a.body.replace("@BIN@", &bin_text))).and_then(|_| settings.as_ref().map_or(Ok(()), |v| paths::write_atomic(&style, &format!("{v}\n")))).and_then(|_| put_self(&bin));
+    if bin_text.contains(['\n', '\r']) {
+        eprintln!("{}: invalid install path", spec.name);
+        return 1;
+    }
+    let bin_exec = if bin_text.contains(' ') { format!("\"{}\"", bin_text.replace('\\', "\\\\").replace('"', "\\\"")) } else { bin_text.clone() };
+    let wrote = assets
+        .iter()
+        .try_for_each(|a| {
+            let sub = if a.path.ends_with(".desktop") { &bin_exec } else { &bin_text };
+            paths::write_atomic(&data.join(a.path), &a.body.replace("@BIN@", sub))
+        })
+        .and_then(|_| settings.as_ref().map_or(Ok(()), |v| paths::write_atomic(&style, &format!("{v}\n"))))
+        .and_then(|_| put_self(&bin));
     if let Err(e) = wrote {
         eprintln!("{}: {e}", spec.name);
         return 1;

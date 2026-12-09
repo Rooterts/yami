@@ -209,7 +209,11 @@ pub fn set_wallpaper(p: &std::path::Path, cmd: &str) -> bool {
     let mut args = cmd.split_whitespace();
     let Some(prog) = args.next() else { return false };
     let a: Vec<std::ffi::OsString> = args.map(|x| if x == "{}" { abs.clone().into_os_string() } else { x.into() }).collect();
-    std::process::Command::new(prog).args(a).spawn().is_ok()
+    let Ok(mut ch) = std::process::Command::new(prog).args(a).spawn() else { return false };
+    std::thread::spawn(move || {
+        let _ = ch.wait();
+    });
+    true
 }
 
 #[cfg(test)]

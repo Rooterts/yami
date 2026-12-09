@@ -87,10 +87,12 @@ pub struct Fonts {
     pub ellipsis: &'static str,
 }
 
+type FoundEntry = (String, Option<String>, (String, u32));
+
 /// найденное fc-match за время жизни процесса: смена шрифта (ползунок «пиксельности» ходит
 /// туда-обратно) не запускает его заново по семь раз в нити Wayland. Промахи не запоминаются:
 /// только что поставленный шрифт найдётся со второй попытки
-static FOUND: std::sync::Mutex<Vec<(String, Option<String>, (String, u32))>> = std::sync::Mutex::new(Vec::new());
+static FOUND: std::sync::Mutex<Vec<FoundEntry>> = std::sync::Mutex::new(Vec::new());
 
 fn fc_find(pattern: &str, want: Option<&str>) -> Option<(String, u32)> {
     if let Some(hit) = FOUND.lock().ok()?.iter().find(|(p, w, _)| (p.as_str(), w.as_deref()) == (pattern, want)).map(|x| x.2.clone()) {
@@ -104,9 +106,9 @@ fn fc_find(pattern: &str, want: Option<&str>) -> Option<(String, u32)> {
 }
 
 fn fc_match(pattern: &str, want: Option<&str>) -> Option<(String, u32)> {
-    let out = Command::new("fc-match").args(["-f", "%{family}|%{file}|%{index}", pattern]).output().ok()?;
+    let out = Command::new("fc-match").args(["-f", "%{family}\x1f%{file}\x1f%{index}", "--", pattern]).output().ok()?;
     let s = String::from_utf8_lossy(&out.stdout).to_string();
-    let mut it = s.split('|');
+    let mut it = s.split('\x1f');
     let fam = it.next()?.to_lowercase();
     let file = it.next()?.to_string();
     let idx = it.next().and_then(|v| v.trim().parse().ok()).unwrap_or(0);
@@ -137,8 +139,12 @@ fn mapped(file: &str) -> Option<&'static [u8]> {
         return Some(data);
     }
     let f = std::fs::File::open(file).ok()?;
-    let len = f.metadata().ok()?.len() as usize;
-    if len == 0 {
+    let meta = f.metadata().ok()?;
+    if !meta.is_file() {
+        return None;
+    }
+    let len = usize::try_from(meta.len()).ok()?;
+    if len == 0 || len > isize::MAX as usize {
         return None;
     }
     let data: &'static [u8] = unsafe {
@@ -150,6 +156,12 @@ fn mapped(file: &str) -> Option<&'static [u8]> {
     };
     maps.push((file.to_string(), data));
     Some(data)
+}
+
+impl Default for Fonts {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl Fonts {
@@ -314,6 +326,9 @@ impl Fonts {
             }
             None => (face.px / 2) as i32,
         };
+        if self.adv_cache.len() > 6000 {
+            self.adv_cache.retain(|k, _| (k.1 as u32) < 0x500);
+        }
         self.adv_cache.insert((face, ch), a);
         a
     }
@@ -349,18 +364,21 @@ impl Fonts {
             return Some(Glyph { w: 0, h: 0, left: 0, top: 0, adv, cov: vec![] });
         };
         let b = og.px_bounds();
-        let w = b.width().ceil() as i32;
-        let h = b.height().ceil() as i32;
-        let mut cov = vec![0u8; (w * h).max(0) as usize];
+        let w = b.width().ceil().clamp(0.0, 4096.0) as i32;
+        let h = b.height().ceil().clamp(0.0, 4096.0) as i32;
+        let len = (w as usize).checked_mul(h as usize)?;
+        let mut cov = vec![0u8; len];
         let pixel = src.pixel;
+        let wu = w as usize;
         og.draw(|x, y, c| {
-            let idx = (y as i32 * w + x as i32) as usize;
-            if idx < cov.len() {
-                cov[idx] = if pixel {
-                    if c >= 0.5 { 255 } else { 0 }
-                } else {
-                    (c.clamp(0.0, 1.0) * 255.0) as u8
-                };
+            if let Some(idx) = (y as usize).checked_mul(wu).and_then(|r| r.checked_add(x as usize)) {
+                if idx < cov.len() {
+                    cov[idx] = if pixel {
+                        if c >= 0.5 { 255 } else { 0 }
+                    } else {
+                        (c.clamp(0.0, 1.0) * 255.0) as u8
+                    };
+                }
             }
         });
         Some(Glyph { w, h, left: b.min.x.round() as i32, top: b.min.y.round() as i32, adv, cov })

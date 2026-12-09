@@ -17,8 +17,13 @@ pub fn home_trash() -> PathBuf {
 
 /// точка монтирования, на которой лежит p
 pub fn topdir(p: &Path) -> Option<PathBuf> {
-    let dev = std::fs::symlink_metadata(p).ok()?.dev();
-    let mut cur = p.to_path_buf();
+    let abs = if p.is_absolute() {
+        p.to_path_buf()
+    } else {
+        std::env::current_dir().ok()?.join(p)
+    };
+    let dev = std::fs::symlink_metadata(&abs).ok()?.dev();
+    let mut cur = abs;
     loop {
         let parent = cur.parent()?.to_path_buf();
         if std::fs::metadata(&parent).ok()?.dev() != dev {
@@ -36,12 +41,26 @@ pub fn own_dir(d: &Path) -> bool {
     std::fs::symlink_metadata(d).is_ok_and(|m| m.is_dir() && m.uid() == uid())
 }
 
+/// настоящая папка, наша и без прав для группы/остальных (0700)
+fn private_own_dir(d: &Path) -> bool {
+    std::fs::symlink_metadata(d).is_ok_and(|m| m.is_dir() && m.uid() == uid() && (m.mode() & 0o077 == 0))
+}
+
 /// корзина на чужом диске — настоящая: сама .Trash-<uid> и её files — наши папки, не ссылки; info —
 /// тоже, если есть. Диск приносят со стороны: files, сделанная ссылкой на /home, показала бы домашние
 /// папки «файлами в корзине», и «очистить корзину» удалила бы их на самом деле. Та же проверка у glib
 pub fn real_trash(t: &Path) -> bool {
     let info = t.join("info");
     own_dir(t) && own_dir(&t.join("files")) && (std::fs::symlink_metadata(&info).is_err() || own_dir(&info))
+}
+
+/// создать подпапку корзины, не проходя по существующим ссылкам
+fn ensure_sub(d: &Path) -> bool {
+    use std::os::unix::fs::DirBuilderExt;
+    match std::fs::symlink_metadata(d) {
+        Ok(_) => own_dir(d),
+        Err(_) => std::fs::DirBuilder::new().mode(0o700).create(d).is_ok() && own_dir(d),
+    }
 }
 
 /// корзина для p и корень его диска (None — домашняя); ht — домашняя корзина в папке данных data
@@ -58,16 +77,21 @@ fn trash_for(p: &Path, ht: &Path, data: &Path) -> Option<(PathBuf, Option<PathBu
     }
     let top = topdir(p)?;
     let t = top.join(format!(".Trash-{}", uid()));
-    // под этим именем уже что-то не наше (ссылка, чужая папка): туда не кладём и ничего там не создаём
-    if std::fs::symlink_metadata(&t).is_ok() && !own_dir(&t) {
-        return None;
+    // под этим именем уже что-то не наше или открытое всем (ссылка, чужая папка, 0777): туда не кладём
+    match std::fs::symlink_metadata(&t) {
+        Ok(_) => {
+            if !private_own_dir(&t) {
+                return None;
+            }
+        }
+        Err(_) => {
+            use std::os::unix::fs::DirBuilderExt;
+            if std::fs::DirBuilder::new().mode(0o700).create(&t).is_err() || !private_own_dir(&t) {
+                return None;
+            }
+        }
     }
-    // своя корзина на общем диске — только своя (0700, как велит спецификация): удалённое не читают другие
-    {
-        use std::os::unix::fs::DirBuilderExt;
-        let _ = std::fs::DirBuilder::new().mode(0o700).create(&t);
-    }
-    if std::fs::create_dir_all(t.join("files")).is_ok() && std::fs::create_dir_all(t.join("info")).is_ok() && real_trash(&t) {
+    if ensure_sub(&t.join("files")) && ensure_sub(&t.join("info")) && real_trash(&t) {
         return Some((t, Some(top)));
     }
     None
@@ -106,7 +130,7 @@ fn put_in(p: &Path, ht: &Path, data: &Path) -> Result<PathBuf, PutErr> {
     let (t, top) = trash_for(p, ht, data).ok_or(PutErr::NoTrash)?;
     let files = t.join("files");
     let info = t.join("info");
-    let name = p.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "file".into());
+    let name = p.file_name().map(|s| s.to_string_lossy().to_string()).filter(|n| !n.is_empty()).ok_or(PutErr::NoTrash)?;
     // .trashinfo создаётся первым и атомарно (O_EXCL): ссылку на его месте он не пройдёт, второй процесс
     // с тем же именем возьмёт следующее
     let mut target = files.join(&name);
@@ -125,7 +149,11 @@ fn put_in(p: &Path, ht: &Path, data: &Path) -> Result<PathBuf, PutErr> {
                     Some(top) => p.strip_prefix(top).map(|r| r.to_string_lossy().to_string()).unwrap_or_else(|_| p.to_string_lossy().to_string()),
                     None => p.to_string_lossy().to_string(),
                 };
-                let _ = write!(f, "[Trash Info]\nPath={}\nDeletionDate={}\n", enc(&shown), stamp());
+                if let Err(e) = write!(f, "[Trash Info]\nPath={}\nDeletionDate={}\n", enc(&shown), stamp()) {
+                    drop(f);
+                    let _ = std::fs::remove_file(&ip);
+                    return Err(PutErr::Io(e));
+                }
                 break ip;
             }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}

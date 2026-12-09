@@ -7,8 +7,52 @@ fn xdg(var: &str) -> Option<PathBuf> {
     std::env::var_os(var).map(PathBuf::from).filter(|p| p.is_absolute())
 }
 
+/// потокобезопасное чтение записи passwd по uid (getpwuid_r): (имя, домашняя папка)
+fn passwd_entry(uid: u32) -> Option<(String, PathBuf)> {
+    let mut pwd: libc::passwd = unsafe { std::mem::zeroed() };
+    let mut res: *mut libc::passwd = std::ptr::null_mut();
+    let mut buf = vec![0u8; 4096];
+    loop {
+        // SAFETY: pwd, buf и res валидны и принадлежат этому потоку
+        let rc = unsafe { libc::getpwuid_r(uid, &mut pwd, buf.as_mut_ptr().cast(), buf.len(), &mut res) };
+        if rc == libc::ERANGE && buf.len() < 65536 {
+            buf.resize(buf.len() * 2, 0);
+            continue;
+        }
+        if rc != 0 || res.is_null() {
+            return None;
+        }
+        let name = if pwd.pw_name.is_null() {
+            String::new()
+        } else {
+            unsafe { std::ffi::CStr::from_ptr(pwd.pw_name) }.to_string_lossy().into_owned()
+        };
+        let dir = if pwd.pw_dir.is_null() {
+            PathBuf::new()
+        } else {
+            use std::os::unix::ffi::OsStrExt;
+            PathBuf::from(std::ffi::OsStr::from_bytes(unsafe { std::ffi::CStr::from_ptr(pwd.pw_dir) }.to_bytes()))
+        };
+        return Some((name, dir));
+    }
+}
+
+/// имя пользователя по uid (потокобезопасно, без статического буфера getpwuid)
+pub fn passwd_name(uid: u32) -> Option<String> {
+    passwd_entry(uid).map(|(n, _)| n).filter(|n| !n.is_empty())
+}
+
 pub fn home() -> PathBuf {
-    std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/tmp"))
+    if let Some(h) = std::env::var_os("HOME").filter(|v| !v.is_empty()) {
+        return PathBuf::from(h);
+    }
+    let uid = unsafe { libc::getuid() };
+    if let Some((_, dir)) = passwd_entry(uid) {
+        if dir.is_absolute() {
+            return dir;
+        }
+    }
+    xdg("XDG_RUNTIME_DIR").unwrap_or_else(|| PathBuf::from("/nonexistent"))
 }
 pub fn config_dir() -> PathBuf {
     xdg("XDG_CONFIG_HOME").unwrap_or_else(|| home().join(".config"))
@@ -244,8 +288,12 @@ pub fn tidy(dir: &Path, days: u64, max_bytes: u64) {
     if fresh {
         return;
     }
-    let _ = std::fs::write(&stamp, b"");
-    let old = now - Duration::from_secs(days * 86_400);
+    // O_NOFOLLOW: метка .tidy не переходит по подложенной ссылке
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        let _ = std::fs::OpenOptions::new().write(true).create(true).truncate(true).custom_flags(libc::O_NOFOLLOW).open(&stamp);
+    }
+    let old = now.checked_sub(Duration::from_secs(days.saturating_mul(86_400))).unwrap_or(SystemTime::UNIX_EPOCH);
     let mut kept: Vec<(SystemTime, u64, PathBuf)> = vec![];
     for e in rd.flatten() {
         let Ok(m) = e.metadata() else { continue };
@@ -276,8 +324,11 @@ pub fn tidy(dir: &Path, days: u64, max_bytes: u64) {
     }
 }
 
-/// запись через временный файл: читатель никогда не увидит половину
+/// запись через временный файл (O_EXCL | O_NOFOLLOW + sync_all): читатель не увидит половину,
+/// подложенная ссылка не перенаправит запись
 pub fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
     use std::sync::atomic::{AtomicU64, Ordering};
     static SEQ: AtomicU64 = AtomicU64::new(0);
     if std::fs::read_to_string(path).map(|t| t == text).unwrap_or(false) {
@@ -286,10 +337,33 @@ pub fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
     if let Some(p) = path.parent() {
         std::fs::create_dir_all(p)?;
     }
+    let existing_perm = std::fs::symlink_metadata(path).ok().filter(|m| m.is_file()).map(|m| m.permissions());
     let name = path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default();
-    let seq = SEQ.fetch_add(1, Ordering::Relaxed);
-    let tmp = path.with_file_name(format!(".{name}.tmp~{}-{seq}", std::process::id()));
-    if let Err(e) = std::fs::write(&tmp, text) {
+    let pid = std::process::id();
+    let (tmp, mut f) = {
+        let mut opened = None;
+        for _ in 0..32 {
+            let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+            let cand = path.with_file_name(format!(".{name}.tmp~{pid}-{seq}"));
+            match std::fs::OpenOptions::new().write(true).create_new(true).custom_flags(libc::O_NOFOLLOW).open(&cand) {
+                Ok(f) => {
+                    opened = Some((cand, f));
+                    break;
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(e),
+            }
+        }
+        opened.ok_or_else(|| std::io::Error::from(std::io::ErrorKind::AlreadyExists))?
+    };
+    let write_res = f.write_all(text.as_bytes()).and_then(|_| {
+        if let Some(perm) = existing_perm {
+            let _ = f.set_permissions(perm);
+        }
+        f.sync_all()
+    });
+    drop(f);
+    if let Err(e) = write_res {
         let _ = std::fs::remove_file(&tmp);
         return Err(e);
     }

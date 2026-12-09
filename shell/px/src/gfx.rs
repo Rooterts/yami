@@ -774,6 +774,7 @@ impl<'a> Canvas<'a> {
 
     /// батарейка клетками, как значки icon7: корпус 10×7 с фасками и «пипкой» (11 клеток в ширину),
     /// внутри 6 столбиков заряда; погасшие — цветом `empty`. frac > 0 зажигает хотя бы один
+    #[allow(clippy::too_many_arguments)]
     pub fn battery(&mut self, x: i32, y: i32, cell: i32, frac: f32, body: C, fill: C, empty: C) {
         let c = |i: i32, j: i32, w: i32, h: i32| R::new(x + i * cell, y + j * cell, w * cell, h * cell);
         for r in [c(1, 0, 8, 1), c(1, 6, 8, 1), c(0, 1, 1, 5), c(9, 1, 1, 5), c(10, 2, 1, 3)] {
@@ -791,6 +792,9 @@ impl<'a> Canvas<'a> {
     }
 
     pub fn image(&mut self, img: &Img, x: i32, y: i32, k: f32) {
+        if img.w <= 0 || img.h <= 0 || (img.w as usize).checked_mul(img.h as usize).is_none_or(|n| img.px.len() < n) {
+            return;
+        }
         let k = k * self.opacity;
         for j in 0..img.h {
             for i in 0..img.w {
@@ -806,6 +810,9 @@ impl<'a> Canvas<'a> {
 
     /// непрозрачная картинка 1:1 — построчным копированием (замороженный экран)
     pub fn blit(&mut self, img: &Img, x: i32, y: i32) {
+        if img.w <= 0 || img.h <= 0 || (img.w as usize).checked_mul(img.h as usize).is_none_or(|n| img.px.len() < n) {
+            return;
+        }
         let x = x + self.ox;
         let y = y + self.oy;
         let c = self.clip.inter(&R::new(x, y, img.w, img.h));
@@ -824,7 +831,7 @@ impl<'a> Canvas<'a> {
 
     /// картинка, растянутая без сглаживания в прямоугольник (обои, обложки)
     pub fn image_scaled(&mut self, img: &Img, r: R, k: f32) {
-        if img.w == 0 || img.h == 0 || r.empty() {
+        if img.w <= 0 || img.h <= 0 || r.empty() || (img.w as usize).checked_mul(img.h as usize).is_none_or(|n| img.px.len() < n) {
             return;
         }
         let k = k * self.opacity;
@@ -1248,13 +1255,18 @@ fn parse_ppm(b: &[u8]) -> Option<Img> {
         fields.push(String::from_utf8_lossy(&b[s..i]).to_string());
     }
     i += 1;
-    if fields.first().map(|f| f != "P6").unwrap_or(true) {
+    if fields.first().map(|f| f != "P6").unwrap_or(true) || fields.get(3).map(|f| f != "255").unwrap_or(true) {
         return None;
     }
     let w: i32 = fields.get(1)?.parse().ok()?;
     let h: i32 = fields.get(2)?.parse().ok()?;
-    let data = b.get(i..i + (w * h * 3) as usize)?;
-    let px = data.chunks_exact(3).map(|p| 0xff000000 | (p[0] as u32) << 16 | (p[1] as u32) << 8 | p[2] as u32).collect();
+    if w <= 0 || h <= 0 || w > 32768 || h > 32768 {
+        return None;
+    }
+    let nbytes = (w as usize).checked_mul(h as usize)?.checked_mul(3)?;
+    let end = i.checked_add(nbytes)?;
+    let data = b.get(i..end)?;
+    let px = data.as_chunks::<3>().0.iter().map(|p| 0xff000000 | (p[0] as u32) << 16 | (p[1] as u32) << 8 | p[2] as u32).collect();
     Some(Img { w, h, px })
 }
 
@@ -1280,8 +1292,12 @@ pub fn upscale(src: &[u32], w: i32, h: i32, dst: &mut [u32], pw: i32, ph: i32) {
     if crate::style::current().smooth {
         return upscale_smooth(src, w, h, dst, pw, ph);
     }
+    if w <= 0 || h <= 0 || pw <= 0 || ph <= 0 {
+        return;
+    }
     let (w, h, pw, ph) = (w as usize, h as usize, pw as usize, ph as usize);
-    if w == 0 || h == 0 || src.len() < w * h || dst.len() < pw * ph {
+    let (Some(sn), Some(dn)) = (w.checked_mul(h), pw.checked_mul(ph)) else { return };
+    if src.len() < sn || dst.len() < dn {
         return;
     }
     if pw % w == 0 && ph % h == 0 && pw / w == ph / h {
@@ -1321,8 +1337,12 @@ pub fn upscale(src: &[u32], w: i32, h: i32, dst: &mut [u32], pw: i32, ph: i32) {
 
 /// Увеличение билинейно: для сглаженных стилей, где ступеньки ближайшего соседа заметнее мягкости
 fn upscale_smooth(src: &[u32], w: i32, h: i32, dst: &mut [u32], pw: i32, ph: i32) {
+    if w <= 0 || h <= 0 || pw <= 0 || ph <= 0 {
+        return;
+    }
     let (w, h, pw, ph) = (w as usize, h as usize, pw as usize, ph as usize);
-    if w == 0 || h == 0 || src.len() < w * h || dst.len() < pw * ph {
+    let (Some(sn), Some(dn)) = (w.checked_mul(h), pw.checked_mul(ph)) else { return };
+    if src.len() < sn || dst.len() < dn {
         return;
     }
     // индекс и дробь левого соседа для каждого столбца: считаются один раз на кадр
@@ -1355,8 +1375,12 @@ fn upscale_smooth(src: &[u32], w: i32, h: i32, dst: &mut [u32], pw: i32, ph: i32
 /// буфера dst (pw×ph) с увеличением ближайшим соседом: интерфейс плеера поверх кадра видео,
 /// который уже нарисован в полном разрешении. Прозрачные клетки пропускаются целиком.
 pub fn overlay_up(src: &[u32], w: i32, h: i32, dst: &mut [u32], pw: i32, ph: i32) {
+    if w <= 0 || h <= 0 || pw <= 0 || ph <= 0 {
+        return;
+    }
     let (w, h, pw, ph) = (w as usize, h as usize, pw as usize, ph as usize);
-    if w == 0 || h == 0 || src.len() < w * h || dst.len() < pw * ph {
+    let (Some(sn), Some(dn)) = (w.checked_mul(h), pw.checked_mul(ph)) else { return };
+    if src.len() < sn || dst.len() < dn {
         return;
     }
     let xs: Vec<usize> = (0..pw).map(|x| (x * w / pw).min(w - 1)).collect();

@@ -91,7 +91,12 @@ impl Field {
             return;
         }
         let chars: Vec<char> = self.text.chars().collect();
-        let mut from = self.cur - 1;
+        let cur = self.cur.min(chars.len());
+        if cur == 0 {
+            self.cur = 0;
+            return;
+        }
+        let mut from = cur - 1;
         if word {
             while from > 0 && chars[from] == ' ' {
                 from -= 1;
@@ -100,7 +105,7 @@ impl Field {
                 from -= 1;
             }
         }
-        let (a, b) = (self.byte(from), self.byte(self.cur));
+        let (a, b) = (self.byte(from), self.byte(cur));
         self.text.replace_range(a..b, "");
         self.cur = from;
     }
@@ -462,11 +467,18 @@ pub fn wipe_bytes(b: &mut [u8]) {
     std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
 }
 
-/// затереть строку нулями и очистить (пароли не остаются в отпущенной памяти)
+/// затереть строку нулями (включая хвост в capacity после Backspace/clear) и очистить
 pub fn wipe(s: &mut String) {
-    // SAFETY: нули — допустимый UTF-8
-    wipe_bytes(unsafe { s.as_mut_vec() });
+    let cap = s.capacity();
     s.clear();
+    if cap > 0 {
+        let ptr = s.as_mut_ptr();
+        for i in 0..cap {
+            // SAFETY: 0..cap принадлежит выделенному буферу String, len == 0 так что инвариант UTF-8 не нарушен
+            unsafe { std::ptr::write_volatile(ptr.add(i), 0) };
+        }
+        std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
+    }
 }
 
 /// текст из буфера обмена для поля ввода: не дольше секунды и не больше 64 КБ — зависшая
@@ -532,5 +544,17 @@ mod tests {
         assert_eq!(b.text, "");
         b.select_all();
         assert_eq!(b.sel(), None);
+    }
+
+    #[test]
+    fn wipe_zeros_spare_capacity() {
+        let mut s = String::from("super-secret-password");
+        let cap = s.capacity();
+        s.truncate(5);
+        super::wipe(&mut s);
+        assert!(s.is_empty());
+        // SAFETY: проверка, что все байты в 0..cap действительно занулены
+        let raw = unsafe { std::slice::from_raw_parts(s.as_ptr(), cap) };
+        assert!(raw.iter().all(|&b| b == 0));
     }
 }

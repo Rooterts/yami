@@ -22,7 +22,10 @@ pub fn local_now() -> Tm {
 }
 pub fn local_tm(t: i64) -> Tm {
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
-    unsafe { libc::localtime_r(&t, &mut tm) };
+    let p = unsafe { libc::localtime_r(&t, &mut tm) };
+    if p.is_null() {
+        return Tm { year: 1970, mon: 1, day: 1, hour: 0, min: 0, sec: 0, wday: 4 };
+    }
     Tm { year: tm.tm_year + 1900, mon: tm.tm_mon as u32 + 1, day: tm.tm_mday as u32, hour: tm.tm_hour as u32, min: tm.tm_min as u32, sec: tm.tm_sec as u32, wday: tm.tm_wday as u32 }
 }
 

@@ -100,6 +100,10 @@ impl Icons {
             queue.extend(inherits);
             let dirs: Vec<String> = head.and_then(|(_, m)| m.get("Directories")).map(|s| s.split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect()).unwrap_or_default();
             for d in dirs {
+                // защита от обхода каталогов в стороннем index.theme
+                if Path::new(&d).components().any(|c| matches!(c, std::path::Component::ParentDir | std::path::Component::RootDir | std::path::Component::Prefix(_))) {
+                    continue;
+                }
                 let Some((_, m)) = ini.iter().find(|(n, _)| *n == d) else { continue };
                 let size = m.get("Size").and_then(|s| s.parse().ok()).unwrap_or(48);
                 let scale: i32 = m.get("Scale").and_then(|s| s.parse().ok()).unwrap_or(1);
@@ -130,7 +134,7 @@ impl Icons {
     /// размера, векторный (мелким — после ручных 16–24 px) или ближайший крупнее; мельче
     /// нужного — в последнюю очередь (растянутый вышел бы мыльным или кубиками)
     pub fn find(&mut self, name: &str, want: i32) -> Option<PathBuf> {
-        if name.is_empty() {
+        if name.is_empty() || name.contains('\0') || name.contains("..") {
             return None;
         }
         let key = (name.to_string(), want);
@@ -138,7 +142,9 @@ impl Icons {
             return p.clone();
         }
         let r = if name.starts_with('/') {
-            Path::new(name).exists().then(|| PathBuf::from(name))
+            Path::new(name).is_file().then(|| PathBuf::from(name))
+        } else if name.contains('/') {
+            None
         } else {
             let mut best: Option<(i32, u16, PathBuf)> = None;
             for d in &self.dirs {
@@ -163,8 +169,21 @@ impl Icons {
             }
             best.map(|b| b.2)
         };
+        if self.found.len() > 2048 {
+            self.found.clear();
+        }
         self.found.insert(key, r.clone());
         r
+    }
+
+    fn cache_img(&mut self, key: (String, i32), img: Option<std::rc::Rc<Img>>) {
+        if self.imgs.len() > 512 {
+            self.imgs.retain(|k, _| k.0.starts_with('\0'));
+            if self.imgs.len() > 512 {
+                self.imgs.clear();
+            }
+        }
+        self.imgs.insert(key, img);
     }
 
     /// иконка по имени (или пути) нужного размера; нет — None
@@ -174,7 +193,7 @@ impl Icons {
             return i.clone();
         }
         let img = self.find(name, size).and_then(|p| load_file(&p, size)).map(std::rc::Rc::new);
-        self.imgs.insert(key, img.clone());
+        self.cache_img(key, img.clone());
         img
     }
 
@@ -187,7 +206,7 @@ impl Icons {
             return i.clone();
         }
         let img = load_file(p, size).map(std::rc::Rc::new);
-        self.imgs.insert(key, img.clone());
+        self.cache_img(key, img.clone());
         img
     }
 
@@ -233,7 +252,7 @@ impl Icons {
         let (g, _) = grid(size);
         let src = (g * 4).clamp(64, 128);
         let img = self.app_path(name, src).and_then(|p| load_file(&p, src)).map(|r| std::rc::Rc::new(pixelate(&r, size, &self.ramp, self.tint))).or_else(|| self.generic(size));
-        self.imgs.insert(key, img.clone());
+        self.cache_img(key, img.clone());
         img
     }
 
@@ -249,7 +268,7 @@ impl Icons {
             return i.clone();
         }
         let img = self.app_path(name, size).and_then(|p| load_file(&p, size)).map(std::rc::Rc::new);
-        self.imgs.insert(key, img.clone());
+        self.cache_img(key, img.clone());
         img
     }
 
@@ -453,8 +472,9 @@ fn median_cut(cols: &[[u8; 3]], k: usize) -> (Vec<[u8; 3]>, Vec<usize>) {
             s[3] += 1;
         }
         for (j, s) in sum.iter().enumerate() {
-            if s[3] > 0 {
-                pal[j] = [s[0] / s[3], s[1] / s[3], s[2] / s[3]].map(|v| v as u8);
+            if let Some(c) = std::num::NonZeroU32::new(s[3]) {
+                let d = c.get();
+                pal[j] = [s[0] / d, s[1] / d, s[2] / d].map(|v| v as u8);
             }
         }
         if pass == 3 {
@@ -498,7 +518,7 @@ pub fn thumb_path(path: &Path, mtime: i64, size: i32) -> PathBuf {
 /// второй раз картинка не декодируется. Гигантские (больше 40 Мпикс) не декодируются вовсе
 pub fn thumb(path: &Path, mtime: i64, size: i32) -> Option<image::RgbaImage> {
     let cp = thumb_path(path, mtime, size);
-    if let Ok(img) = image::open(&cp) {
+    if let Some(img) = crate::paths::read_capped(&cp, MAX_FILE).and_then(|d| decode(&d, MAX_DECODE)) {
         // нужная миниатюра молодеет (раз в неделю, не на каждое чтение): уборка кеша
         // (paths::tidy) убирает по времени изменения только то, что давно не открывали
         if let Ok(m) = std::fs::metadata(&cp).and_then(|m| m.modified()) {
@@ -531,7 +551,9 @@ pub fn thumb(path: &Path, mtime: i64, size: i32) -> Option<image::RgbaImage> {
 /// куда писать миниатюру до готовности: кеш общий у yami-files и выбора обоев, и полфайла (вторая
 /// программа читает, пока первая пишет, или запись оборвалась) не должно попасть под настоящим именем
 pub fn thumb_tmp(cp: &Path) -> PathBuf {
-    cp.with_extension(format!("{}.part", std::process::id()))
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    cp.with_extension(format!("{}-{}.part", std::process::id(), SEQ.fetch_add(1, Ordering::Relaxed)))
 }
 
 pub fn load_file(p: &Path, size: i32) -> Option<Img> {
@@ -552,7 +574,7 @@ pub fn svg(data: &[u8], size: i32) -> Option<Img> {
     let dx = (size as f32 - s.width() * k) / 2.0;
     let dy = (size as f32 - s.height() * k) / 2.0;
     resvg::render(&tree, tiny_skia::Transform::from_row(k, 0.0, 0.0, k, dx, dy), &mut pm.as_mut());
-    let px = pm.data().chunks_exact(4).map(|c| (c[3] as u32) << 24 | (c[0] as u32) << 16 | (c[1] as u32) << 8 | c[2] as u32).collect();
+    let px = pm.data().as_chunks::<4>().0.iter().map(|c| (c[3] as u32) << 24 | (c[0] as u32) << 16 | (c[1] as u32) << 8 | c[2] as u32).collect();
     Some(Img { w: size, h: size, px })
 }
 
@@ -582,17 +604,23 @@ pub fn fit_in(img: image::RgbaImage, mw: i32, mh: i32) -> Img {
 
 pub fn fit(img: image::RgbaImage, size: i32) -> Img {
     let (w, h) = (img.width() as i32, img.height() as i32);
+    if size <= 0 || w <= 0 || h <= 0 {
+        return Img { w: 0, h: 0, px: vec![] };
+    }
     let k = size as f32 / w.max(h) as f32;
-    let (nw, nh) = (((w as f32 * k).round() as i32).max(1), ((h as f32 * k).round() as i32).max(1));
+    let (nw, nh) = (((w as f32 * k).round() as i32).clamp(1, size), ((h as f32 * k).round() as i32).clamp(1, size));
     let filter = if k < 1.0 { image::imageops::FilterType::Triangle } else { image::imageops::FilterType::Nearest };
     let r = image::imageops::resize(&img, nw as u32, nh as u32, filter);
-    let mut px = vec![0u32; (size * size) as usize];
+    let mut px = vec![0u32; (size as usize).saturating_mul(size as usize)];
     let (ox, oy) = ((size - nw) / 2, (size - nh) / 2);
     for (x, y, p) in r.enumerate_pixels() {
         let [cr, cg, cb, ca] = p.0;
         let a = ca as u32;
         let m = |v: u8| (v as u32 * a + 127) / 255;
-        px[((y as i32 + oy) * size + x as i32 + ox) as usize] = a << 24 | m(cr) << 16 | m(cg) << 8 | m(cb);
+        let idx = ((y as i32 + oy) * size + x as i32 + ox) as usize;
+        if idx < px.len() {
+            px[idx] = a << 24 | m(cr) << 16 | m(cg) << 8 | m(cb);
+        }
     }
     Img { w: size, h: size, px }
 }
@@ -649,6 +677,7 @@ fn localized(m: &HashMap<String, String>, key: &str) -> String {
 }
 
 pub fn load_apps() -> Vec<App> {
+    let desktops = current_desktops();
     let mut seen: HashMap<String, ()> = HashMap::new();
     let mut out = vec![];
     for d in app_dirs() {
@@ -680,10 +709,8 @@ pub fn load_apps() -> Vec<App> {
             if yes("NoDisplay") || yes("Hidden") {
                 continue;
             }
-            if let Some(only) = m.get("OnlyShowIn") {
-                if !only.split(';').any(|x| x == "niri" || x.is_empty()) {
-                    continue;
-                }
+            if !desktop_allowed(m.get("OnlyShowIn").map(|s| s.as_str()), m.get("NotShowIn").map(|s| s.as_str()), &desktops) {
+                continue;
             }
             out.push(App {
                 id,
@@ -809,10 +836,43 @@ pub fn file_uri(p: &Path) -> String {
     s
 }
 
-/// обратно из file:// (другие схемы — None)
+/// текущие окружения рабочего стола из XDG_CURRENT_DESKTOP (или композитора сессии)
+fn current_desktops() -> Vec<String> {
+    let mut v: Vec<String> = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default().split(':').map(str::trim).filter(|s| !s.is_empty()).map(str::to_string).collect();
+    if v.is_empty() {
+        if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
+            v.push("Hyprland".into());
+        } else if std::env::var_os("SWAYSOCK").is_some() {
+            v.push("sway".into());
+        } else if std::env::var_os("NIRI_SOCKET").is_some() {
+            v.push("niri".into());
+        }
+    }
+    v
+}
+
+/// проверка OnlyShowIn / NotShowIn по спецификации freedesktop Desktop Entry
+fn desktop_allowed(only: Option<&str>, not: Option<&str>, desktops: &[String]) -> bool {
+    let matches_any = |list: &str| list.split(';').map(str::trim).filter(|x| !x.is_empty()).any(|x| desktops.iter().any(|d| d.eq_ignore_ascii_case(x)));
+    if let Some(o) = only {
+        if !o.split(';').any(|x| !x.trim().is_empty()) {
+            // пустой OnlyShowIn — не ограничивает
+        } else if !matches_any(o) {
+            return false;
+        }
+    }
+    if let Some(n) = not {
+        if matches_any(n) {
+            return false;
+        }
+    }
+    true
+}
+
+/// обратно из file:// (другие схемы и удалённые хосты — None)
 pub fn uri_path(u: &str) -> Option<PathBuf> {
     let rest = u.trim().strip_prefix("file://")?;
-    let rest = if rest.starts_with('/') { rest } else { rest.split_once('/').map(|(_, r)| r).unwrap_or("") };
+    let rest = if rest.starts_with('/') { rest } else { rest.strip_prefix("localhost/")? };
     let b = rest.as_bytes();
     let mut out = Vec::with_capacity(b.len() + 1);
     if !rest.starts_with('/') {
@@ -832,4 +892,28 @@ pub fn uri_path(u: &str) -> Option<PathBuf> {
     }
     use std::os::unix::ffi::OsStringExt;
     Some(PathBuf::from(std::ffi::OsString::from_vec(out)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{desktop_allowed, uri_path};
+
+    #[test]
+    fn desktop_entry_only_and_not_show_in() {
+        let niri = vec!["niri".to_string()];
+        let hypr = vec!["Hyprland".to_string()];
+        // хвостовая ';' в OnlyShowIn=GNOME; не должна пропускать всё подряд
+        assert!(!desktop_allowed(Some("GNOME;"), None, &niri));
+        assert!(desktop_allowed(Some("niri;"), None, &niri));
+        assert!(desktop_allowed(Some("Hyprland;sway;"), None, &hypr));
+        assert!(!desktop_allowed(None, Some("Hyprland;"), &hypr));
+        assert!(desktop_allowed(None, Some("GNOME;"), &hypr));
+    }
+
+    #[test]
+    fn uri_path_rejects_remote_host() {
+        assert_eq!(uri_path("file:///tmp/a%20b.png").as_deref(), Some(std::path::Path::new("/tmp/a b.png")));
+        assert_eq!(uri_path("file://localhost/tmp/a.png").as_deref(), Some(std::path::Path::new("/tmp/a.png")));
+        assert!(uri_path("file://evil.example/etc/passwd").is_none());
+    }
 }
