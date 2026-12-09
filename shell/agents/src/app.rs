@@ -380,12 +380,20 @@ impl App {
         let dim = s.kind == Kind::Dim;
         let (bw, bh) = if dim { (1, 1) } else { (w, h) };
         let (pw, ph) = if dim || s.vp.is_none() || s.scale == 1.0 { (bw, bh) } else { yami_px::gfx::phys(w, h, s.scale) };
-        let need = (pw * ph * 4) as usize;
+        if pw <= 0 || ph <= 0 {
+            return;
+        }
+        let Some(need) = (pw as usize).checked_mul(ph as usize).and_then(|n| n.checked_mul(4)) else { return };
         if s.pool.as_ref().map(|p| p.len() < need).unwrap_or(true) {
-            s.pool = SlotPool::new(need * 2, &self.shm).ok();
+            let Some(cap) = need.checked_mul(2) else { return };
+            s.pool = SlotPool::new(cap, &self.shm).ok();
         }
         let Some(pool) = s.pool.as_mut() else { return };
-        let Ok((buffer, bytes)) = pool.create_buffer(pw, ph, pw * 4, wl_shm::Format::Argb8888) else { return };
+        let Some(stride) = pw.checked_mul(4) else { return };
+        let Ok((buffer, bytes)) = pool.create_buffer(pw, ph, stride, wl_shm::Format::Argb8888) else { return };
+        if bytes.as_ptr().align_offset(std::mem::align_of::<u32>()) != 0 {
+            return;
+        }
         let (out_ptr, out_len) = (bytes.as_mut_ptr() as *mut u32, bytes.len() / 4);
         // SAFETY: slot-пул выравнивает буфер по 4 байтам, длина кратна 4, буфер живёт до attach
         let out = unsafe { std::slice::from_raw_parts_mut(out_ptr, out_len) };
@@ -536,12 +544,21 @@ impl OutputHandler for App {
 
 impl LayerShellHandler for App {
     fn closed(&mut self, _: &Connection, _: &QueueHandle<Self>, l: &LayerSurface) {
+        let was_panel = self.surfs.iter().any(|s| &s.layer == l && s.kind == Kind::Panel);
         self.surfs.retain(|s| &s.layer != l);
+        if was_panel {
+            if !self.auth.is_empty() {
+                self.auth_cancel();
+            } else if self.pick.is_some() {
+                self.screen_reply(false);
+            }
+            self.sync_panel();
+        }
     }
     fn configure(&mut self, _: &Connection, _: &QueueHandle<Self>, l: &LayerSurface, c: LayerSurfaceConfigure, _: u32) {
         for s in self.surfs.iter_mut().filter(|s| &s.layer == l) {
-            s.w = c.new_size.0 as i32;
-            s.h = c.new_size.1 as i32;
+            s.w = c.new_size.0.min(16384) as i32;
+            s.h = c.new_size.1.min(16384) as i32;
             s.configured = true;
             s.dirty = true;
             s.frame_pending = false;

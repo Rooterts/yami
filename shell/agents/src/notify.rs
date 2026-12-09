@@ -25,7 +25,7 @@ pub fn send_ex(summary: &str, body: &str, icon: &str, open: Option<&str>, wait: 
     let Ok(id) = reply.body().deserialize::<u32>() else { return false };
     let Some(signals) = signals else { return false };
     let (tx, rx) = mpsc::channel();
-    std::thread::spawn(move || {
+    let jh = std::thread::spawn(move || {
         for s in signals {
             let Some(name) = s.header().member().map(|m| m.to_string()) else { continue };
             let done = match name.as_str() {
@@ -39,5 +39,9 @@ pub fn send_ex(summary: &str, body: &str, icon: &str, open: Option<&str>, wait: 
             }
         }
     });
-    rx.recv_timeout(Duration::from_secs(wait)).unwrap_or(false)
+    let res = rx.recv_timeout(Duration::from_secs(wait)).unwrap_or(false);
+    // закрываем временное соединение D-Bus, чтобы фоновая нить вышла немедленно и не утекала
+    let _ = zbus::block_on(conn.inner().clone().close());
+    let _ = jh.join();
+    res
 }

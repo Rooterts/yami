@@ -32,8 +32,12 @@ mod proto {
 }
 use proto::{hyprland_global_shortcut_v1 as sc, hyprland_global_shortcuts_manager_v1 as scm};
 
-/// app_id ярлыков у Hyprland: `hyprctl globalshortcuts` покажет «yami-agents:N»
-const APP: &str = "yami-agents";
+/// уникальный на экземпляр app_id ярлыков у Hyprland: чужой клиент не сможет заранее занять
+/// фиксированное имя и уронить нить протокольной ошибкой `already_taken`
+fn app_id() -> &'static str {
+    static ID: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    ID.get_or_init(|| format!("yami-agents-{}", std::process::id()))
+}
 
 enum Ev {
     /// привязки поменялись (shortcuts.rs)
@@ -119,7 +123,7 @@ impl K {
         });
         for (_, n, label) in &want {
             if !self.have.contains_key(n) {
-                let s = self.mgr.register_shortcut(n.to_string(), APP.to_string(), label.clone(), String::new(), &self.qh, *n);
+                let s = self.mgr.register_shortcut(n.to_string(), app_id().to_string(), label.clone(), String::new(), &self.qh, *n);
                 self.have.insert(*n, s);
             }
         }
@@ -176,12 +180,13 @@ impl Combo {
 
 /// поставить привязки want вместо old (old пусто — у Hyprland их уже нет: перечитал конфиг)
 fn set_binds(old: &[(Combo, u32, String)], want: &[(Combo, u32, String)]) {
+    let app = app_id();
     if lua() {
         // все заново одним куском: снять свои прошлые (таблица живёт в Lua Hyprland до перечитывания) и поставить
         let mut o = String::from("for _, k in pairs(yami_agents_keys or {}) do pcall(function() k:remove() end) end yami_agents_keys = {}");
         for (c, n, label) in want {
             o += &format!(
-                " pcall(function() yami_agents_keys[#yami_agents_keys + 1] = hl.bind({}, hl.dsp.global(\"{APP}:{n}\"), {{ non_consuming = true, description = {} }}) end)",
+                " pcall(function() yami_agents_keys[#yami_agents_keys + 1] = hl.bind({}, hl.dsp.global(\"{app}:{n}\"), {{ non_consuming = true, description = {} }}) end)",
                 lua_str(&c.lua()),
                 lua_str(label)
             );
@@ -196,14 +201,14 @@ fn set_binds(old: &[(Combo, u32, String)], want: &[(Combo, u32, String)]) {
         let _ = request(&format!("keyword unbind {}", c.legacy()));
     }
     for (c, n, _) in want.iter().filter(|w| !old.iter().any(|o| o.0 == w.0 && o.1 == w.1)) {
-        let _ = request(&format!("keyword bindn {},global,{APP}:{n}", c.legacy()));
+        let _ = request(&format!("keyword bindn {},global,{app}:{n}", c.legacy()));
     }
 }
 
 // ── сокеты Hyprland (как у шелла в hypr.rs) ──────────────────────────────────
 
 fn dir() -> Option<PathBuf> {
-    let sig = std::env::var("HYPRLAND_INSTANCE_SIGNATURE").ok().filter(|s| !s.is_empty() && !s.contains('/'))?;
+    let sig = std::env::var("HYPRLAND_INSTANCE_SIGNATURE").ok().filter(|s| !s.is_empty() && s != "." && s != ".." && !s.contains(['/', '\0']))?;
     Some(PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?).join("hypr").join(sig)).filter(|p| p.is_dir())
 }
 

@@ -190,8 +190,8 @@ fn ov(v: Value) -> Option<OwnedValue> {
     OwnedValue::try_from(v).ok()
 }
 
-/// кто просит: app_id портала, у программ без него — имя исполняемого файла отправителя
-/// (сеанс портала: …/session/1_75/токен → :1.75)
+/// кто просит: app_id портала, у программ без него — полный путь к исполняемому файлу отправителя
+/// (чтобы копия в /tmp/discord не получала права настоящего /usr/bin/discord)
 async fn app_name(conn: &zbus::Connection, app_id: &str, session: &str) -> String {
     if !app_id.is_empty() {
         return app_id.to_string();
@@ -202,7 +202,13 @@ async fn app_name(conn: &zbus::Connection, app_id: &str, session: &str) -> Strin
         p.get_connection_unix_process_id(zbus::names::BusName::try_from(sender.as_str()).ok()?).await.ok()
     }
     .await;
-    pid.and_then(|p| std::fs::read_link(format!("/proc/{p}/exe")).ok()).and_then(|e| e.file_name().map(|n| n.to_string_lossy().to_string())).unwrap_or_else(|| "?".into())
+    pid.and_then(|p| std::fs::read_link(format!("/proc/{p}/exe")).ok())
+        .map(|e| {
+            let s = e.to_string_lossy();
+            s.strip_suffix(" (deleted)").unwrap_or(&s).to_string()
+        })
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "?".into())
 }
 
 // ── источники нажатий ────────────────────────────────────────────────────────
@@ -237,16 +243,15 @@ async fn sync_watch(conn: &zbus::Connection, st: &Shared) {
 }
 
 /// клавиша нажата (pressed) или отпущена: каким сеансам что послать. hit — какие привязки она задевает.
-/// Отпускание доходит до каждой нажатой; нажатие под замком — ни до какой
-fn edges(st: &Shared, pressed: bool, hit: impl Fn(&Bound) -> bool) -> Vec<(String, String, &'static str)> {
+/// Отпускание доходит до каждой нажатой; нажатие под замком — ни до какой (locked вычисляется вне замка st)
+fn edges(st: &Shared, pressed: bool, locked: bool, hit: impl Fn(&Bound) -> bool) -> Vec<(String, String, &'static str)> {
     let mut out = vec![];
     let mut s = st.lock().unwrap_or_else(|e| e.into_inner());
-    let mut locked = None;
     for b in s.binds.iter_mut().filter(|b| hit(b)) {
         if !pressed && b.down {
             b.down = false;
             out.push((b.session.clone(), b.id.clone(), "Deactivated"));
-        } else if pressed && !b.down && !*locked.get_or_insert_with(crate::automount::session_locked) {
+        } else if pressed && !b.down && !locked {
             b.down = true;
             out.push((b.session.clone(), b.id.clone(), "Activated"));
         }
@@ -255,28 +260,48 @@ fn edges(st: &Shared, pressed: bool, hit: impl Fn(&Bound) -> bool) -> Vec<(Strin
 }
 
 async fn emit(conn: &zbus::Connection, fire: Vec<(String, String, &'static str)>) {
+    if fire.is_empty() {
+        return;
+    }
+    let Some(dst) = crate::screencast::portal_owner(conn).await else { return };
     let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
     for (sess, id, sig) in fire {
         let Ok(p) = ObjectPath::try_from(sess.as_str()) else { continue };
-        let _ = conn.emit_signal(None::<zbus::names::BusName>, PATH, IFACE, sig, &(p, id.as_str(), ms, HashMap::<&str, Value>::new())).await;
+        let _ = conn.emit_signal(Some(&dst), PATH, IFACE, sig, &(p, id.as_str(), ms, HashMap::<&str, Value>::new())).await;
     }
 }
 
 /// niri: KeyEvent его монитора клавиатуры → Activated / Deactivated сеансам с этой клавишей
 async fn listen(conn: zbus::Connection, st: Shared) {
-    let Ok(rule) = zbus::MatchRule::builder().msg_type(zbus::message::Type::Signal).interface(KBMON).and_then(|b| b.member("KeyEvent")).map(|b| b.build()) else { return };
+    let Ok(rule) = zbus::MatchRule::builder()
+        .msg_type(zbus::message::Type::Signal)
+        .sender(A11Y)
+        .and_then(|b| b.interface(KBMON))
+        .and_then(|b| b.member("KeyEvent"))
+        .map(|b| b.build())
+    else {
+        return;
+    };
     let Ok(mut stream) = zbus::MessageStream::for_match_rule(rule, &conn, Some(64)).await else { return };
     while let Some(Ok(m)) = stream.next().await {
         let Ok((released, state, _sym, _ch, code)) = m.body().deserialize::<(bool, u32, u32, u32, u16)>() else { continue };
         let code = u32::from(code).saturating_sub(8);
-        let fire = edges(&st, !released, |b| b.code == code && (released || state & MODS == b.mods));
+        let pressed = !released;
+        let hit = |b: &Bound| b.code == code && (released || state & MODS == b.mods);
+        let locked = if pressed && st.lock().unwrap_or_else(|e| e.into_inner()).binds.iter().any(|b| !b.down && hit(b)) {
+            blocking::unblock(crate::automount::session_locked).await
+        } else {
+            false
+        };
+        let fire = edges(&st, pressed, locked, hit);
         emit(&conn, fire).await;
     }
 }
 
 /// Hyprland: ярлык привязки n нажат или отпущен (нить hyprland.rs)
 pub fn hyprland_hit(conn: &zbus::Connection, st: &Shared, n: u32, pressed: bool) {
-    let fire = edges(st, pressed, |b| b.n == n);
+    let locked = if pressed { crate::automount::session_locked() } else { false };
+    let fire = edges(st, pressed, locked, |b| b.n == n);
     if !fire.is_empty() {
         zbus::block_on(emit(conn, fire));
     }
@@ -367,7 +392,10 @@ struct KSession {
 
 #[zbus::interface(name = "org.freedesktop.impl.portal.Session")]
 impl KSession {
-    async fn close(&self, #[zbus(object_server)] server: &zbus::ObjectServer, #[zbus(connection)] conn: &zbus::Connection) {
+    async fn close(&self, #[zbus(header)] hdr: zbus::message::Header<'_>, #[zbus(object_server)] server: &zbus::ObjectServer, #[zbus(connection)] conn: &zbus::Connection) {
+        if !crate::screencast::from_portal(&hdr, conn).await {
+            return;
+        }
         {
             let mut s = self.st.lock().unwrap_or_else(|e| e.into_inner());
             s.binds.retain(|b| b.session != self.key);
@@ -399,16 +427,30 @@ fn save_allowed(ok: &Allowed) {
     let _ = yami_px::paths::write_atomic(&file(), &(serde_json::to_string_pretty(ok).unwrap_or_default() + "\n"));
 }
 
+type WantShortcut = (String, String, String, Option<(u32, u32)>);
+
+const MAX_SESSIONS: usize = 64;
+const MAX_PER_CALL: usize = 32;
+
 #[zbus::interface(name = "org.freedesktop.impl.portal.GlobalShortcuts")]
 impl Shortcuts {
-    async fn create_session(&self, _handle: ObjectPath<'_>, session_handle: ObjectPath<'_>, app_id: &str, _options: HashMap<String, OwnedValue>, #[zbus(object_server)] server: &zbus::ObjectServer, #[zbus(connection)] conn: &zbus::Connection) -> (u32, HashMap<String, OwnedValue>) {
-        let key = session_handle.to_string();
-        let app = app_name(conn, app_id, &key).await;
-        self.st.lock().unwrap_or_else(|e| e.into_inner()).apps.insert(key.clone(), app);
-        if server.at(key.as_str(), KSession { st: self.st.clone(), key: key.clone() }).await.is_err() {
-            self.st.lock().unwrap_or_else(|e| e.into_inner()).apps.remove(&key);
+    #[allow(clippy::too_many_arguments)]
+    async fn create_session(&self, #[zbus(header)] hdr: zbus::message::Header<'_>, _handle: ObjectPath<'_>, session_handle: ObjectPath<'_>, app_id: &str, _options: HashMap<String, OwnedValue>, #[zbus(object_server)] server: &zbus::ObjectServer, #[zbus(connection)] conn: &zbus::Connection) -> (u32, HashMap<String, OwnedValue>) {
+        if !crate::screencast::from_portal(&hdr, conn).await {
             return (2, HashMap::new());
         }
+        let key = session_handle.to_string();
+        {
+            let s = self.st.lock().unwrap_or_else(|e| e.into_inner());
+            if s.apps.contains_key(&key) || s.apps.len() >= MAX_SESSIONS {
+                return (2, HashMap::new());
+            }
+        }
+        let app = app_name(conn, app_id, &key).await;
+        if !matches!(server.at(key.as_str(), KSession { st: self.st.clone(), key: key.clone() }).await, Ok(true)) {
+            return (2, HashMap::new());
+        }
+        self.st.lock().unwrap_or_else(|e| e.into_inner()).apps.insert(key.clone(), app);
         let mut r = HashMap::new();
         if let Some(v) = ov(Value::from(key)) {
             r.insert("session_handle".to_string(), v);
@@ -416,28 +458,35 @@ impl Shortcuts {
         (0, r)
     }
 
-    async fn bind_shortcuts(&self, _handle: ObjectPath<'_>, session_handle: ObjectPath<'_>, shortcuts: Vec<(String, HashMap<String, OwnedValue>)>, _parent_window: &str, _options: HashMap<String, OwnedValue>, #[zbus(connection)] conn: &zbus::Connection) -> (u32, HashMap<String, OwnedValue>) {
+    #[allow(clippy::too_many_arguments)]
+    async fn bind_shortcuts(&self, #[zbus(header)] hdr: zbus::message::Header<'_>, _handle: ObjectPath<'_>, session_handle: ObjectPath<'_>, shortcuts: Vec<(String, HashMap<String, OwnedValue>)>, _parent_window: &str, _options: HashMap<String, OwnedValue>, #[zbus(connection)] conn: &zbus::Connection) -> (u32, HashMap<String, OwnedValue>) {
+        if !crate::screencast::from_portal(&hdr, conn).await {
+            return (2, HashMap::new());
+        }
+        if shortcuts.len() > MAX_PER_CALL {
+            return (2, HashMap::new());
+        }
         let key = session_handle.to_string();
         let Some(app) = self.st.lock().unwrap_or_else(|e| e.into_inner()).apps.get(&key).cloned() else { return (2, HashMap::new()) };
         let text = |m: &HashMap<String, OwnedValue>, k: &str| m.get(k).and_then(|v| String::try_from(v.try_clone().ok()?).ok()).unwrap_or_default();
         // (id, описание, клавиша как просили, разобранная)
-        let want: Vec<(String, String, String, Option<(u32, u32)>)> = shortcuts.iter().map(|(id, m)| {
+        let want: Vec<WantShortcut> = shortcuts.iter().map(|(id, m)| {
             let tr = text(m, "preferred_trigger");
             (id.clone(), text(m, "description"), tr.clone(), parse(&tr))
         }).collect();
         let is_typing = |p: &Option<(u32, u32)>| p.is_some_and(|(c, m)| typing(c, m));
+        let want_typing = want.iter().filter(|w| is_typing(&w.3)).count();
         // клавиши печати: эти и уже привязанные в других сеансах того же приложения
         let others = {
             let s = self.st.lock().unwrap_or_else(|e| e.into_inner());
             s.binds.iter().filter(|b| b.session != key && s.apps.get(&b.session) == Some(&app) && typing(b.code, b.mods)).count()
         };
-        if others + want.iter().filter(|w| is_typing(&w.3)).count() > MAX_TYPING {
+        if others + want_typing > MAX_TYPING {
             eprintln!("yami-agents: shortcuts: {app} asked for more than {MAX_TYPING} typing keys for every window: refused");
             return (2, HashMap::new());
         }
-        let mut ok = allowed();
-        let known = ok.get(&app).cloned().unwrap_or_default();
-        let new: Vec<&(String, String, String, Option<(u32, u32)>)> = want.iter().filter(|w| w.3.is_some() && known.get(&w.0) != Some(&w.2)).collect();
+        let known = allowed().get(&app).cloned().unwrap_or_default();
+        let new: Vec<&WantShortcut> = want.iter().filter(|w| w.3.is_some() && known.get(&w.0) != Some(&w.2)).collect();
         // приложение уже разрешали: смена клавиши в его настройках не спрашивает снова — кроме клавиши печати
         if !new.is_empty() && (known.is_empty() || new.iter().any(|w| is_typing(&w.3))) {
             let body = new.iter().map(|w| format!("{} — {}", plain(if w.1.is_empty() { &w.0 } else { &w.1 }, 60), pretty(&w.2))).collect::<Vec<_>>().join("\n");
@@ -449,15 +498,16 @@ impl Shortcuts {
                 return (1, HashMap::new());
             }
         }
-        if !new.is_empty() {
-            let e = ok.entry(app.clone()).or_default();
-            for w in &new {
-                e.insert(w.0.clone(), w.2.clone());
-            }
-            save_allowed(&ok);
-        }
+        // после ожидания ответа перепроверяем сеанс и потолок клавиш печати под замком (защита от TOCTOU)
         let out = {
             let mut s = self.st.lock().unwrap_or_else(|e| e.into_inner());
+            if !s.apps.contains_key(&key) {
+                return (1, HashMap::new());
+            }
+            let others_now = s.binds.iter().filter(|b| b.session != key && s.apps.get(&b.session) == Some(&app) && typing(b.code, b.mods)).count();
+            if others_now + want_typing > MAX_TYPING {
+                return (2, HashMap::new());
+            }
             s.binds.retain(|b| b.session != key);
             for (id, desc, tr, p) in &want {
                 if let Some((code, mods)) = p {
@@ -479,6 +529,15 @@ impl Shortcuts {
             }
             out
         };
+        if !new.is_empty() {
+            // перечитываем файл перед сохранением, чтобы не затереть правки из настроек за время ожидания
+            let mut ok = allowed();
+            let e = ok.entry(app.clone()).or_default();
+            for w in &new {
+                e.insert(w.0.clone(), w.2.clone());
+            }
+            save_allowed(&ok);
+        }
         changed(conn, &self.st).await;
         let mut r = HashMap::new();
         if let Some(v) = ov(Value::from(out)) {
@@ -487,7 +546,10 @@ impl Shortcuts {
         (0, r)
     }
 
-    async fn list_shortcuts(&self, _handle: ObjectPath<'_>, session_handle: ObjectPath<'_>) -> (u32, HashMap<String, OwnedValue>) {
+    async fn list_shortcuts(&self, #[zbus(header)] hdr: zbus::message::Header<'_>, #[zbus(connection)] conn: &zbus::Connection, _handle: ObjectPath<'_>, session_handle: ObjectPath<'_>) -> (u32, HashMap<String, OwnedValue>) {
+        if !crate::screencast::from_portal(&hdr, conn).await {
+            return (2, HashMap::new());
+        }
         let out = listing(&self.st.lock().unwrap_or_else(|e| e.into_inner()), session_handle.as_str());
         let mut r = HashMap::new();
         if let Some(v) = ov(Value::from(out)) {
@@ -536,13 +598,15 @@ mod tests {
         let st: super::Shared = Default::default();
         st.lock().unwrap().binds.push(super::Bound { session: "/s/1".into(), id: "ptt".into(), n: 1, code: 44, mods: 8, desc: String::new(), trigger: "ALT+z".into(), down: false });
         // отпускание без нажатия — ничего
-        assert!(super::edges(&st, false, |b| b.code == 44).is_empty());
-        let on = super::edges(&st, true, |b| b.n == 1);
+        assert!(super::edges(&st, false, false, |b| b.code == 44).is_empty());
+        // под замком нажатие не уходит
+        assert!(super::edges(&st, true, true, |b| b.n == 1).is_empty());
+        let on = super::edges(&st, true, false, |b| b.n == 1);
         assert_eq!(on.len(), 1);
         assert_eq!(on[0].2, "Activated");
         // повтор нажатия (автоповтор) — не второй раз
-        assert!(super::edges(&st, true, |b| b.n == 1).is_empty());
-        let off = super::edges(&st, false, |b| b.n == 1);
+        assert!(super::edges(&st, true, false, |b| b.n == 1).is_empty());
+        let off = super::edges(&st, false, true, |b| b.n == 1);
         assert_eq!(off[0].2, "Deactivated");
     }
 }

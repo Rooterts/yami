@@ -66,19 +66,23 @@ pub fn running_pid() -> Option<i32> {
     }
     let mut s = String::new();
     f.read_to_string(&mut s).ok()?;
-    s.trim().parse().ok()
+    parse_pid(&s)
+}
+
+fn parse_pid(s: &str) -> Option<i32> {
+    s.trim().parse::<i32>().ok().filter(|&p| p > 0)
 }
 
 pub fn signal() -> i32 {
     match running_pid() {
-        Some(pid) => {
-            // SAFETY: простой сигнал процессу из своего же файла замка
+        Some(pid) if pid > 0 => {
+            // SAFETY: pid > 0 проверен, сигнал уходит конкретному процессу из файла замка
             unsafe { libc::kill(pid, libc::SIGHUP) };
             0
         }
         // не запущен: запуск и есть перечитывание. Служба живёт дольше того, кто её позвал: чужие
         // потоки она не держит, иначе читающий вывод установщик ждал бы её конца вечно
-        None => match std::process::Command::new(yami_px::paths::self_exe()).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).process_group(0).spawn() {
+        _ => match std::process::Command::new(yami_px::paths::self_exe()).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).process_group(0).spawn() {
             Ok(_) => 0,
             Err(_) => 1,
         },
@@ -123,4 +127,18 @@ pub fn exec_self() {
     unsafe { libc::pthread_sigmask(libc::SIG_UNBLOCK, &s, std::ptr::null_mut()) };
     let e = std::process::Command::new(yami_px::paths::self_exe()).exec();
     eprintln!("yami-agents: reload: {e}");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_pid;
+
+    #[test]
+    fn rejects_non_positive_pids() {
+        assert_eq!(parse_pid("0"), None);
+        assert_eq!(parse_pid("-1"), None);
+        assert_eq!(parse_pid("-42"), None);
+        assert_eq!(parse_pid(""), None);
+        assert_eq!(parse_pid("1234\n"), Some(1234));
+    }
 }

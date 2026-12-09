@@ -63,11 +63,12 @@ pub fn edit_field(f: &mut Field, e: &KeyEvent, mods: &Modifiers) {
         Keysym::Home => f.home(),
         Keysym::End => f.end(),
         _ if mods.ctrl => match e.raw_code {
-            22 => f.clear(),
+            22 => f.wipe(),
             30 => f.select_all(),
             47 => {
-                if let Some(t) = yami_px::ui::paste() {
+                if let Some(mut t) = yami_px::ui::paste() {
                     f.insert(&t);
+                    yami_px::ui::wipe(&mut t);
                 }
             }
             _ => {}

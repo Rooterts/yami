@@ -37,10 +37,24 @@ pub struct ScreenCast {
     tx: Mutex<Sender<Msg>>,
 }
 
+/// владелец имени org.freedesktop.portal.Desktop на сессионной шине
+pub(crate) async fn portal_owner(conn: &zbus::Connection) -> Option<zbus::names::OwnedUniqueName> {
+    let dbus = zbus::fdo::DBusProxy::new(conn).await.ok()?;
+    let name = zbus::names::BusName::try_from("org.freedesktop.portal.Desktop").ok()?;
+    dbus.get_name_owner(name).await.ok()
+}
+
+/// вызов пришёл от самого xdg-desktop-portal, а не от произвольного приложения на шине
+pub(crate) async fn from_portal(hdr: &zbus::message::Header<'_>, conn: &zbus::Connection) -> bool {
+    let Some(sender) = hdr.sender() else { return false };
+    portal_owner(conn).await.is_some_and(|o| o.as_str() == sender.as_str())
+}
+
 /// занять имя бэкенда на шине сеанса; не вышло — показ экрана и клавиши достанутся другому порталу.
-/// cast — показ экрана, keys — глобальные клавиши (shortcuts.rs: на том же имени и пути, только у niri
+/// cast — показ экрана (только под niri), keys — глобальные клавиши (shortcuts.rs: только у niri
 /// и Hyprland); ни того ни другого — имя не занимаем
 pub fn serve(tx: Sender<Msg>, cast: bool, keys: bool) {
+    let cast = cast && std::env::var_os("NIRI_SOCKET").is_some();
     let keys = keys && crate::shortcuts::source().is_some();
     if !cast && !keys {
         return;
@@ -73,7 +87,10 @@ struct Session {
 
 #[zbus::interface(name = "org.freedesktop.impl.portal.Session")]
 impl Session {
-    async fn close(&self, #[zbus(object_server)] server: &zbus::ObjectServer) {
+    async fn close(&self, #[zbus(header)] hdr: zbus::message::Header<'_>, #[zbus(connection)] conn: &zbus::Connection, #[zbus(object_server)] server: &zbus::ObjectServer) {
+        if !from_portal(&hdr, conn).await {
+            return;
+        }
         let s = self.sessions.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.key);
         if let Some(m) = s.and_then(|s| s.mutter) {
             blocking::unblock(move || stop(&m)).await;
@@ -149,6 +166,7 @@ fn record(pick: &str, cursor: u32) -> Option<Started> {
         }
     });
     if sp.call_method("Start", &()).is_err() {
+        let _ = sp.call_method("Stop", &());
         return None;
     }
     let node = nrx.recv_timeout(std::time::Duration::from_secs(5)).ok();
@@ -164,12 +182,19 @@ fn record(pick: &str, cursor: u32) -> Option<Started> {
 
 #[zbus::interface(name = "org.freedesktop.impl.portal.ScreenCast")]
 impl ScreenCast {
-    async fn create_session(&self, _handle: ObjectPath<'_>, session_handle: ObjectPath<'_>, _app_id: &str, _options: HashMap<String, OwnedValue>, #[zbus(object_server)] server: &zbus::ObjectServer) -> (u32, HashMap<String, OwnedValue>) {
-        let key = session_handle.to_string();
-        self.sessions.lock().unwrap_or_else(|e| e.into_inner()).insert(key.clone(), Sess { types: 1, cursor: 2, mutter: None });
-        if server.at(key.as_str(), Session { sessions: self.sessions.clone(), key: key.clone(), _busy: crate::reload::Busy::take() }).await.is_err() {
+    #[allow(clippy::too_many_arguments)]
+    async fn create_session(&self, #[zbus(header)] hdr: zbus::message::Header<'_>, #[zbus(connection)] conn: &zbus::Connection, _handle: ObjectPath<'_>, session_handle: ObjectPath<'_>, _app_id: &str, _options: HashMap<String, OwnedValue>, #[zbus(object_server)] server: &zbus::ObjectServer) -> (u32, HashMap<String, OwnedValue>) {
+        if !from_portal(&hdr, conn).await {
             return (2, HashMap::new());
         }
+        let key = session_handle.to_string();
+        if self.sessions.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&key) {
+            return (2, HashMap::new());
+        }
+        if !matches!(server.at(key.as_str(), Session { sessions: self.sessions.clone(), key: key.clone(), _busy: crate::reload::Busy::take() }).await, Ok(true)) {
+            return (2, HashMap::new());
+        }
+        self.sessions.lock().unwrap_or_else(|e| e.into_inner()).insert(key.clone(), Sess { types: 1, cursor: 2, mutter: None });
         let mut r = HashMap::new();
         if let Ok(v) = OwnedValue::try_from(Value::from(key)) {
             r.insert("session_id".to_string(), v);
@@ -177,7 +202,10 @@ impl ScreenCast {
         (0, r)
     }
 
-    async fn select_sources(&self, _handle: ObjectPath<'_>, session_handle: ObjectPath<'_>, _app_id: &str, options: HashMap<String, OwnedValue>) -> (u32, HashMap<String, OwnedValue>) {
+    async fn select_sources(&self, #[zbus(header)] hdr: zbus::message::Header<'_>, #[zbus(connection)] conn: &zbus::Connection, _handle: ObjectPath<'_>, session_handle: ObjectPath<'_>, _app_id: &str, options: HashMap<String, OwnedValue>) -> (u32, HashMap<String, OwnedValue>) {
+        if !from_portal(&hdr, conn).await {
+            return (2, HashMap::new());
+        }
         let mut all = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
         let Some(s) = all.get_mut(session_handle.as_str()) else { return (2, HashMap::new()) };
         s.types = opt_u32(&options, "types").map(|t| t & SOURCES).filter(|t| *t != 0).unwrap_or(1);
@@ -185,7 +213,11 @@ impl ScreenCast {
         (0, HashMap::new())
     }
 
-    async fn start(&self, _handle: ObjectPath<'_>, session_handle: ObjectPath<'_>, _app_id: &str, _parent_window: &str, _options: HashMap<String, OwnedValue>) -> (u32, HashMap<String, OwnedValue>) {
+    #[allow(clippy::too_many_arguments)]
+    async fn start(&self, #[zbus(header)] hdr: zbus::message::Header<'_>, #[zbus(connection)] conn: &zbus::Connection, _handle: ObjectPath<'_>, session_handle: ObjectPath<'_>, _app_id: &str, _parent_window: &str, _options: HashMap<String, OwnedValue>) -> (u32, HashMap<String, OwnedValue>) {
+        if !from_portal(&hdr, conn).await {
+            return (2, HashMap::new());
+        }
         let key = session_handle.to_string();
         let Some(s) = self.sessions.lock().unwrap_or_else(|e| e.into_inner()).get(&key).cloned() else { return (2, HashMap::new()) };
         let (ptx, prx) = std::sync::mpsc::channel();
@@ -202,8 +234,20 @@ impl ScreenCast {
             Some(None) => return (2, HashMap::new()),
             Some(Some(st)) => st,
         };
-        if let Some(s) = self.sessions.lock().unwrap_or_else(|e| e.into_inner()).get_mut(&key) {
-            s.mutter = Some(started.mutter.clone());
+        let attached = {
+            let mut all = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(s) = all.get_mut(&key) {
+                s.mutter = Some(started.mutter.clone());
+                true
+            } else {
+                false
+            }
+        };
+        if !attached {
+            // сеанс закрыли, пока выбирали экран — останавливаем поток у niri, чтобы не висел
+            let m = started.mutter;
+            blocking::unblock(move || stop(&m)).await;
+            return (1, HashMap::new());
         }
         let mut props: HashMap<String, OwnedValue> = HashMap::new();
         let mut put = |k: &str, v: Value| {

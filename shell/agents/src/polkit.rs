@@ -24,13 +24,16 @@ pub const SOCKET: &str = "/run/polkit/agent-helper.socket";
 pub const HELPERS: &[&str] = &["/usr/lib/polkit-1/polkit-agent-helper-1", "/usr/libexec/polkit-agent-helper-1", "/usr/lib/policykit-1/polkit-agent-helper-1", "/usr/libexec/polkit-1/polkit-agent-helper-1"];
 
 /// помощник polkit: сначала setuid-обёртка NixOS (/run/wrappers/bin — копия из PATH без setuid
-/// пароль не проверит), потом пути дистрибутивов, потом PATH (#1)
+/// пароль не проверит), потом пути дистрибутивов, потом PATH (только принадлежащий root с setuid)
 pub fn helper() -> Option<std::path::PathBuf> {
+    use std::os::unix::fs::MetadataExt;
     let wrap = std::path::Path::new("/run/wrappers/bin/polkit-agent-helper-1");
     if wrap.exists() {
         return Some(wrap.to_path_buf());
     }
-    HELPERS.iter().map(std::path::PathBuf::from).find(|p| p.exists()).or_else(|| yami_px::paths::find_exe("polkit-agent-helper-1"))
+    HELPERS.iter().map(std::path::PathBuf::from).find(|p| p.exists()).or_else(|| {
+        yami_px::paths::find_exe("polkit-agent-helper-1").filter(|p| std::fs::metadata(p).is_ok_and(|m| m.uid() == 0 && (m.mode() & 0o4000 != 0)))
+    })
 }
 const TRIES: u32 = 3;
 
@@ -89,10 +92,7 @@ struct Agent {
 }
 
 fn user_name(uid: u32) -> Option<String> {
-    unsafe {
-        let pw = libc::getpwuid(uid);
-        (!pw.is_null()).then(|| std::ffi::CStr::from_ptr((*pw).pw_name).to_string_lossy().into_owned())
-    }
+    yami_px::paths::passwd_name(uid)
 }
 
 /// за кого входить: сам пользователь, если он в списке, иначе первый (обычно root)
@@ -205,6 +205,10 @@ impl Agent {
                 }
             }
             REPLY.lock().unwrap_or_else(|e| e.into_inner()).retain(|(c, _)| *c != cookie);
+            // дочистить пароли, которые могли остаться в канале при выходе до чтения
+            while let Ok(Some(mut p)) = prx.try_recv() {
+                yami_px::ui::wipe(&mut p);
+            }
             let _ = tx.send(Msg::Auth(Ev::End { cookie }));
             let _ = done_tx.send_blocking(res);
         });
@@ -372,11 +376,11 @@ impl App {
         let mut p = r.field.text.clone();
         r.field.wipe();
         if let Some(dev) = r.unlock.clone() {
-            let (tx, name) = (self.tx.clone(), r.message.clone());
+            let (tx, cookie) = (self.tx.clone(), r.cookie.clone());
             std::thread::spawn(move || {
                 let res = crate::automount::unlock(&dev, &p);
                 yami_px::ui::wipe(&mut p);
-                let _ = tx.send(Msg::Unlocked(name, res));
+                let _ = tx.send(Msg::Unlocked(cookie, res));
             });
         } else {
             reply(&r.cookie, Some(p));

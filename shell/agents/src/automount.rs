@@ -217,6 +217,15 @@ fn mount(v: &Vol) -> Result<Option<String>, String> {
     }
     c.stdout(Stdio::null());
     let mut ch = owned(&mut c).spawn().map_err(|_| crate::i18n::tr("нет gio (пакет glib2)").to_string())?;
+    // читаем stderr в фоне, чтобы большой вывод не заблокировал пайп до try_wait
+    let err_t = ch.stderr.take().map(|e| {
+        std::thread::spawn(move || {
+            use std::io::Read;
+            let mut s = String::new();
+            let _ = e.take(64 * 1024).read_to_string(&mut s);
+            s
+        })
+    });
     let t = Instant::now();
     let ok = loop {
         match ch.try_wait() {
@@ -229,11 +238,7 @@ fn mount(v: &Vol) -> Result<Option<String>, String> {
             }
         }
     };
-    let mut err = String::new();
-    if let Some(mut e) = ch.stderr.take() {
-        use std::io::Read;
-        let _ = e.read_to_string(&mut err);
-    }
+    let err = err_t.and_then(|h| h.join().ok()).unwrap_or_default();
     if !ok && !err.contains("already mounted") {
         let l = err.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("").trim();
         let l = l.strip_prefix("gio: ").unwrap_or(l);
@@ -261,6 +266,7 @@ pub(crate) fn session_locked() -> bool {
     if let Some(d) = std::env::var_os("XDG_RUNTIME_DIR") {
         // в метке — ключ сеанса, под которым заперли (сокет niri, подпись Hyprland): метка прошлого сеанса не в счёт
         if let Ok(s) = std::fs::read_to_string(std::path::PathBuf::from(d).join("yami-locked")) {
+            let s = s.trim();
             let key = ["NIRI_SOCKET", "HYPRLAND_INSTANCE_SIGNATURE", "SWAYSOCK", "I3SOCK"].iter().find_map(|k| std::env::var(k).ok().filter(|v| !v.is_empty())).unwrap_or_default();
             if s.is_empty() || key.is_empty() || key == s {
                 return true;
@@ -268,7 +274,10 @@ pub(crate) fn session_locked() -> bool {
         }
     }
     let Ok(id) = std::env::var("XDG_SESSION_ID") else { return false };
-    let Ok(out) = Command::new("loginctl").args(["show-session", &id, "-p", "LockedHint", "--value"]).stdin(Stdio::null()).stderr(Stdio::null()).output() else { return false };
+    if id.is_empty() || id.starts_with('-') {
+        return false;
+    }
+    let Ok(out) = Command::new("loginctl").args(["show-session", "-p", "LockedHint", "--value", "--", &id]).stdin(Stdio::null()).stderr(Stdio::null()).output() else { return false };
     String::from_utf8_lossy(&out.stdout).trim() == "yes"
 }
 
@@ -336,6 +345,9 @@ pub fn unlock(dev: &str, pass: &str) -> Result<String, String> {
     // «Unlocked /dev/sdb1 as /dev/dm-3.»
     let text = String::from_utf8_lossy(&out.stdout).to_string();
     let mapped = text.split_once(" as ").map(|(_, s)| s.trim().trim_end_matches('.').to_string()).ok_or_else(|| text.clone())?;
+    if !mapped.starts_with("/dev/") || mapped.contains("..") || mapped.starts_with("/dev/-") || mapped.chars().any(char::is_control) {
+        return Err(crate::tf!("неверное устройство", "invalid device", "dispositivo inválido"));
+    }
     let m = Command::new("udisksctl").args(["mount", "--no-user-interaction", "-b", &mapped]).env("LC_ALL", "C").stdin(Stdio::null()).output().map_err(|e| e.to_string())?;
     if !m.status.success() {
         return Err(String::from_utf8_lossy(&m.stderr).lines().last().unwrap_or("").to_string());
@@ -515,17 +527,18 @@ impl App {
     }
 
     /// udisks ответил про зашифрованный диск
-    pub(crate) fn on_unlocked(&mut self, message: String, res: Result<String, String>) {
-        let Some(i) = self.auth.iter().position(|r| r.message == message && r.unlock.is_some()) else { return };
+    pub(crate) fn on_unlocked(&mut self, cookie: String, res: Result<String, String>) {
+        let Some(i) = self.auth.iter().position(|r| r.cookie == cookie && r.unlock.is_some()) else { return };
         match res {
             Ok(path) => {
-                self.auth.remove(i);
+                let req = self.auth.remove(i);
                 self.sync_panel();
                 if self.cfg.automount_open && !path.is_empty() && !fullscreen_in_front() {
                     open_path(&path);
                 } else {
+                    let label = req.message.split_once(": ").map(|(_, n)| n).unwrap_or(&req.message);
                     let body = yami_px::paths::pretty(std::path::Path::new(&path));
-                    self.note(crate::tf!("подключено: {}", "mounted: {}", "montado: {}", message), body, "drive-removable-media", path);
+                    self.note(crate::tf!("подключено: {}", "mounted: {}", "montado: {}", label), body, "drive-removable-media", path);
                 }
             }
             Err(e) => {
@@ -547,13 +560,12 @@ mod t {
     fn murmur2(b: &[u8]) -> u32 {
         let m = 0x5bd1_e995u32;
         let mut h = b.len() as u32;
-        let mut c = b.chunks_exact(4);
-        for k in &mut c {
-            let mut k = u32::from_le_bytes([k[0], k[1], k[2], k[3]]).wrapping_mul(m);
+        let (chunks, r) = b.as_chunks::<4>();
+        for k in chunks {
+            let mut k = u32::from_le_bytes(*k).wrapping_mul(m);
             k ^= k >> 24;
             h = h.wrapping_mul(m) ^ k.wrapping_mul(m);
         }
-        let r = c.remainder();
         if !r.is_empty() {
             for (i, x) in r.iter().enumerate() {
                 h ^= (*x as u32) << (8 * i);
