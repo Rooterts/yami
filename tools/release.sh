@@ -23,7 +23,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
-MODS="${YAMI_MODULES_DIR:-$ROOT/../yami-modules}"
+MODS="${YAMI_MODULES_DIR:-$([[ -d $ROOT/../yami-modules ]] && printf '%s' "$ROOT/../yami-modules" || printf '%s' "$HOME/Documents/yami-modules")}"
 # git here talks to the real GitHub. yami-modules/env.sh, sourced in the shell this runs from, would point
 # github.com at the working copies: the release would check and push them instead (cargo: modcargo below)
 unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0
@@ -327,7 +327,7 @@ preflight() { # ver
   elif ! grep -qF "$(cut -d' ' -f2 "${k%.pub}.pub")" "$KEYS"; then no "$(t "ключа нет в $KEYS" "the key is not in $KEYS")"
   else ok "$(t "ключ выпуска" "the release key"): ${k%.pub}"; fi
   # the ready binaries: tools/dist.sh links against an old glibc with clang and lld
-  for f in clang ld.lld b2sum sha512sum ssh-keygen; do command -v "$f" >/dev/null || no "$(t "нет программы" "missing program") $f (tools/dist.sh)"; done
+  for f in clang ld.lld bsdtar ar xz objdump b2sum sha512sum ssh-keygen; do command -v "$f" >/dev/null || no "$(t "нет программы" "missing program") $f (tools/dist.sh)"; done
   gh_ok && ok "gh" || printf '  \e[33m!\e[0m %s\n' "$(t "gh не вошёл: нужен только для публикации (gh auth login)" "gh is not logged in: needed only to publish (gh auth login)")"
   return "$bad"
 }
@@ -474,7 +474,7 @@ make_release() { # ver
   echo
   status "$v"
   echo
-  if [[ -t 0 ]]; then
+  if [[ -t 0 && ${YAMI_RELEASE_NO_ASK:-0} != 1 ]]; then
     local a
     read -r -p "$(t "опубликовать сейчас? [y/N] " "publish now? [y/N] ")" a
     if [[ $a == [yYдД]* ]]; then push_release "$v"; return 0; fi

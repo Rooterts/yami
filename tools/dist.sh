@@ -153,7 +153,7 @@ strip_to() { install -m755 "$BUILT/$1" "$T/bin/$1"; }
 strip_to yami-shell
 strip_to yami-agents
 for m in "${PROGS[@]}"; do strip_to "$m"; done
-glibc_of() { objdump -T "$1" | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -n1 | cut -d_ -f2; }
+glibc_of() { (objdump -T "$1" | grep -o 'GLIBC_[0-9.]*' || true) | sort -Vu | tail -n1 | cut -d_ -f2; }
 for b in "$T"/bin/*; do
   g="$(glibc_of "$b")"
   printf '  %-12s %6s KiB  glibc %s\n' "${b##*/}" "$(($(stat -c %s "$b") / 1024))" "$g"
