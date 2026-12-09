@@ -43,7 +43,7 @@ uninstall() {
   [[ -x $BIN/yami-connect ]] && "$BIN/yami-connect" quit >/dev/null 2>&1
   rm -f "$BIN/yami-setup" "$BIN/yami-shot" "$BIN/yami-connect" "$BIN/yami-agents" "${XDG_DATA_HOME:-$HOME/.local/share}/applications/yami-connect.desktop" "$data/xdg-desktop-portal/portals/yami-agents.portal" "$data/dbus-1/services/org.freedesktop.impl.portal.desktop.yamiagents.service" "$STATE/first-run" "$STATE/source"
   # ~/.config/yami: its niri and Hyprland parts go, the settings (*.json), themes, templates and scripts stay
-  rm -rf "$HOME/.local/share/yami/modules" "$CFG/yami/niri" "$CFG/yami/hypr"
+  rm -rf -- "$data/yami/modules" "$data/yami/src" "$CFG/yami/niri" "$CFG/yami/hypr"
   # the portal files yami wrote (one without the mark is the user's own — never touch it)
   local pf
   for pf in "$CFG"/xdg-desktop-portal/{niri,hyprland,sway}-portals.conf; do
@@ -54,13 +54,20 @@ uninstall() {
     "$CFG/btop/themes/yami.theme" "$CFG/foot/yami-colors.ini" "$CFG/fastfetch/yami-logo.txt"
   # the apps' own icons recolor drew in the palette
   rm -f "$data/icons/hicolor/scalable/apps/yami-files.svg" "$data/icons/hicolor/scalable/apps/yami-view.svg" "$data/icons/hicolor/scalable/apps/yami-play.svg" "$data/icons/hicolor/scalable/apps/yami-connect.svg"
-  # pixel cursors: yami-<accent>, and yami-<accent>-l for the light theme
-  find "$data/icons" -maxdepth 1 -type d -regextype posix-extended -regex '.*/yami-[0-9a-f]{6}(-l)?' -exec rm -rf {} + 2>/dev/null
+  # pixel cursors: yami-<accent>, and yami-<accent>-l for the light theme (POSIX-portable, works on BusyBox)
+  local cur_d
+  for cur_d in "$data/icons"/yami-*; do
+    [[ -d $cur_d && ! -L $cur_d && ${cur_d##*/} =~ ^yami-[0-9a-f]{6}(-l)?$ ]] && rm -rf -- "$cur_d"
+  done
   # the MangoHud config recolor wrote (one without its mark is the user's own)
-  head -1 "$CFG/MangoHud/MangoHud.conf" 2>/dev/null | grep -qE '^# yami: written by (tools/theme.py|yami recolor)' && rm -f "$CFG/MangoHud/MangoHud.conf"
-  rm -rf "$HOME/.local/share/fonts/yami" "$HOME/.local/share/yami" "$CFG/qt6ct/qss/yami"
-  # the one file 2.7 could put outside the home folder for NVIDIA
-  { [[ -n $SU ]] || ((EUID == 0)); } && $SU rm -f /etc/nvidia/nvidia-application-profiles-rc.d/50-niri-vram.json
+  head -1 "$CFG/MangoHud/MangoHud.conf" 2>/dev/null | grep -qE '^# yami: written by (tools/theme.py|yami recolor)' && rm -f -- "$CFG/MangoHud/MangoHud.conf"
+  # keep user backups ($data/yami/backups) and paired phone keys ($data/yami/connect); remove only fonts and empty dir
+  rm -rf -- "$data/fonts/yami" "$CFG/qt6ct/qss/yami"
+  rmdir "$data/yami" 2>/dev/null || true
+  # the one file 2.7 could put outside the home folder for NVIDIA (only if it exists and sudo is allowed)
+  if ((SUDO)) && [[ -e /etc/nvidia/nvidia-application-profiles-rc.d/50-niri-vram.json ]] && { [[ -n $SU ]] || ((EUID == 0)); }; then
+    $SU rm -f -- /etc/nvidia/nvidia-application-profiles-rc.d/50-niri-vram.json
+  fi
   rm -f "$STATE/packages-needed" "$STATE/components-known" "$STATE/settings-newer.json" "$STATE/theme.py" "$STATE/restyle.json" "$STATE/templates.json" "$STATE/counted" "$STATE/niri-disconnected" "$STATE/hypr-disconnected"
   rm -rf -- "$STATE/built" "$STATE/snapshots"
   mime_forget yami-files.desktop
@@ -107,7 +114,9 @@ uninstall() {
     mv "$CFG/niri" "$CFG/niri.yami-$STAMP" && mv "$b" "$CFG/niri"
     say "$(t "niri: вернул" "niri: restored" "niri: restaurado") $b"
   fi
-  while IFS= read -r b; do mv -f "$b" "${b%.bak-yami}"; done < <(find "$CFG" -maxdepth 3 -name '*.bak-yami' 2>/dev/null)
+  while IFS= read -r b; do
+    [[ -f $b || -L $b ]] && mv -f -- "$b" "${b%.bak-yami}"
+  done < <(find "$CFG" -maxdepth 3 -name '*.bak-yami' 2>/dev/null)
   say "$(t "готово. настройки шелла остались в" "done. shell settings are kept in" "concluído. as configurações do shell ficam em") $CFG/yami"
   exit 0
 }

@@ -41,7 +41,7 @@ plan_record() {
 
 # ── fonts ───────────────────────────────────────────────────────────────────
 do_fonts() {
-  local dir="$HOME/.local/share/fonts/yami"
+  local dir="${XDG_DATA_HOME:-$HOME/.local/share}/fonts/yami"
   install -Dm644 -t "$dir" "$ROOT"/fonts/*.ttf "$ROOT"/fonts/OFL-*.txt || return 1
   # Monocraft is 31 MB, the terminal's default font: --no-monocraft leaves it out (a marker keeps
   # updates from bringing it back), recolor then picks Terminess
@@ -84,6 +84,10 @@ do_niri_config() {
   # (yami.lua puts it into its PATH)
   if [[ $WM == hyprland ]]; then
     "$BIN/yami-shell" hypr connect "${how[@]}" || return 1
+    ((SYSTEMD)) && systemctl --user daemon-reload 2>/dev/null
+    return 0
+  fi
+  if [[ $WM == sway ]]; then
     ((SYSTEMD)) && systemctl --user daemon-reload 2>/dev/null
     return 0
   fi
@@ -131,7 +135,7 @@ do_dotfiles() {
   # yami's part of niri or Hyprland (keys, window rules, its look), before the first login; the shell keeps it current
   if [[ $WM == hyprland ]]; then
     "$BIN/yami-shell" hypr write || return 1
-  else
+  elif [[ $WM == niri ]]; then
     "$BIN/yami-shell" niri write || return 1
   fi
 }
@@ -146,7 +150,7 @@ do_refresh() {
   "$BIN/yami-shell" recolor || return 1
   if [[ $WM == hyprland ]]; then
     "$BIN/yami-shell" hypr write || return 1
-  else
+  elif [[ $WM == niri ]]; then
     "$BIN/yami-shell" niri write || return 1
   fi
 }
@@ -195,17 +199,28 @@ do_services() {
 }
 
 # the compositor yami joins, for people
-wm_name() { [[ ${WM:-niri} == hyprland ]] && echo Hyprland || echo niri; }
+wm_name() {
+  case ${WM:-niri} in
+    hyprland) echo Hyprland ;;
+    sway) echo sway ;;
+    *) echo niri ;;
+  esac
+}
 # a game or any fullscreen window in focus: the restart would flash panels over it
 game_focused() {
   local f
   if ((RUNNING_HYPR)); then
     f="$(hyprctl -j activewindow 2>/dev/null)" || return 1
-    grep -qiE '"class": *"(steam_app_[0-9]+|gamescope|[^"]*\.exe)"' <<<"$f" || grep -q '"fullscreen": *2' <<<"$f"
+    grep -qiE '"class": *"(steam_app_[0-9]+|gamescope|org\.vinegarhq\.Sober|[^"]*\.exe)"' <<<"$f" || grep -q '"fullscreen": *2' <<<"$f"
+    return
+  fi
+  if ((RUNNING_SWAY)); then
+    f="$(swaymsg -t get_tree 2>/dev/null | grep -B30 '"focused": true' || true)"
+    grep -qiE '"app_id": *"(steam_app_[0-9]+|gamescope|org\.vinegarhq\.Sober|[^"]*\.exe)"' <<<"$f"
     return
   fi
   f="$(niri msg --json focused-window 2>/dev/null)" || return 1
-  grep -qiE '"app_id":"(steam_app_[0-9]+|gamescope|[^"]*\.exe)"' <<<"$f" || grep -q '"is_fullscreen":true' <<<"$f"
+  grep -qiE '"app_id":"(steam_app_[0-9]+|gamescope|org\.vinegarhq\.Sober|[^"]*\.exe)"' <<<"$f" || grep -q '"is_fullscreen":true' <<<"$f"
 }
 # run a command line by the compositor (not as the installer's child); Hyprland ≥ 0.55 takes a Lua
 # expression, older ones `exec`
@@ -214,6 +229,10 @@ wm_spawn() {
     local q="${1//\\/\\\\}"
     q="${q//\"/\\\"}"
     hyprctl dispatch "hl.dsp.exec_cmd(\"$q\")" 2>/dev/null | grep -qx ok || hyprctl dispatch exec "$1" >/dev/null
+    return
+  fi
+  if ((RUNNING_SWAY)); then
+    swaymsg -q exec -- "$1" >/dev/null
     return
   fi
   niri msg action spawn-sh -- "$1" >/dev/null

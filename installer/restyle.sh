@@ -69,31 +69,5 @@ look_sync() {
   c_set look "$v"
 }
 
-t_name() {
-  case $1 in
-    gtk) printf 'GTK' ;;
-    qt) t "Qt и KDE" "Qt and KDE" "Qt e KDE" ;;
-    cursor) t "курсор" "cursor" "cursor" ;;
-    firefox) t "Firefox и LibreWolf" "Firefox and LibreWolf" "Firefox e LibreWolf" ;;
-    mangohud) printf 'MangoHud' ;;
-    *) printf '%s' "$1" ;;
-  esac
-}
-t_desc() {
-  case $1 in
-    gtk) t "adw-gtk3 в палитре, шрифт, тёмная или светлая: settings.ini, gtk.css, gsettings (прежние — в .bak-yami)" "adw-gtk3 in the palette, the font, dark or light: settings.ini, gtk.css, gsettings (the old ones kept as .bak-yami)" "adw-gtk3 na paleta, a fonte, escuro ou claro: settings.ini, gtk.css, gsettings (os antigos ficam como .bak-yami)" ;;
-    qt) t "qt6ct с Fusion в палитре, kdeglobals (прежние — в .bak-yami)" "qt6ct with Fusion in the palette, kdeglobals (the old ones kept as .bak-yami)" "qt6ct com Fusion na paleta, kdeglobals (os antigos ficam como .bak-yami)" ;;
-    cursor) t "пиксельный курсор в палитре: niri, GTK, X11-программы; выкл — системный" "the pixel cursor in the palette: niri, GTK, X11 apps; off: the system one" "o cursor em pixel na paleta: niri, GTK, apps X11; desligado: o do sistema" ;;
-    kitty) t "цвета, шрифт и стекло: одна строка include yami.conf в конце kitty.conf, остальное твоё не трогается" "colours, font and glass: one line include yami.conf at the end of kitty.conf, the rest of yours stays" "cores, fonte e vidro: uma linha include yami.conf no fim do kitty.conf, o resto continua seu" ;;
-    fastfetch) t "свой конфиг с логотипом 闇 (прежний — в .bak)" "its own config with the 闇 logo (the old one kept as .bak)" "uma configuração própria com o logo 闇 (a antiga fica como .bak)" ;;
-    btop) t "тема yami в btop" "the yami theme in btop" "o tema yami no btop" ;;
-    firefox) t "меню и шрифт: userChrome.css, только если он наш" "menus and font: userChrome.css, only one yami wrote" "menus e fonte: userChrome.css, só um escrito pelo yami" ;;
-    mangohud) t "цвета и шрифт оверлея, только если конфиг наш" "the overlay's colours and font, only a config yami wrote" "cores e fonte do overlay, só uma configuração escrita pelo yami" ;;
-    foot) t "терминал: include первой строкой foot.ini" "the terminal: an include as the first line of foot.ini" "o terminal: um include na primeira linha do foot.ini" ;;
-    cava) t "градиент полос в его конфиге" "a gradient of the bars in its config" "um gradiente das barras na configuração dele" ;;
-    starship) t "палитра yami в starship.toml" "the yami palette in starship.toml" "a paleta yami no starship.toml" ;;
-  esac
-}
-
 # settings → ~/.config/yami/shell.json (do_dotfiles): themeApps and the cursor
 restyle_json() { "$BIN/yami-shell" config restyle "$(t_list)" "$(t_on cursor && echo yami || echo system)"; }

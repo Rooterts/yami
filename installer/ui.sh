@@ -232,7 +232,6 @@ key() {
   else echo "$k"; fi
 }
 bye() { printf '\e[H\e[J  %s\n' "$(t "ну и ладно. ничего не тронуто." "ok, nothing was touched." "certo, nada foi alterado.")"; exit 0; }
-screen() { printf '\e[H\e[J'; banner 0; }
 
 # ── steps: spinner, what is happening right now, a bar that moves with the work ─────────
 STEPS_T=() STEPS_F=() STEPS_W=()
@@ -461,5 +460,3 @@ run_steps() {
     printf '\n'
   fi
 }
-
-backup() { [[ -e "$1" && ! -L "$1" ]] && mv -- "$1" "$1.bak-$STAMP"; return 0; }

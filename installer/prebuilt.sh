@@ -64,16 +64,18 @@ prebuilt_init() {
 # the compiler is still wanted for yami-niri, or for niri itself when the packaged one is too old
 needs_compiler() { ((!PREBUILT)) || on fork || { ((!APPLY)) && on core && ! niri_will_do && ((!DRY)); }; }
 
-# the checksum file signed by a release key, then the archive against it. Keys in the tree: no signature, no install
+# the checksum file signed by a release key, then the archive against it. Fail closed: no keys or no signature, no install
 prebuilt_verify() { # folder
   local d=$1 keys="$ROOT/keys/allowed_signers" who
-  if grep -qvE '^[[:space:]]*(#|$)' "$keys" 2>/dev/null; then
-    [[ -s $d/SHA256SUMS.sig ]] || { echo "the ready binaries of this release carry no signature"; return 1; }
-    who="$(ssh-keygen -Y find-principals -f "$keys" -s "$d/SHA256SUMS.sig" 2>/dev/null | head -n1)"
-    if [[ -z $who ]] || ! ssh-keygen -q -Y verify -f "$keys" -I "$who" -n yami-release -s "$d/SHA256SUMS.sig" <"$d/SHA256SUMS" >/dev/null 2>&1; then
-      echo "the signature of the ready binaries does not check out"
-      return 1
-    fi
+  if ! grep -qvE '^[[:space:]]*(#|$)' "$keys" 2>/dev/null; then
+    echo "release signing keys are missing ($keys)"
+    return 1
+  fi
+  [[ -s $d/SHA256SUMS.sig ]] || { echo "the ready binaries of this release carry no signature"; return 1; }
+  who="$(ssh-keygen -Y find-principals -f "$keys" -s "$d/SHA256SUMS.sig" 2>/dev/null | head -n1)"
+  if [[ -z $who ]] || ! ssh-keygen -q -Y verify -f "$keys" -I "$who" -n yami-release -s "$d/SHA256SUMS.sig" <"$d/SHA256SUMS" >/dev/null 2>&1; then
+    echo "the signature of the ready binaries does not check out"
+    return 1
   fi
   # the archive's own line, compared by hand: `sha256sum -c --ignore-missing` passes an archive the list
   # does not name at all, and busybox's sha256sum knows no such flag

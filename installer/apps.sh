@@ -96,14 +96,20 @@ portal_sync() {
   return 0
 }
 
+# substitute @BIN@ safely without sed metacharacter hazards (| or & in $HOME)
+put_service() { # src dst bin_path
+  local content
+  content="$(<"$1")"
+  mkdir -p "${2%/*}"
+  printf '%s\n' "${content//@BIN@/$3}" >"$2.new" && mv -f -- "$2.new" "$2"
+}
+
 # ── services: the screen-share portal backend and the agent process ─────────
 do_agents() {
   local data="${XDG_DATA_HOME:-$HOME/.local/share}" src="$ROOT/shell/agents"
   install -Dm644 "$src/config/yami-agents.portal" "$data/xdg-desktop-portal/portals/yami-agents.portal" || return 1
-  mkdir -p "$data/dbus-1/services"
-  sed "s|@BIN@|$BIN/yami-agents|" "$src/config/org.freedesktop.impl.portal.desktop.yamiagents.service" \
-    >"$data/dbus-1/services/.org.freedesktop.impl.portal.desktop.yamiagents.service.new" &&
-    mv -f -- "$data/dbus-1/services/.org.freedesktop.impl.portal.desktop.yamiagents.service.new" "$data/dbus-1/services/org.freedesktop.impl.portal.desktop.yamiagents.service"
+  put_service "$src/config/org.freedesktop.impl.portal.desktop.yamiagents.service" \
+    "$data/dbus-1/services/org.freedesktop.impl.portal.desktop.yamiagents.service" "$BIN/yami-agents" || return 1
   # работающая служба переходит на новый бинарь, как только свободна, остановленная запускается
   ((RUNNING_WM)) && "$BIN/yami-agents" --reload </dev/null >/dev/null 2>&1
   portal_sync
@@ -115,14 +121,11 @@ do_files() {
   app_desktop yami-files || return 1
   # xdg-desktop-portal: FileChooser → yami-files (browsers, Telegram, GTK/KDE apps)
   install -Dm644 "$src/config/yami.portal" "$data/xdg-desktop-portal/portals/yami.portal"
-  mkdir -p "$data/dbus-1/services"
-  sed "s|@BIN@|$BIN/yami-files|" "$src/config/org.freedesktop.impl.portal.desktop.yami.service" \
-    >"$data/dbus-1/services/.org.freedesktop.impl.portal.desktop.yami.service.new" &&
-    mv -f -- "$data/dbus-1/services/.org.freedesktop.impl.portal.desktop.yami.service.new" "$data/dbus-1/services/org.freedesktop.impl.portal.desktop.yami.service"
+  put_service "$src/config/org.freedesktop.impl.portal.desktop.yami.service" \
+    "$data/dbus-1/services/org.freedesktop.impl.portal.desktop.yami.service" "$BIN/yami-files" || return 1
   # «показать в папке» из браузеров и прочих: org.freedesktop.FileManager1
-  sed "s|@BIN@|$BIN/yami-files|" "$src/config/org.freedesktop.FileManager1.service" \
-    >"$data/dbus-1/services/.org.freedesktop.FileManager1.service.new" &&
-    mv -f -- "$data/dbus-1/services/.org.freedesktop.FileManager1.service.new" "$data/dbus-1/services/org.freedesktop.FileManager1.service"
+  put_service "$src/config/org.freedesktop.FileManager1.service" \
+    "$data/dbus-1/services/org.freedesktop.FileManager1.service" "$BIN/yami-files" || return 1
   # Firefox and its forks pick the portal dialog only with this pref
   # profiles from profiles.ini too (they may live outside the browser folder)
   local prof

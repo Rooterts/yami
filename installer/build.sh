@@ -66,7 +66,8 @@ cargo_build() {
   if [[ -z ${CARGO_ENCODED_RUSTFLAGS:-} ]] && ld="$(fast_linker_flags)"; then
     env_extra+=("RUSTFLAGS=${RUSTFLAGS:+$RUSTFLAGS }$ld")
   fi
-  ((${#env_extra[@]})) && cmd=(env "${env_extra[@]}" "${cmd[@]}")
+  # never expose SUDO_ASKPASS to cargo, build.rs scripts or proc-macros
+  cmd=(env -u SUDO_ASKPASS "${env_extra[@]}" "${cmd[@]}")
   if [[ $FAM == nixos ]] && ! rust_ok; then
     local q=""
     printf -v q '%q ' "${cmd[@]}"

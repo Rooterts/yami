@@ -60,19 +60,22 @@ detect_machine() {
     export CARGO_BUILD_JOBS=$j
   fi
 
-  RUNNING_NIRI=0 RUNNING_HYPR=0 SYSTEMD=0
+  RUNNING_NIRI=0 RUNNING_HYPR=0 RUNNING_SWAY=0 SYSTEMD=0
   [[ -n "${NIRI_SOCKET:-}" ]] && RUNNING_NIRI=1
   [[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]] && RUNNING_HYPR=1
+  [[ -n "${SWAYSOCK:-}" ]] && RUNNING_SWAY=1
   [[ -d /run/systemd/system ]] && SYSTEMD=1
-  # the compositor yami joins: the running one; from a console Hyprland when it is installed and niri is
-  # not (YAMI_WM=niri|hyprland for tests). Packages, the config line and the shell's restart follow it
+  # the compositor yami joins: the running one; from a console Hyprland or sway when installed and niri is
+  # not (YAMI_WM=niri|hyprland|sway for tests). Packages, the config line and the shell's restart follow it
   WM=niri
-  if ((RUNNING_HYPR)) || { ((!RUNNING_NIRI)) && ! command -v niri >/dev/null && { command -v Hyprland || command -v hyprland; } >/dev/null; }; then
+  if ((RUNNING_HYPR)) || { ((!RUNNING_NIRI && !RUNNING_SWAY)) && ! command -v niri >/dev/null && { command -v Hyprland || command -v hyprland; } >/dev/null; }; then
     WM=hyprland
+  elif ((RUNNING_SWAY)) || { ((!RUNNING_NIRI)) && ! command -v niri >/dev/null && command -v sway >/dev/null; }; then
+    WM=sway
   fi
-  case ${YAMI_WM:-} in niri | hyprland) WM=$YAMI_WM ;; esac
+  case ${YAMI_WM:-} in niri | hyprland | sway) WM=$YAMI_WM ;; esac
   # a session the shell can restart in right away
-  RUNNING_WM=$((RUNNING_NIRI || RUNNING_HYPR))
+  RUNNING_WM=$((RUNNING_NIRI || RUNNING_HYPR || RUNNING_SWAY))
   return 0
 }
 

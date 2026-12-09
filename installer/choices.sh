@@ -11,9 +11,6 @@ PAL_HEX=(c4161c a8a29c d9577c d98e1f 5fae34 3a9fd0 8a5cf0)
 # panel look: glass (panel opacity), lift (lighter graphite), inner (cards and graphs), dim
 # (behind menus); percent, written to the shell settings
 LOOK_ID=(matte glass light solid)
-LOOK_RU=(матовое стекло светлое плотное)
-LOOK_EN=(matte glass light solid)
-LOOK_PT=(fosco vidro claro sólido)
 LOOK_GLASS=(78 55 85 100) LOOK_LIFT=(0 20 60 0) LOOK_INNER=(100 55 80 100) LOOK_DIM=(50 35 30 60)
 # theme: dark graphite (default) or light paper; the same palette, the whole rice follows
 THEME_ID=(dark light)
@@ -73,38 +70,6 @@ choices_init() {
     fetch=${cur[6]}
   fi
   return 0
-}
-
-theme_name() { case ${THEME_ID[$1]} in dark) t "тёмная" "dark" "escuro" ;; light) t "светлая" "light" "claro" ;; esac; }
-theme_desc() {
-  case ${THEME_ID[$1]} in
-    dark) t "графит и акцент — как задумано" "graphite and the accent: the original look" "grafite e destaque: a aparência original" ;;
-    light) t "светлая бумага, акцент темнее; GTK, Qt, kitty и курсор — тоже" "light paper, a deeper accent; GTK, Qt, kitty and the cursor follow" "papel claro, destaque mais escuro; GTK, Qt, kitty e o cursor acompanham" ;;
-  esac
-}
-fetch_name() { case ${FETCH_ID[$1]} in mini) t "короткий" "mini" "resumido" ;; full) t "расширенный" "extended" "completo" ;; esac; }
-fetch_desc() {
-  case ${FETCH_ID[$1]} in
-    mini) t "кто, система, окружение — без железа" "who, system, desktop: no hardware" "usuário, sistema e desktop: sem hardware" ;;
-    full) t "ещё ядро, пакеты, процессор, видеокарта, память, диск, экран" "also kernel, packages, CPU, GPU, memory, disk, display" "também kernel, pacotes, CPU, GPU, memória, disco e tela" ;;
-  esac
-}
-font_name() { case ${FONT_ID[$1]} in sans) t "обычный (Noto Sans)" "regular (Noto Sans)" "normal (Noto Sans)" ;; pixel) t "пиксельный (Tiny5)" "pixel (Tiny5)" "pixel (Tiny5)" ;; esac; }
-font_desc() {
-  case ${FONT_ID[$1]} in
-    sans) t "программы читаются как обычно; шелл, файлы и экран входа — пиксельные" "apps read as usual; the shell, files and login screen stay pixel" "aplicativos com leitura normal; shell, arquivos e tela de login continuam em pixel" ;;
-    pixel) t "пиксельный шрифт во всех программах, ровно по сетке экрана" "the pixel font in every app, exactly on the screen's grid" "fonte em pixel em todos os aplicativos, alinhada à grade da tela" ;;
-  esac
-}
-
-look_name() { t "${LOOK_RU[$1]}" "${LOOK_EN[$1]}" "${LOOK_PT[$1]}"; }
-look_desc() {
-  case ${LOOK_ID[$1]} in
-    matte) t "тёмный графит, панели почти сплошные — как задумано" "dark graphite, nearly solid panels: the original look" "grafite escuro, painéis quase sólidos: a aparência original" ;;
-    glass) t "панели и карточки прозрачные, стол просвечивает" "translucent panels and cards, the desktop shows through" "painéis e cartões translúcidos; a área de trabalho aparece ao fundo" ;;
-    light) t "графит светлее, без глухого чёрного" "lighter graphite, no deep black" "grafite mais claro, sem preto intenso" ;;
-    solid) t "всё сплошное, сильное затемнение под меню" "fully solid, strong dim behind menus" "totalmente sólido, escurecimento forte atrás dos menus" ;;
-  esac
 }
 
 pal_name() { t "${PAL_RU[$1]}" "${PAL_EN[$1]}" "${PAL_PT[$1]}"; }

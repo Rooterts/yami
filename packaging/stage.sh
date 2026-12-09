@@ -19,9 +19,10 @@ done
 D="$DESTDIR$PREFIX"
 want() { [[ -z $ONLY || $ONLY == "$1" ]]; }
 service() { # the source file, the program it starts
-  local to="$D/share/dbus-1/services/${1##*/}"
+  local to="$D/share/dbus-1/services/${1##*/}" content
   install -d "${to%/*}"
-  sed "s|@BIN@|$PREFIX/bin/$2|" "$1" >"$to"
+  content="$(<"$1")"
+  printf '%s\n' "${content//@BIN@/$PREFIX/bin/$2}" >"$to"
   chmod 644 "$to"
 }
 licence() { install -Dm644 "$HERE/LICENSE" "$D/share/licenses/$1/LICENSE"; }
