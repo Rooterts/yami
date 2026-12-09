@@ -6,7 +6,7 @@
 # Usage: tools/audit.sh [--deny-warnings]
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-MODS="${YAMI_MODULES_DIR:-$ROOT/../yami-modules}"
+MODS="${YAMI_MODULES_DIR:-$([[ -d $ROOT/../yami-modules ]] && printf '%s' "$ROOT/../yami-modules" || printf '%s' "$HOME/Documents/yami-modules")}"
 ARGS=()
 [[ ${1:-} == --deny-warnings ]] && ARGS+=(--deny warnings)
 if ! cargo audit --version >/dev/null 2>&1; then

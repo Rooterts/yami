@@ -26,6 +26,7 @@ jobs:
         run: |
           git config --global --add safe.directory '*'
           while read -r repo tag; do
+            [[ -z $repo || $repo == \#* ]] && continue
             git clone -q --depth 1 --branch "$tag" "https://github.com/Trendorin/$repo.git" "../yami-modules/$repo"
           done <modules.lock
       - run: tools/dist.sh --deb --no-sysroot

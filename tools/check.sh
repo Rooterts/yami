@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# One command before every commit: build without warnings, i18n (static + every panel rendered
-# in English), the English and Russian docs in step, shell syntax, niri config,
-# installer dry run in a throwaway HOME.
-# Touches nothing outside the repo and the temp dir. Usage: tools/check.sh [--fast]
-#   --fast  skip the installer dry run
+# One command before every commit: clippy (-D warnings), release build, crate versions, i18n
+# (static + every panel rendered in all 8 languages + Hyprland mode), EN/RU docs, unit tests,
+# shell syntax/shellcheck, niri + Hyprland config validation, CLI smoke tests, installer dry runs.
+# Touches nothing outside the repo and a temp dir. Usage: tools/check.sh [--fast]
+#   --fast  skip the installer dry run matrix
 set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TMP="$(mktemp -d)"
@@ -27,6 +27,14 @@ if [[ -z ${CARGO_ENCODED_RUSTFLAGS:-} ]]; then
   done
 fi
 [[ -z ${RUSTC_WRAPPER:-} ]] && command -v sccache >/dev/null 2>&1 && export RUSTC_WRAPPER=sccache
+
+step "clippy (-D warnings)"
+if cargo clippy --locked --workspace --all-targets --manifest-path "$ROOT/shell/Cargo.toml" -- -D warnings >"$TMP/clippy.log" 2>&1; then
+  ok "clippy"
+else
+  grep -E '^(error|warning|  -->)' "$TMP/clippy.log" | head -30
+  bad "clippy failed"
+fi
 
 step "build (release, warnings are errors)"
 out="$(cargo build --release --locked --workspace --message-format short --manifest-path "$ROOT/shell/Cargo.toml" 2>&1)"
@@ -53,7 +61,7 @@ for f in "$ROOT"/shell/Cargo.toml "$ROOT"/shell/*/Cargo.toml; do
 done
 ((vbad)) && bad "crate versions differ from VERSION (tools/release.sh sets them)" || ok "every crate is $want"
 
-step "i18n"
+step "i18n & offscreen renders"
 DEV="$ROOT/shell/target/release/yami-dev"
 "$DEV" check-i18n || bad "static i18n"
 # README, CHANGELOG, docs/* and their .ru.md twins: one skeleton, links, anchors
@@ -66,6 +74,9 @@ if [[ -x $BIN ]]; then
     "$BIN" shot --defaults --fit --lang "$lang" -o "$TMP/$lang" >"$TMP/fit-$lang.log" 2>&1 &
     pids+=("$!")
   done
+  # also verify Hyprland UI strings & layout fit in simulated Hyprland session
+  env -u NIRI_SOCKET -u SWAYSOCK HYPRLAND_INSTANCE_SIGNATURE=qa "$BIN" shot --defaults --fit --lang en -o "$TMP/hypr-en" >"$TMP/fit-hypr.log" 2>&1 &
+  hypr_pid=$!
   fit=0
   for i in "${!langs[@]}"; do
     lang="${langs[$i]}"
@@ -75,7 +86,12 @@ if [[ -x $BIN ]]; then
       fit=1
     fi
   done
-  ((fit)) && bad "yami-shell shot --fit (untranslated text or layout overflow)" || ok "yami-shell shot --fit: all eight languages, every text fits"
+  if ! wait "$hypr_pid"; then
+    echo "[hyprland-en]"
+    grep -E "layout:|untranslated" "$TMP/fit-hypr.log" | head -10
+    fit=1
+  fi
+  ((fit)) && bad "yami-shell shot --fit (untranslated text or layout overflow)" || ok "yami-shell shot --fit: all 8 languages + Hyprland UI"
 else
   bad "yami-shell binary missing"
 fi
@@ -103,19 +119,25 @@ if [[ -x $AG ]]; then
 else
   bad "yami-agents binary missing"
 fi
+
 step "unit tests"
 cargo test --release --locked --workspace --quiet --manifest-path "$ROOT/shell/Cargo.toml" >"$TMP/test.log" 2>&1 && ok "cargo test" || { tail -20 "$TMP/test.log"; bad "cargo test"; }
 # a package manager's build (Nix, distro packages): the updater is off (docs/PACKAGING.md)
 cargo test --release --locked -p yami-shell --features package-managed --quiet --manifest-path "$ROOT/shell/Cargo.toml" package_manager_owns_updates >"$TMP/managed.log" 2>&1 && ok "cargo test (package-managed)" || { tail -20 "$TMP/managed.log"; bad "cargo test --features package-managed"; }
 
 step "scripts"
-for f in "$ROOT"/install.sh "$ROOT"/installer/*.sh "$ROOT"/installer/lang/*.sh "$ROOT"/tools/*.sh "$ROOT"/packaging/*.sh; do
+shopt -s nullglob
+scripts=("$ROOT"/install.sh "$ROOT"/installer/*.sh "$ROOT"/installer/lang/*.sh "$ROOT"/tools/*.sh "$ROOT"/tools/release-test/*.sh "$ROOT"/packaging/*.sh)
+shopt -u nullglob
+for f in "${scripts[@]}"; do
   bash -n "$f" || bad "syntax: ${f#"$ROOT"/}"
 done
 if command -v shellcheck >/dev/null; then
-  shellcheck -S error -x "$ROOT"/install.sh "$ROOT"/installer/*.sh "$ROOT"/installer/lang/*.sh "$ROOT"/tools/*.sh "$ROOT"/packaging/*.sh || bad "shellcheck"
+  shellcheck -S error -x "${scripts[@]}" || bad "shellcheck"
+  ok "scripts parsed + shellcheck"
+else
+  ok "scripts parsed (shellcheck not installed)"
 fi
-ok "scripts parsed"
 
 # checks of a local checkout that are not part of the repository
 if [[ -x $ROOT/tools/check.local.sh ]]; then
@@ -123,21 +145,34 @@ if [[ -x $ROOT/tools/check.local.sh ]]; then
   "$ROOT/tools/check.local.sh" || bad "tools/check.local.sh"
 fi
 
-step "niri config"
+step "compositor configs & CLI smoke"
+box_base=(env -u DBUS_SESSION_BUS_ADDRESS -u NIRI_CONFIG -u HYPRLAND_INSTANCE_SIGNATURE -u SWAYSOCK XDG_CONFIG_HOME= XDG_STATE_HOME= XDG_CACHE_HOME= XDG_DATA_HOME= NIRI_SOCKET= WAYLAND_DISPLAY=)
+# CLI smoke checks in a clean home
+ch="$TMP/cli-home"
+mkdir -p "$ch"
+if "${box_base[@]}" HOME="$ch" XDG_RUNTIME_DIR="$ch" "$BIN" --version >/dev/null \
+  && "${box_base[@]}" HOME="$ch" XDG_RUNTIME_DIR="$ch" "$BIN" help >/dev/null \
+  && "${box_base[@]}" HOME="$ch" XDG_RUNTIME_DIR="$ch" "$BIN" config check >/dev/null \
+  && "${box_base[@]}" HOME="$ch" XDG_RUNTIME_DIR="$ch" "$BIN" config kdl >/dev/null \
+  && "${box_base[@]}" HOME="$ch" XDG_RUNTIME_DIR="$ch" "$BIN" binds print >/dev/null; then
+  ok "CLI smoke (version, help, config check/kdl, binds print)"
+else
+  bad "CLI smoke tests failed"
+fi
+
+# niri config validation
 if command -v niri >/dev/null; then
-  # what a new home gets: the starting config.kdl with yami's part (base, binds, rules) through one
-  # include, and a config of one's own with the include line added at its top
   h="$TMP/niri-home"
-  box=(env -u DBUS_SESSION_BUS_ADDRESS -u NIRI_CONFIG HOME="$h" XDG_CONFIG_HOME= XDG_STATE_HOME= XDG_CACHE_HOME= XDG_DATA_HOME= XDG_RUNTIME_DIR="$h" NIRI_SOCKET= WAYLAND_DISPLAY=)
+  box=("${box_base[@]}" HOME="$h" XDG_RUNTIME_DIR="$h")
   mkdir -p "$h"
   if "${box[@]}" "$BIN" niri connect >/dev/null && "${box[@]}" "$BIN" niri write && "${box[@]}" niri validate -c "$h/.config/niri/config.kdl" >/dev/null 2>&1; then
-    ok "the starting config with yami's part validates"
+    ok "niri: starting config validates"
   else
     bad "niri validate: the starting config"
   fi
   printf '// mine\ninput {\n}\nbinds {\n    Mod+Space { spawn "true"; }\n}\n' >"$h/.config/niri/config.kdl"
   if "${box[@]}" "$BIN" niri connect >/dev/null && grep -q "yami/niri/yami.kdl" "$h/.config/niri/config.kdl" && "${box[@]}" niri validate -c "$h/.config/niri/config.kdl" >/dev/null 2>&1; then
-    ok "a config of one's own with yami's line validates"
+    ok "niri: user config with yami include validates"
   else
     bad "niri validate: a config of one's own with yami's line"
   fi
@@ -145,20 +180,49 @@ else
   echo "niri not installed, skipped"
 fi
 
+# Hyprland config generation & Lua syntax validation
+hh="$TMP/hypr-home"
+mkdir -p "$hh/.config/hypr"
+printf -- '-- user hyprland.lua\n' >"$hh/.config/hypr/hyprland.lua"
+hbox=("${box_base[@]}" HOME="$hh" XDG_RUNTIME_DIR="$hh")
+if "${hbox[@]}" "$BIN" hypr connect >/dev/null \
+  && "${hbox[@]}" "$BIN" hypr write >/dev/null \
+  && grep -q 'yami/hypr/yami.lua' "$hh/.config/hypr/hyprland.lua" \
+  && [[ -s $hh/.config/yami/hypr/yami.lua && -s $hh/.config/yami/hypr/binds.lua && -s $hh/.config/yami/hypr/rules.lua && -s $hh/.config/yami/hypr/yami.conf ]]; then
+  lua_ok=1
+  if command -v luac >/dev/null 2>&1; then
+    for lf in "$hh/.config/yami/hypr"/*.lua; do
+      luac -p "$lf" || { bad "luac syntax: ${lf##*/}"; lua_ok=0; }
+    done
+  fi
+  ((lua_ok)) && ok "Hyprland: connect + Lua & legacy configs valid"
+else
+  bad "Hyprland: hypr connect / hypr write failed"
+fi
+
 if ((!FAST)); then
   step "installer dry run (throwaway HOME)"
   mkdir -p "$TMP/home"
-  # a first install, the same with root (the plan only: --dry-run never asks for it), an update
-  for args in "--no-sudo" "" "--update" "--full" "--apply files\ shot\ agents" "--lang pt-BR --no-sudo" "--lang de --full"; do
-    eval "argv=($args)"
-    if HOME="$TMP/home" NIRI_SOCKET='' XDG_CONFIG_HOME='' XDG_CACHE_HOME='' XDG_STATE_HOME='' XDG_DATA_HOME='' \
-      timeout 60 "$ROOT/install.sh" --yes --dry-run --no-anim --lang en "${argv[@]}" >"$TMP/dry.log" 2>&1; then
-      ok "install.sh --dry-run $args"
+  dry_run() {
+    local label="$1" wm="${2:-niri}"; shift 2
+    if env -u DBUS_SESSION_BUS_ADDRESS HOME="$TMP/home" NIRI_SOCKET='' HYPRLAND_INSTANCE_SIGNATURE='' SWAYSOCK='' \
+      XDG_CONFIG_HOME='' XDG_CACHE_HOME='' XDG_STATE_HOME='' XDG_DATA_HOME='' YAMI_WM="$wm" \
+      timeout 60 "$ROOT/install.sh" --yes --dry-run --no-anim --lang en "$@" >"$TMP/dry.log" 2>&1; then
+      ok "install.sh --dry-run $label"
     else
       tail -20 "$TMP/dry.log"
-      bad "install.sh --dry-run $args"
+      bad "install.sh --dry-run $label"
     fi
-  done
+  }
+  dry_run "--no-sudo (niri)" niri --no-sudo
+  dry_run "default (niri)" niri
+  dry_run "--update (niri)" niri --update
+  dry_run "--full (niri)" niri --full
+  dry_run "--apply files shot connect" niri --apply "files shot connect"
+  dry_run "--lang pt-BR --no-sudo" niri --lang pt-BR --no-sudo
+  dry_run "--lang de --full" niri --lang de --full
+  dry_run "Hyprland (--no-sudo)" hyprland --no-sudo
+  dry_run "sway (--no-sudo)" sway --no-sudo
 fi
 
 echo

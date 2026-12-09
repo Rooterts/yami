@@ -12,7 +12,7 @@
 # Nothing is published here: tools/release.sh does that.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-MODS="${YAMI_MODULES_DIR:-$ROOT/../yami-modules}"
+MODS="${YAMI_MODULES_DIR:-$([[ -d $ROOT/../yami-modules ]] && printf '%s' "$ROOT/../yami-modules" || printf '%s' "$HOME/Documents/yami-modules")}"
 # shellcheck source=/dev/null
 [[ -f $MODS/env.sh ]] && . "$MODS/env.sh"
 # the newest glibc the binaries may ask for. Linked against Debian 12 they ask for 2.34 at most: Ubuntu 22.04,
@@ -163,9 +163,9 @@ cp -a "$ROOT/config" "$ROOT/fonts" "$T/"
 install -m644 "$ROOT/LICENSE" "$ROOT/VERSION" "$ROOT/modules.lock" "$T/"
 install -m755 "$ROOT/packaging/stage.sh" "$T/stage.sh"
 # what each module keeps next to its binary: .desktop files, portals, D-Bus services, the login screen's scripts
-for m in yami-files yami-view yami-play; do
+for m in yami-files yami-view yami-play yami-connect; do
   mkdir -p "$T/modules/$m"
-  cp -a "$MODS/$m/config" "$T/modules/$m/"
+  [[ -d $MODS/$m/config ]] && cp -a "$MODS/$m/config" "$T/modules/$m/"
 done
 # the services' portal and D-Bus files, where stage.sh and the packages look for them
 mkdir -p "$T/modules/yami-agents"
@@ -177,26 +177,32 @@ ARCHIVE="$NAME.tar.gz"
 tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$EPOCH" -C "$STAGE" -cf - "$NAME" | gzip -n9 >"$OUT/$ARCHIVE"
 
 # ── .deb: built by hand (ar + tar), so any system can make them ─────────────
+DEB_FILES=()
 make_deb() { # package, stage.sh target
   local pkg=$1 deps=$2 recommends=${3:-} dir ctl
   dir="$(mktemp -d)" ctl="$(mktemp -d)"
   chmod 755 "$dir" # mktemp makes it 0700, and the tar's «./» would carry that
-  "$T/stage.sh" --prefix /usr --destdir "$dir" --managed --only "$pkg" >/dev/null
-  {
-    printf 'Package: %s\nVersion: %s\nArchitecture: amd64\nMaintainer: Trendorin <193045225+Trendorin@users.noreply.github.com>\n' "$pkg" "$VER"
-    printf 'Installed-Size: %s\nDepends: %s\n' "$(du -sk "$dir" | cut -f1)" "$deps"
-    [[ -n $recommends ]] && printf 'Recommends: %s\n' "$recommends"
-    printf 'Section: x11\nPriority: optional\nHomepage: https://github.com/Trendorin/yami\nDescription: %s, part of the yami desktop shell for Wayland\n' "$pkg"
-  } >"$ctl/control"
-  (cd "$dir" && find . -type f -printf '%P\0' | LC_ALL=C sort -z | xargs -0 md5sum) >"$ctl/md5sums"
-  local tars=(--sort=name --owner=0 --group=0 --numeric-owner --mtime="@$EPOCH")
-  tar "${tars[@]}" -C "$ctl" -cJf "$ctl/control.tar.xz" control md5sums
-  tar "${tars[@]}" -C "$dir" -cJf "$ctl/data.tar.xz" .
-  printf '2.0\n' >"$ctl/debian-binary"
-  local to="$OUT/${pkg}_${VER}_amd64.deb"
-  rm -f -- "$to"
-  (cd "$ctl" && ar rcD "$to" debian-binary control.tar.xz data.tar.xz)
+  local rc=0
+  "$T/stage.sh" --prefix /usr --destdir "$dir" --managed --only "$pkg" >/dev/null || rc=$?
+  if ((rc == 0)); then
+    {
+      printf 'Package: %s\nVersion: %s\nArchitecture: amd64\nMaintainer: Trendorin <193045225+Trendorin@users.noreply.github.com>\n' "$pkg" "$VER"
+      printf 'Installed-Size: %s\nDepends: %s\n' "$(du -sk "$dir" | cut -f1)" "$deps"
+      [[ -n $recommends ]] && printf 'Recommends: %s\n' "$recommends"
+      printf 'Section: x11\nPriority: optional\nHomepage: https://github.com/Trendorin/yami\nDescription: %s, part of the yami desktop shell for Wayland\n' "$pkg"
+    } >"$ctl/control"
+    (cd "$dir" && find . -type f -printf '%P\0' | LC_ALL=C sort -z | xargs -0 md5sum) >"$ctl/md5sums"
+    local tars=(--sort=name --owner=0 --group=0 --numeric-owner --mtime="@$EPOCH")
+    tar "${tars[@]}" -C "$ctl" -cJf "$ctl/control.tar.xz" control md5sums
+    tar "${tars[@]}" -C "$dir" -cJf "$ctl/data.tar.xz" .
+    printf '2.0\n' >"$ctl/debian-binary"
+    local to="$OUT/${pkg}_${VER}_amd64.deb"
+    rm -f -- "$to"
+    (cd "$ctl" && ar rcD "$to" debian-binary control.tar.xz data.tar.xz) || rc=$?
+    ((rc == 0)) && DEB_FILES+=("${pkg}_${VER}_amd64.deb")
+  fi
   rm -rf -- "$dir" "$ctl"
+  return "$rc"
 }
 if ((DEB)); then
   say ".deb"
@@ -215,7 +221,7 @@ LOOSE_FILES=()
 if ((LOOSE)); then
   for m in yami-files yami-view yami-play yami-shot yami-connect; do install -m755 "$T/bin/$m" "$OUT/$m"; LOOSE_FILES+=("$m"); done
 fi
-(cd "$OUT" && rm -f SHA256SUMS SHA256SUMS.sig && sha256sum "$ARCHIVE" $( ((DEB)) && printf '%s ' ./*.deb) ${LOOSE_FILES[@]+"${LOOSE_FILES[@]}"} >SHA256SUMS)
+(cd "$OUT" && rm -f SHA256SUMS SHA256SUMS.sig && sha256sum "$ARCHIVE" ${DEB_FILES[@]+"${DEB_FILES[@]}"} ${LOOSE_FILES[@]+"${LOOSE_FILES[@]}"} >SHA256SUMS)
 if [[ -n $KEY ]]; then
   ssh-keygen -q -Y sign -f "$KEY" -n yami-release "$OUT/SHA256SUMS"
   say "signed: SHA256SUMS.sig"

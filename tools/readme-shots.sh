@@ -29,7 +29,7 @@ die() { printf '\e[31m✕ %s\e[0m\n' "$*" >&2; exit 1; }
 
 [[ -n ${NIRI_SOCKET:-} ]] || die "$(t "нужен сеанс niri" "needs a niri session")"
 f="$(niri msg --json focused-window 2>/dev/null || true)"
-if grep -qiE '"app_id":"(steam_app_[0-9]+|gamescope|[^"]*\.exe)"' <<<"$f" || grep -q '"is_fullscreen":true' <<<"$f"; then
+if grep -qiE '"app_id":"(steam_app_[0-9]+|gamescope|org\.vinegarhq\.Sober|[^"]*\.exe)"' <<<"$f" || grep -q '"is_fullscreen":true' <<<"$f"; then
   die "$(t "в фокусе игра или окно на весь экран — не снимаю" "a game or a fullscreen window has focus: not shooting")"
 fi
 # README целиком в «пепле» (шапка рисуется yami-dev readme-art '#a8a29c'): в другой палитре не снимаем
@@ -43,7 +43,8 @@ DEV="$ROOT/shell/target/release/yami-dev"
 dev() { "$DEV" shots "$@"; }
 out="$(niri msg --json focused-output | dev out-name)"
 size="$(niri msg --json focused-output | dev out-size)"
-GREET="$ROOT/../yami-modules/yami-greet/target/release/yami-greet"
+MODS="${YAMI_MODULES_DIR:-$([[ -d $ROOT/../yami-modules ]] && printf '%s' "$ROOT/../yami-modules" || printf '%s' "$HOME/Documents/yami-modules")}"
+GREET="$MODS/yami-greet/target/release/yami-greet"
 [[ -x $GREET ]] || die "$(t "нет $GREET — собери модуль yami-greet" "no $GREET: build the yami-greet module")"
 back="$(niri msg --json workspaces | dev ws-focused)"
 empty="$(niri msg --json workspaces | dev ws-empty "$out")"
@@ -60,10 +61,9 @@ hide_list="${XDG_CONFIG_HOME:-$HOME/.config}/yami/shots-hide"
 hidden=()
 ulog="${XDG_CACHE_HOME:-$HOME/.cache}/yami/update.log"
 pids=()
-# демо-папка с коротким путём для строки адреса; удаляется, только если её создали мы
-demo="${TMPDIR:-/tmp}/yami"
-[[ -e $demo ]] && die "$(t "$demo уже есть — убери его" "$demo exists: remove it first")"
-made=0
+# демо-папка с уникальным приватным путём (защита от TOCTOU в /tmp)
+demo="$(mktemp -d "${TMPDIR:-/tmp}/yami-demo.XXXXXX")"
+made=1
 restore() {
   for p in "${pids[@]}"; do kill "$p" 2>/dev/null || true; done
   yami config set lang "$lang0" >/dev/null

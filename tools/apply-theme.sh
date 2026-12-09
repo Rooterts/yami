@@ -5,7 +5,6 @@
 # to restyle: YAMI_RESTYLE (the installer: the themeApps list, gtk and qt here), all when unset.
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 YAMI="${YAMI_BIN:-$HOME/.local/bin/yami-shell}"
 CFG="${XDG_CONFIG_HOME:-$HOME/.config}"
 UI_FONT="Tiny5"

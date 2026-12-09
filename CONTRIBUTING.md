@@ -16,16 +16,23 @@ Install the pixel fonts locally so offscreen layout tests (`shot --fit`) measure
 mkdir -p ~/.local/share/fonts && cp fonts/*.ttf ~/.local/share/fonts/ && fc-cache -f
 ```
 
-Run the full check suite before opening a PR:
+Run the full QA/check suite before opening a PR:
 
 ```sh
-tools/check.sh --fast
-cargo clippy --locked --workspace --all-targets --manifest-path shell/Cargo.toml -- -D warnings
+tools/qa.sh
+# or for the full installer dry-run matrix too:
+tools/check.sh
 ```
 
 ### Visual verification without Wayland
 
-Render any panel, popup, widget or settings tab offscreen to PNG:
+Render key panels across niri, Hyprland, and `yami-agents` (`yami` + `plain`) with a manifest:
+
+```sh
+tools/qa.sh --visual /tmp/yami-qa
+```
+
+Or render specific targets offscreen to PNG:
 
 ```sh
 shell/target/release/yami-shell shot settings:sound settings:net popup:control --lang en -o /tmp/shots

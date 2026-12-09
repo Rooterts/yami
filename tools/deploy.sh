@@ -10,7 +10,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BIN="$HOME/.local/bin/yami-shell"
-MODS="${YAMI_MODULES_DIR:-$ROOT/../yami-modules}"
+MODS="${YAMI_MODULES_DIR:-$([[ -d $ROOT/../yami-modules ]] && printf '%s' "$ROOT/../yami-modules" || printf '%s' "$HOME/Documents/yami-modules")}"
 FORCE=0 WITH_MODULES=0 ONLY_MODULES=0
 for a in "$@"; do
   case $a in
@@ -143,10 +143,16 @@ if "$BIN" msg ping >/dev/null 2>&1; then
   up "$old" && started=1
 fi
 if ((!started)) && [[ -n ${NIRI_SOCKET:-} ]]; then
-  niri msg action spawn-sh -- "until $BIN; do sleep 1; done"
+  sh_bin="${BIN//\'/\'\\\'\'}"
+  niri msg action spawn-sh -- "until '$sh_bin'; do sleep 1; done"
   up && started=1
 elif ((!started)) && [[ -n ${HYPRLAND_INSTANCE_SIGNATURE:-} ]]; then
-  hyprctl dispatch "hl.dsp.exec_cmd(\"until '$BIN'; do sleep 1; done\")" | grep -qx ok || hyprctl dispatch exec "until '$BIN'; do sleep 1; done" >/dev/null
+  sh_bin="${BIN//\'/\'\\\'\'}"
+  hyprctl dispatch "hl.dsp.exec_cmd(\"until '$sh_bin'; do sleep 1; done\")" | grep -qx ok || hyprctl dispatch exec "until '$sh_bin'; do sleep 1; done" >/dev/null
+  up && started=1
+elif ((!started)) && [[ -n ${SWAYSOCK:-} ]]; then
+  sh_bin="${BIN//\'/\'\\\'\'}"
+  swaymsg -q exec -- "until '$sh_bin'; do sleep 1; done"
   up && started=1
 fi
 # after the shell: the old one held the polkit agent's place until it was replaced. A running service
@@ -160,7 +166,8 @@ rm -rf "${XDG_STATE_HOME:-$HOME/.local/state}/yami/built"
 # the shell itself: yami-shell without arguments (CLI commands like `update apply` have them)
 pid="$(pgrep -ax yami-shell | awk 'NF == 2 { print $1; exit }' || true)"
 if ((started)) && [[ -n $pid ]]; then
-  echo "deploy: yami-shell $("$BIN" --version | cut -d' ' -f2) running, pid $pid, $(($(awk '/VmRSS/{print $2}' "/proc/$pid/status") / 1024)) MB"
+  mem="$(awk '/^Pss:/{printf "%.1f MB PSS", $2/1024}' "/proc/$pid/smaps_rollup" 2>/dev/null || echo "$(($(awk '/VmRSS/{print $2}' "/proc/$pid/status") / 1024)) MB RSS")"
+  echo "deploy: yami-shell $("$BIN" --version | cut -d' ' -f2) running, pid $pid, $mem"
 else
-  echo "deploy: installed to $BIN (no niri session, not started)"
+  echo "deploy: installed to $BIN (no Wayland session, not started)"
 fi

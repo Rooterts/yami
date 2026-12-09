@@ -254,7 +254,7 @@ t_base() {
   check "the source is remembered" contains "$(state source)" "/.local/share/yami/src"
   check "a rollback point is not made on a first install" missing "$(state snapshots)"
   [[ "$(count_hits)" == 1 ]] && ok "the counter asked once" || no "the counter asked once" "$(count_hits) requests"
-  check "the counter request names only the URL" grep -qxE 'curl -fsSL -A yami --connect-timeout 4 --max-time 8 -o /dev/null https://github.com/Trendorin/yami/releases/download/installs/yami-installs.txt' "$H/calls.log"
+  check "the counter request names only the URL" grep -qxE "curl -fsSL --proto =https --proto-redir =https -A yami --connect-timeout 4 --max-time 8 -o /dev/null https://github.com/Trendorin/yami/releases/download/installs/yami-installs.txt" "$H/calls.log"
   check "no Python was started" sh -c "! grep -q python '$(log_for "$SCEN")'"
   # installing again: the same machine, repaired, nothing asked to count twice
   check "running the installer again is a repair" inst --yes
@@ -603,7 +603,7 @@ printf 'yami %s archive\n' "$v" >"dist/yami-$v-x86_64-linux.tar.gz"
 for p in shell files view play shot connect greet; do printf 'deb %s\n' "$p" >"dist/yami-${p}_${v}_amd64.deb"; done
 for m in files view play shot connect; do printf 'bin %s\n' "$m" >"dist/yami-$m"; done
 cd dist
-sha256sum "yami-$v-x86_64-linux.tar.gz" ./*.deb yami-files yami-view yami-play yami-shot >SHA256SUMS
+sha256sum "yami-$v-x86_64-linux.tar.gz" ./*.deb yami-files yami-view yami-play yami-shot yami-connect >SHA256SUMS
 ssh-keygen -q -Y sign -f "$key" -n yami-release SHA256SUMS </dev/null
 echo "  yami-shell         1 KiB  glibc 2.34"
 SH
@@ -786,7 +786,6 @@ t_migrate() { # the real previous release (2.7.0, one repository) updates to thi
   check "2.7.0 is installed" test "$(installed_version)" = 2.7.0
   check "  with its own apps" exists "$H/.local/bin/yami-files"
   user_mark
-  printf '%s\n' "ScreenCast=yami;" >/dev/null
   # the new tree on top of the old history, as a release
   (cd "$SRC/yami" && git ls-files -z --cached --others --exclude-standard | tar --null -T - -cf -) | tar -xC "$d"
   git -C "$d" ls-files -z | while IFS= read -r -d '' f; do [[ -e $SRC/yami/$f ]] || rm -f "$d/$f"; done

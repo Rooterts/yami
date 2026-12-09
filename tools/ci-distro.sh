@@ -44,7 +44,7 @@ exists() {
 
 say "do the names exist"
 fail=0
-for list in P_build P_base P_apps P_drives P_files P_play P_look P_games P_shot P_login P_nirisrc P_niri; do
+for list in P_build P_base P_apps P_drives P_files P_play P_look P_games P_shot P_connect P_login P_nirisrc P_niri; do
   missing=()
   for p in $(pkgs "$list"); do
     exists "$p" || missing+=("$p")
@@ -90,6 +90,8 @@ RUSTFLAGS="-D warnings" cargo build --release --locked --workspace --manifest-pa
 say "installer dry run"
 # the installer runs as a user: a throwaway one with its own home
 id yamici >/dev/null 2>&1 || useradd -m yamici 2>/dev/null || adduser -D yamici
-su yamici -s /bin/bash -c "cd '$ROOT' && ./install.sh --yes --dry-run --no-anim --no-sudo --no-count --lang en" >/tmp/dry.log 2>&1 || { tail -40 /tmp/dry.log; exit 1; }
-tail -5 /tmp/dry.log
+dry_log="$(mktemp)"
+trap 'rm -f "$dry_log"' EXIT
+su yamici -s /bin/bash -c 'cd "$1" && ./install.sh --yes --dry-run --no-anim --no-sudo --no-count --lang en' _ "$ROOT" >"$dry_log" 2>&1 || { tail -40 "$dry_log"; exit 1; }
+tail -5 "$dry_log"
 echo "distro check: all good ($FAM)"

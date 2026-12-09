@@ -4,7 +4,7 @@
 # Usage: tools/check-modules.sh [yami-files …]    the modules live in YAMI_MODULES_DIR (../yami-modules)
 set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-MODS="${YAMI_MODULES_DIR:-$ROOT/../yami-modules}"
+MODS="${YAMI_MODULES_DIR:-$([[ -d $ROOT/../yami-modules ]] && printf '%s' "$ROOT/../yami-modules" || printf '%s' "$HOME/Documents/yami-modules")}"
 # shellcheck source=/dev/null
 [[ -f $MODS/env.sh ]] && . "$MODS/env.sh"
 TMP="$(mktemp -d)"

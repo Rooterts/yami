@@ -25,8 +25,8 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: shell
-      - name: clippy (correctness, suspicious, perf)
-        run: cargo clippy --locked --workspace --all-targets --manifest-path shell/Cargo.toml -- -D clippy::correctness -D clippy::suspicious -D clippy::perf
+      - name: clippy (-D warnings)
+        run: cargo clippy --locked --workspace --all-targets --manifest-path shell/Cargo.toml -- -D warnings
       - run: tools/check.sh
   nix:
     # flake.nix and nix/: the package builds from Cargo.lock in the Nix sandbox and the NixOS module
