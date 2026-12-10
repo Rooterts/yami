@@ -80,7 +80,7 @@ impl Icons {
         let mut order: Vec<String> = vec![];
         let mut queue: Vec<String> = vec![if theme.is_empty() { system_theme() } else { theme.to_string() }];
         while let Some(t) = queue.pop() {
-            if order.contains(&t) || t.is_empty() || t.contains('/') {
+            if order.contains(&t) || t.is_empty() || t.contains('/') || t == "." || t == ".." {
                 continue;
             }
             order.push(t.clone());
@@ -279,9 +279,13 @@ impl Icons {
         if let Some(i) = self.imgs.get(&key) {
             return i.clone();
         }
+        if size <= 0 || size > 4096 {
+            return None;
+        }
         let cell = (size / 14).max(1);
         let off = (size - 12 * cell) / 2;
-        let mut px = vec![0u32; (size * size).max(0) as usize];
+        let len = (size as usize).checked_mul(size as usize)?;
+        let mut px = vec![0u32; len];
         for (y, row) in ART.iter().enumerate() {
             for (x, ch) in row.bytes().enumerate() {
                 let c = match ch {
@@ -328,6 +332,9 @@ pub fn grid(size: i32) -> (i32, i32) {
 /// значка, сведённые медианным сечением к 5–10, или 4 тона палитры (tint) — без дизеринга,
 /// тёмная обводка снаружи (ramp[0]); клетки по целому множителю, по центру
 pub fn pixelate(src: &Img, size: i32, ramp: &[u32; 5], tint: bool) -> Img {
+    if size <= 0 || size > 4096 {
+        return Img { w: 0, h: 0, px: vec![] };
+    }
     let (g, cell) = grid(size);
     let (w, h) = (src.w.max(1), src.h.max(1));
     let gu = g as usize;
@@ -398,7 +405,10 @@ pub fn pixelate(src: &Img, size: i32, ramp: &[u32; 5], tint: bool) -> Img {
     // 4. клетки по cell px, обводка снаружи силуэта
     let edge = ramp[0] | 0xff000000;
     let off = (size - g * cell) / 2;
-    let mut px = vec![0u32; (size * size).max(0) as usize];
+    let Some(len) = (size as usize).checked_mul(size as usize) else {
+        return Img { w: 0, h: 0, px: vec![] };
+    };
+    let mut px = vec![0u32; len];
     for y in 0..g {
         for x in 0..g {
             let i = (y * g + x) as usize;
@@ -517,6 +527,10 @@ pub fn thumb_path(path: &Path, mtime: i64, size: i32) -> PathBuf {
 /// миниатюра картинки, не больше size по большей стороне. Кеш общий у yami-files и выбора обоев:
 /// второй раз картинка не декодируется. Гигантские (больше 40 Мпикс) не декодируются вовсе
 pub fn thumb(path: &Path, mtime: i64, size: i32) -> Option<image::RgbaImage> {
+    use std::io::{BufReader, Seek, SeekFrom};
+    if size <= 0 || size > 4096 {
+        return None;
+    }
     let cp = thumb_path(path, mtime, size);
     if let Some(img) = crate::paths::read_capped(&cp, MAX_FILE).and_then(|d| decode(&d, MAX_DECODE)) {
         // нужная миниатюра молодеет (раз в неделю, не на каждое чтение): уборка кеша
@@ -528,12 +542,14 @@ pub fn thumb(path: &Path, mtime: i64, size: i32) -> Option<image::RgbaImage> {
         }
         return Some(img.into_rgba8());
     }
-    let rd = image::ImageReader::open(path).ok()?.with_guessed_format().ok()?;
-    let (w, h) = rd.into_dimensions().ok()?;
-    if (w as u64) * (h as u64) > 40_000_000 {
+    // O_NONBLOCK + fstat: FIFO и спецфайлы не вешают воркер миниатюр, а повторного open(path) нет
+    let mut f = crate::paths::open_regular(path, 64 << 20)?;
+    let (w, h) = image::ImageReader::new(BufReader::new(&mut f)).with_guessed_format().ok()?.into_dimensions().ok()?;
+    if (w as u64).saturating_mul(h as u64) > 40_000_000 {
         return None;
     }
-    let mut rd = image::ImageReader::open(path).ok()?.with_guessed_format().ok()?;
+    f.seek(SeekFrom::Start(0)).ok()?;
+    let mut rd = image::ImageReader::new(BufReader::new(f)).with_guessed_format().ok()?;
     let mut lim = image::Limits::default();
     lim.max_alloc = Some(256 << 20);
     rd.limits(lim);
@@ -567,9 +583,42 @@ pub fn load_file(p: &Path, size: i32) -> Option<Img> {
 #[cfg(feature = "svg")]
 pub fn svg(data: &[u8], size: i32) -> Option<Img> {
     use resvg::{tiny_skia, usvg};
-    let tree = usvg::Tree::from_data(data, &usvg::Options::default()).ok()?;
+    use std::io::Read;
+    if size <= 0 || size > 4096 {
+        return None;
+    }
+    // ограничиваем распаковку svgz до разбора XML: gzip-бомба не съест память
+    let unpacked;
+    let xml_bytes: &[u8] = if data.starts_with(&[0x1f, 0x8b]) {
+        let mut buf = Vec::new();
+        flate2::read::GzDecoder::new(data).take(MAX_FILE + 1).read_to_end(&mut buf).ok()?;
+        if buf.len() as u64 > MAX_FILE {
+            return None;
+        }
+        unpacked = buf;
+        &unpacked
+    } else {
+        if data.len() as u64 > MAX_FILE {
+            return None;
+        }
+        data
+    };
+    let xml = std::str::from_utf8(xml_bytes).ok()?;
+    // отключаем загрузку внешних href/data URI: <image href="/dev/zero"/> или FIFO не читаются
+    let opt = usvg::Options {
+        image_href_resolver: usvg::ImageHrefResolver {
+            resolve_data: Box::new(|_, _, _| None),
+            resolve_string: Box::new(|_, _| None),
+        },
+        ..Default::default()
+    };
+    let tree = usvg::Tree::from_str(xml, &opt).ok()?;
     let s = tree.size();
-    let k = size as f32 / s.width().max(s.height());
+    let side = s.width().max(s.height());
+    if !side.is_finite() || side <= 0.0 {
+        return None;
+    }
+    let k = size as f32 / side;
     let mut pm = tiny_skia::Pixmap::new(size as u32, size as u32)?;
     let dx = (size as f32 - s.width() * k) / 2.0;
     let dy = (size as f32 - s.height() * k) / 2.0;
@@ -783,9 +832,49 @@ fn exec_words(exec: &str) -> Vec<String> {
     v
 }
 
+/// развернуть %-коды внутри одного аргумента Exec: %% → %, %f/%u → путь/URI, остальные коды убираются
+fn expand_exec_arg(arg: &str, file: Option<&str>, uri: Option<&str>) -> String {
+    let mut out = String::with_capacity(arg.len());
+    let mut it = arg.chars();
+    while let Some(c) = it.next() {
+        if c == '%' {
+            match it.next() {
+                Some('%') => out.push('%'),
+                Some('f') => {
+                    if let Some(f) = file {
+                        out.push_str(f);
+                    }
+                }
+                Some('u') => {
+                    if let Some(u) = uri {
+                        out.push_str(u);
+                    }
+                }
+                Some(_) => {}
+                None => out.push('%'),
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
 /// команда из Exec без %-кодов
 pub fn exec_argv(exec: &str) -> Vec<String> {
-    exec_words(exec).into_iter().filter(|a| !(a.len() == 2 && a.starts_with('%'))).map(|a| a.replace("%%", "%")).collect()
+    exec_words(exec)
+        .into_iter()
+        .filter_map(|a| {
+            if a == "%%" {
+                return Some("%".into());
+            }
+            if a.len() == 2 && a.starts_with('%') {
+                return None;
+            }
+            let s = expand_exec_arg(&a, None, None);
+            (!s.is_empty()).then_some(s)
+        })
+        .collect()
 }
 
 /// команда из Exec с файлами: %f/%u — по одному (вернёт несколько команд), %F/%U — все разом;
@@ -795,17 +884,38 @@ pub fn exec_with(exec: &str, files: &[PathBuf]) -> Vec<Vec<String>> {
     let uri = |p: &PathBuf| file_uri(p);
     let path = |p: &PathBuf| p.to_string_lossy().to_string();
     let multi = raw.iter().any(|a| a == "%F" || a == "%U");
-    let single = raw.iter().any(|a| a == "%f" || a == "%u");
+    let has_code = |a: &str, code: char| {
+        let mut it = a.chars();
+        while let Some(c) = it.next() {
+            if c == '%' {
+                match it.next() {
+                    Some('%') => {}
+                    Some(x) if x == code => return true,
+                    _ => {}
+                }
+            }
+        }
+        false
+    };
+    let single = raw.iter().any(|a| has_code(a, 'f') || has_code(a, 'u'));
     let build = |set: &[PathBuf]| -> Vec<String> {
+        let fp = set.first().map(path);
+        let fu = set.first().map(uri);
         let mut out = vec![];
         for a in &raw {
             match a.as_str() {
                 "%F" => out.extend(set.iter().map(path)),
                 "%U" => out.extend(set.iter().map(uri)),
-                "%f" => out.extend(set.first().map(path)),
-                "%u" => out.extend(set.first().map(uri)),
+                "%f" => out.extend(fp.clone()),
+                "%u" => out.extend(fu.clone()),
+                "%%" => out.push("%".into()),
                 x if x.len() == 2 && x.starts_with('%') => {}
-                x => out.push(x.replace("%%", "%")),
+                x => {
+                    let s = expand_exec_arg(x, fp.as_deref(), fu.as_deref());
+                    if !s.is_empty() {
+                        out.push(s);
+                    }
+                }
             }
         }
         out
@@ -882,10 +992,16 @@ pub fn uri_path(u: &str) -> Option<PathBuf> {
     while i < b.len() {
         if b[i] == b'%' && i + 2 < b.len() {
             if let Ok(v) = u8::from_str_radix(std::str::from_utf8(&b[i + 1..i + 3]).unwrap_or("zz"), 16) {
+                if v == 0 {
+                    return None;
+                }
                 out.push(v);
                 i += 3;
                 continue;
             }
+        }
+        if b[i] == 0 {
+            return None;
         }
         out.push(b[i]);
         i += 1;
@@ -915,5 +1031,24 @@ mod tests {
         assert_eq!(uri_path("file:///tmp/a%20b.png").as_deref(), Some(std::path::Path::new("/tmp/a b.png")));
         assert_eq!(uri_path("file://localhost/tmp/a.png").as_deref(), Some(std::path::Path::new("/tmp/a.png")));
         assert!(uri_path("file://evil.example/etc/passwd").is_none());
+        assert!(uri_path("file:///tmp/a%00b.png").is_none());
+    }
+
+    #[test]
+    fn exec_percent_and_inline_codes() {
+        assert_eq!(super::exec_argv("app %% --file=%f %U"), vec!["app", "%", "--file="]);
+        let files = vec![std::path::PathBuf::from("/tmp/a.png")];
+        assert_eq!(super::exec_with("app --file=%f %%", &files), vec![vec!["app", "--file=/tmp/a.png", "%"]]);
+    }
+
+    #[cfg(feature = "svg")]
+    #[test]
+    fn svg_blocks_external_href_and_bad_size() {
+        let evil = br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><image href="/dev/zero" width="16" height="16"/></svg>"#;
+        let img = super::svg(evil, 16).expect("renders without reading /dev/zero");
+        assert_eq!((img.w, img.h), (16, 16));
+        assert!(super::svg(evil, 0).is_none());
+        assert!(super::svg(evil, -10).is_none());
+        assert!(super::svg(evil, 99999).is_none());
     }
 }

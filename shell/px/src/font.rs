@@ -131,9 +131,12 @@ fn load(file: &str, idx: u32) -> Option<FontRef<'static>> {
     FontRef::try_from_slice_and_index(mapped(file)?, idx & 0xffff).ok()
 }
 
-/// файл шрифта в памяти (отображается один раз)
+/// файл шрифта в памяти (загружается один раз): до 16 МБ читается в память (защита от SIGBUS
+/// при обновлении файла шрифта на месте), гигантские CJK/эмодзи коллекции отображаются через mmap
 fn mapped(file: &str) -> Option<&'static [u8]> {
+    use std::io::Read;
     use std::os::unix::io::AsRawFd;
+    const RAM_CAP: usize = 16 << 20;
     let mut maps = MAPPED.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((_, data)) = maps.iter().find(|(f, _)| f == file) {
         return Some(data);
@@ -147,12 +150,21 @@ fn mapped(file: &str) -> Option<&'static [u8]> {
     if len == 0 || len > isize::MAX as usize {
         return None;
     }
-    let data: &'static [u8] = unsafe {
-        let p = libc::mmap(std::ptr::null_mut(), len, libc::PROT_READ, libc::MAP_PRIVATE, f.as_raw_fd(), 0);
-        if p == libc::MAP_FAILED {
+    let data: &'static [u8] = if len <= RAM_CAP {
+        let mut buf = Vec::with_capacity(len);
+        f.take(RAM_CAP as u64).read_to_end(&mut buf).ok()?;
+        if buf.is_empty() {
             return None;
         }
-        std::slice::from_raw_parts(p as *const u8, len)
+        Box::leak(buf.into_boxed_slice())
+    } else {
+        unsafe {
+            let p = libc::mmap(std::ptr::null_mut(), len, libc::PROT_READ, libc::MAP_PRIVATE, f.as_raw_fd(), 0);
+            if p == libc::MAP_FAILED {
+                return None;
+            }
+            std::slice::from_raw_parts(p as *const u8, len)
+        }
     };
     maps.push((file.to_string(), data));
     Some(data)
@@ -319,10 +331,10 @@ impl Fonts {
             Some((i, g)) => {
                 let src = &self.srcs[i];
                 if let Some(a) = src.ft.and_then(|f| f.advance(self.em(face) * src.k, ch)) {
-                    self.adv_cache.insert((face, ch), a);
-                    return a;
+                    a
+                } else {
+                    src.font.as_scaled(Self::scale(&src.font, self.em(face) * src.k)).h_advance(g).round() as i32
                 }
-                src.font.as_scaled(Self::scale(&src.font, self.em(face) * src.k)).h_advance(g).round() as i32
             }
             None => (face.px / 2) as i32,
         };

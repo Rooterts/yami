@@ -15,15 +15,15 @@ pub fn home_trash() -> PathBuf {
     crate::paths::data_dir().join("Trash")
 }
 
-/// точка монтирования, на которой лежит p
+/// точка монтирования, на которой лежит p (родитель канонизируется, чтобы симлинки в пути не сбивали dev)
 pub fn topdir(p: &Path) -> Option<PathBuf> {
-    let abs = if p.is_absolute() {
-        p.to_path_buf()
-    } else {
-        std::env::current_dir().ok()?.join(p)
-    };
+    let abs = abs_path(p)?;
     let dev = std::fs::symlink_metadata(&abs).ok()?.dev();
-    let mut cur = abs;
+    let parent_real = abs.parent().and_then(|d| std::fs::canonicalize(d).ok())?;
+    let mut cur = match abs.file_name() {
+        Some(n) => parent_real.join(n),
+        None => parent_real,
+    };
     loop {
         let parent = cur.parent()?.to_path_buf();
         if std::fs::metadata(&parent).ok()?.dev() != dev {
@@ -33,6 +33,20 @@ pub fn topdir(p: &Path) -> Option<PathBuf> {
             return Some(parent);
         }
         cur = parent;
+    }
+}
+
+/// абсолютный путь без раскрытия самой конечной ссылки (если p — симлинк, кладём в корзину именно его)
+fn abs_path(p: &Path) -> Option<PathBuf> {
+    let abs = if p.is_absolute() {
+        p.to_path_buf()
+    } else {
+        std::env::current_dir().ok()?.join(p)
+    };
+    let parent = abs.parent().and_then(|d| std::fs::canonicalize(d).ok());
+    match (parent, abs.file_name()) {
+        (Some(d), Some(n)) => Some(d.join(n)),
+        _ => Some(abs),
     }
 }
 
@@ -65,15 +79,20 @@ fn ensure_sub(d: &Path) -> bool {
 
 /// корзина для p и корень его диска (None — домашняя); ht — домашняя корзина в папке данных data
 fn trash_for(p: &Path, ht: &Path, data: &Path) -> Option<(PathBuf, Option<PathBuf>)> {
+    use std::os::unix::fs::DirBuilderExt;
     let ht = ht.to_path_buf();
-    let _ = std::fs::create_dir_all(&ht);
-    let hdev = std::fs::metadata(data).ok()?.dev();
+    let _ = std::fs::create_dir_all(data);
+    if std::fs::symlink_metadata(&ht).is_err() {
+        let _ = std::fs::DirBuilder::new().mode(0o700).create(&ht);
+    }
+    let hdev = std::fs::metadata(&ht).or_else(|_| std::fs::metadata(data)).ok()?.dev();
     let pdev = std::fs::symlink_metadata(p).ok()?.dev();
     if hdev == pdev {
-        // у новой учётной записи корзины ещё нет: files и info делаются здесь, иначе запись не создать
-        let _ = std::fs::create_dir_all(ht.join("files"));
-        let _ = std::fs::create_dir_all(ht.join("info"));
-        return Some((ht, None));
+        // у новой учётной записи корзины ещё нет: files и info делаются здесь с 0700, не проходя по ссылкам
+        if ensure_sub(&ht) && ensure_sub(&ht.join("files")) && ensure_sub(&ht.join("info")) && real_trash(&ht) {
+            return Some((ht, None));
+        }
+        return None;
     }
     let top = topdir(p)?;
     let t = top.join(format!(".Trash-{}", uid()));
@@ -97,10 +116,10 @@ fn trash_for(p: &Path, ht: &Path, data: &Path) -> Option<(PathBuf, Option<PathBu
     None
 }
 
-/// путь для строки Path= в .trashinfo: байты как есть, кроме безопасных — %XX
-pub fn enc(s: &str) -> String {
+/// байты пути для строки Path= в .trashinfo: не-UTF-8 имена не портятся
+pub fn enc_bytes(bytes: &[u8]) -> String {
     let mut o = String::new();
-    for b in s.bytes() {
+    for &b in bytes {
         if b.is_ascii_alphanumeric() || b"/-_.~".contains(&b) {
             o.push(b as char);
         } else {
@@ -108,6 +127,11 @@ pub fn enc(s: &str) -> String {
         }
     }
     o
+}
+
+/// путь для строки Path= в .trashinfo: байты как есть, кроме безопасных — %XX
+pub fn enc(s: &str) -> String {
+    enc_bytes(s.as_bytes())
 }
 
 fn stamp() -> String {
@@ -127,17 +151,22 @@ pub fn put(p: &Path) -> Result<PathBuf, PutErr> {
 }
 
 fn put_in(p: &Path, ht: &Path, data: &Path) -> Result<PathBuf, PutErr> {
-    let (t, top) = trash_for(p, ht, data).ok_or(PutErr::NoTrash)?;
+    use std::ffi::OsString;
+    use std::os::unix::ffi::{OsStrExt, OsStringExt};
+    let abs = abs_path(p).ok_or(PutErr::NoTrash)?;
+    let (t, top) = trash_for(&abs, ht, data).ok_or(PutErr::NoTrash)?;
     let files = t.join("files");
     let info = t.join("info");
-    let name = p.file_name().map(|s| s.to_string_lossy().to_string()).filter(|n| !n.is_empty()).ok_or(PutErr::NoTrash)?;
+    let name_os = abs.file_name().filter(|n| !n.is_empty()).ok_or(PutErr::NoTrash)?.to_os_string();
+    let name_bytes = name_os.as_bytes();
     // .trashinfo создаётся первым и атомарно (O_EXCL): ссылку на его месте он не пройдёт, второй процесс
     // с тем же именем возьмёт следующее
-    let mut target = files.join(&name);
+    let mut target = files.join(&name_os);
     let mut n = 1;
     let infofile = loop {
-        let tn = target.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-        let ip = info.join(format!("{tn}.trashinfo"));
+        let mut tn = target.file_name().unwrap_or_default().to_os_string();
+        tn.push(".trashinfo");
+        let ip = info.join(&tn);
         match std::fs::OpenOptions::new().write(true).create_new(true).open(&ip) {
             // в files под этим именем уже лежит что-то без записи: не затирать, следующее имя
             Ok(_) if std::fs::symlink_metadata(&target).is_ok() => {
@@ -146,10 +175,10 @@ fn put_in(p: &Path, ht: &Path, data: &Path) -> Result<PathBuf, PutErr> {
             Ok(mut f) => {
                 use std::io::Write;
                 let shown = match &top {
-                    Some(top) => p.strip_prefix(top).map(|r| r.to_string_lossy().to_string()).unwrap_or_else(|_| p.to_string_lossy().to_string()),
-                    None => p.to_string_lossy().to_string(),
+                    Some(top) => abs.strip_prefix(top).unwrap_or(&abs).as_os_str().as_bytes(),
+                    None => abs.as_os_str().as_bytes(),
                 };
-                if let Err(e) = write!(f, "[Trash Info]\nPath={}\nDeletionDate={}\n", enc(&shown), stamp()) {
+                if let Err(e) = write!(f, "[Trash Info]\nPath={}\nDeletionDate={}\n", enc_bytes(shown), stamp()) {
                     drop(f);
                     let _ = std::fs::remove_file(&ip);
                     return Err(PutErr::Io(e));
@@ -163,13 +192,22 @@ fn put_in(p: &Path, ht: &Path, data: &Path) -> Result<PathBuf, PutErr> {
         if n > 10_000 {
             return Err(PutErr::Io(std::io::Error::from(std::io::ErrorKind::AlreadyExists)));
         }
-        let (stem, ext) = match name.rfind('.') {
-            Some(i) if i > 0 => (&name[..i], &name[i..]),
-            _ => (name.as_str(), ""),
-        };
-        target = files.join(format!("{stem} ({n}){ext}"));
+        let dot = name_bytes.iter().rposition(|&b| b == b'.').filter(|&i| i > 0);
+        let mut next = Vec::with_capacity(name_bytes.len() + 16);
+        match dot {
+            Some(i) => {
+                next.extend_from_slice(&name_bytes[..i]);
+                next.extend_from_slice(format!(" ({n})").as_bytes());
+                next.extend_from_slice(&name_bytes[i..]);
+            }
+            None => {
+                next.extend_from_slice(name_bytes);
+                next.extend_from_slice(format!(" ({n})").as_bytes());
+            }
+        }
+        target = files.join(OsString::from_vec(next));
     };
-    if let Err(e) = std::fs::rename(p, &target) {
+    if let Err(e) = std::fs::rename(&abs, &target) {
         let _ = std::fs::remove_file(&infofile);
         return Err(PutErr::Io(e));
     }

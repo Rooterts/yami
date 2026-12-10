@@ -89,8 +89,8 @@ pub fn xdg_dir(key: &str) -> Option<PathBuf> {
     for l in t.lines() {
         if let Some(v) = l.strip_prefix(&format!("XDG_{key}_DIR=")) {
             let v = v.trim().trim_matches('"').replace("$HOME", &home.to_string_lossy());
-            let p = PathBuf::from(v);
-            if p != home {
+            let p = PathBuf::from(&v);
+            if !v.is_empty() && p.is_absolute() && p != home {
                 return Some(p);
             }
         }
@@ -246,6 +246,17 @@ pub fn pids(exe: &str, arg: &str) -> Vec<u32> {
         .collect()
 }
 
+/// открыть обычный файл без зависания на FIFO/устройстве и с проверкой fstat
+pub fn open_regular(p: &Path, max: u64) -> Option<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let f = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(p).ok()?;
+    let m = f.metadata().ok()?;
+    if !m.is_file() || m.len() > max {
+        return None;
+    }
+    Some(f)
+}
+
 /// файл, путь к которому дал чужой процесс (уведомление, плеер), читаем с потолком: /dev/zero,
 /// fifo или гигантский файл не съедят память и не подвесят нить. Не обычный файл — None.
 pub fn read_capped(p: &Path, max: u64) -> Option<Vec<u8>> {
@@ -324,20 +335,25 @@ pub fn tidy(dir: &Path, days: u64, max_bytes: u64) {
     }
 }
 
-/// запись через временный файл (O_EXCL | O_NOFOLLOW + sync_all): читатель не увидит половину,
-/// подложенная ссылка не перенаправит запись
+/// запись через временный файл (O_EXCL | O_NOFOLLOW, mode 0600, sync_all + fsync родителя):
+/// читатель не увидит половину, подложенная ссылка не перенаправит запись, голые имена работают
 pub fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
     use std::sync::atomic::{AtomicU64, Ordering};
     static SEQ: AtomicU64 = AtomicU64::new(0);
-    if std::fs::read_to_string(path).map(|t| t == text).unwrap_or(false) {
-        return Ok(());
+    // fast-path только для обычного файла: FIFO/устройство не блокируют запись
+    let existing_meta = std::fs::symlink_metadata(path).ok().filter(|m| m.is_file());
+    if let Some(ref m) = existing_meta {
+        if m.len() == text.len() as u64 && read_capped_nofollow(path, m.len()).is_some_and(|b| b == text.as_bytes()) {
+            return Ok(());
+        }
     }
-    if let Some(p) = path.parent() {
+    let dir = path.parent().filter(|p| !p.as_os_str().is_empty());
+    if let Some(p) = dir {
         std::fs::create_dir_all(p)?;
     }
-    let existing_perm = std::fs::symlink_metadata(path).ok().filter(|m| m.is_file()).map(|m| m.permissions());
+    let existing_perm = existing_meta.map(|m| m.permissions());
     let name = path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default();
     let pid = std::process::id();
     let (tmp, mut f) = {
@@ -345,7 +361,7 @@ pub fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
         for _ in 0..32 {
             let seq = SEQ.fetch_add(1, Ordering::Relaxed);
             let cand = path.with_file_name(format!(".{name}.tmp~{pid}-{seq}"));
-            match std::fs::OpenOptions::new().write(true).create_new(true).custom_flags(libc::O_NOFOLLOW).open(&cand) {
+            match std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).custom_flags(libc::O_NOFOLLOW).open(&cand) {
                 Ok(f) => {
                     opened = Some((cand, f));
                     break;
@@ -358,7 +374,7 @@ pub fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
     };
     let write_res = f.write_all(text.as_bytes()).and_then(|_| {
         if let Some(perm) = existing_perm {
-            let _ = f.set_permissions(perm);
+            f.set_permissions(perm)?;
         }
         f.sync_all()
     });
@@ -370,6 +386,9 @@ pub fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
     if let Err(e) = std::fs::rename(&tmp, path) {
         let _ = std::fs::remove_file(&tmp);
         return Err(e);
+    }
+    if let Ok(d) = std::fs::File::open(dir.unwrap_or(Path::new("."))) {
+        let _ = d.sync_all();
     }
     Ok(())
 }
@@ -436,6 +455,27 @@ mod tests {
         put("again", 10, 300);
         tidy(&d, 120, 150);
         assert!(d.join("again").exists());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn write_atomic_bare_and_mode() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = private_tmp("atomic-test").unwrap();
+        let p = d.join("secret.json");
+        super::write_atomic(&p, "{}\n").unwrap();
+        assert_eq!(std::fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600);
+        // существующие права сохраняются
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o644)).unwrap();
+        super::write_atomic(&p, "{\"a\":1}\n").unwrap();
+        assert_eq!(std::fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o644);
+        // голый путь без родительской папки (относительно cwd) не падает на create_dir_all("")
+        let prev = std::env::current_dir().unwrap();
+        std::env::set_current_dir(&d).unwrap();
+        let res = super::write_atomic(std::path::Path::new("bare.txt"), "ok");
+        let _ = std::env::set_current_dir(&prev);
+        res.unwrap();
+        assert_eq!(std::fs::read_to_string(d.join("bare.txt")).unwrap(), "ok");
         let _ = std::fs::remove_dir_all(&d);
     }
 }

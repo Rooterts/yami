@@ -276,19 +276,46 @@ fn install(spec: &Spec, o: &Opts) -> i32 {
         eprintln!("{}: invalid install path", spec.name);
         return 1;
     }
-    let bin_exec = if bin_text.contains(' ') { format!("\"{}\"", bin_text.replace('\\', "\\\\").replace('"', "\\\"")) } else { bin_text.clone() };
-    let wrote = assets
-        .iter()
-        .try_for_each(|a| {
-            let sub = if a.path.ends_with(".desktop") { &bin_exec } else { &bin_text };
-            paths::write_atomic(&data.join(a.path), &a.body.replace("@BIN@", sub))
-        })
-        .and_then(|_| settings.as_ref().map_or(Ok(()), |v| paths::write_atomic(&style, &format!("{v}\n"))))
-        .and_then(|_| put_self(&bin));
-    if let Err(e) = wrote {
+    let bin_exec = desktop_exec(&bin_text);
+    // сперва бинарь, затем файлы: если запись файла сорвалась — откатываем созданные файлы
+    if let Err(e) = put_self(&bin) {
         eprintln!("{}: {e}", spec.name);
         return 1;
     }
+    let mut created: Vec<PathBuf> = vec![];
+    let mut err = None;
+    for a in &assets {
+        let dst = data.join(a.path);
+        let existed = dst.symlink_metadata().is_ok();
+        let sub = if a.path.ends_with(".desktop") { &bin_exec } else { &bin_text };
+        if let Err(e) = paths::write_atomic(&dst, &a.body.replace("@BIN@", sub)) {
+            err = Some(e);
+            break;
+        }
+        if !existed {
+            created.push(dst);
+        }
+    }
+    if err.is_none() {
+        if let Some(v) = &settings {
+            let existed = style.symlink_metadata().is_ok();
+            if let Err(e) = paths::write_atomic(&style, &format!("{v}\n")) {
+                err = Some(e);
+            } else if !existed {
+                created.push(style.clone());
+            }
+        }
+    }
+    if let Some(e) = err {
+        for p in created.into_iter().rev() {
+            let _ = std::fs::remove_file(p);
+        }
+        eprintln!("{}: {e}", spec.name);
+        return 1;
+    }
+    let has_dbus = assets.iter().any(|a| a.path.starts_with("dbus-1/services/"));
+    let has_desktop = assets.iter().any(|a| a.path.ends_with(".desktop"));
+    refresh_session_caches(has_dbus, has_desktop);
     if !default_for.is_empty() {
         let ok = std::process::Command::new("xdg-mime").arg("default").arg(format!("{}.desktop", spec.name)).args(&default_for).status().is_ok_and(|s| s.success());
         if !ok {
@@ -308,7 +335,111 @@ fn install(spec: &Spec, o: &Opts) -> i32 {
     0
 }
 
-/// mimeapps.list без данного .desktop; другие записи остаются как есть
+/// экранировать путь к бинарю для поля Exec= в .desktop (Desktop Entry Specification)
+fn desktop_exec(bin: &str) -> String {
+    let needs_quote = bin.chars().any(|c| " \t\n\"'\\><~|&;$*?#()`".contains(c));
+    let escaped_pct = bin.replace('%', "%%");
+    if !needs_quote {
+        return escaped_pct;
+    }
+    let mut out = String::with_capacity(escaped_pct.len() + 4);
+    out.push('"');
+    for c in escaped_pct.chars() {
+        if matches!(c, '"' | '`' | '$' | '\\') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out.push('"');
+    out
+}
+
+/// тихо обновить кэши D-Bus и .desktop после установки или удаления
+fn refresh_session_caches(has_dbus: bool, has_desktop: bool) {
+    let quiet = |prog: &str, args: &[&str]| {
+        let _ = std::process::Command::new(prog).args(args).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status();
+    };
+    if has_dbus {
+        quiet("busctl", &["--user", "call", "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "ReloadConfig"]);
+    }
+    if has_desktop {
+        let apps = paths::data_dir().join("applications");
+        if apps.is_dir() {
+            if let Some(s) = apps.to_str() {
+                quiet("update-desktop-database", &[s]);
+            }
+        }
+    }
+}
+
+/// остановить работающий демон этого модуля (того же UID, не текущий процесс) перед удалением
+fn stop_running_daemon(name: &str, bin: &Path) {
+    if name == "yami-connect" && bin.is_file() {
+        let _ = std::process::Command::new(bin).arg("quit").stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status();
+        return;
+    }
+    if name != "yami-agents" && name != "yami-files" {
+        return;
+    }
+    use std::os::unix::fs::MetadataExt;
+    let me_uid = unsafe { libc::getuid() };
+    let self_pid = std::process::id();
+    let Ok(rd) = std::fs::read_dir("/proc") else { return };
+    for e in rd.flatten() {
+        let Some(pid) = e.file_name().to_str().and_then(|s| s.parse::<u32>().ok()) else { continue };
+        if pid == self_pid || pid <= 1 {
+            continue;
+        }
+        let dir = e.path();
+        if !std::fs::metadata(&dir).is_ok_and(|m| m.uid() == me_uid) {
+            continue;
+        }
+        let Ok(comm) = std::fs::read_to_string(dir.join("comm")) else { continue };
+        if comm.trim_end_matches('\n') != name {
+            continue;
+        }
+        if name == "yami-files" {
+            let Ok(cmd) = std::fs::read(dir.join("cmdline")) else { continue };
+            if !cmd.split(|&b| b == 0).any(|a| a == b"--portal") {
+                continue;
+            }
+        }
+        // SAFETY: pid принадлежит текущему UID и != self_pid
+        unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) };
+    }
+}
+
+/// убрать ссылки на удалённый бэкенд портала из *-portals.conf, написанных yami (`# yami:`)
+fn drop_portal_backend(backend: &str) {
+    let dir = paths::config_dir().join("xdg-desktop-portal");
+    for name in ["niri-portals.conf", "hyprland-portals.conf", "sway-portals.conf"] {
+        let p = dir.join(name);
+        let Ok(text) = std::fs::read_to_string(&p) else { continue };
+        if !text.starts_with("# yami:") {
+            continue;
+        }
+        let mut changed = false;
+        let mut out = String::new();
+        for l in text.lines() {
+            if let Some((k, v)) = l.split_once('=') {
+                let items: Vec<&str> = v.split(';').filter(|x| !x.is_empty()).collect();
+                if items.contains(&backend) {
+                    changed = true;
+                    let rest: Vec<&str> = items.into_iter().filter(|x| *x != backend).collect();
+                    if !rest.is_empty() {
+                        out.push_str(&format!("{k}={}\n", rest.join(";")));
+                    }
+                    continue;
+                }
+            }
+            out.push_str(l);
+            out.push('\n');
+        }
+        if changed {
+            let _ = paths::write_atomic(&p, &out);
+        }
+    }
+}
 fn mime_without(text: &str, app: &str) -> String {
     let mut out = String::new();
     for l in text.lines() {
@@ -334,8 +465,13 @@ fn uninstall(spec: &Spec, o: &Opts) -> i32 {
         return 2;
     }
     let data = paths::data_dir();
-    let mut files = vec![bin_dir().join(spec.name)];
+    let bin = bin_dir().join(spec.name);
+    let mut files = vec![bin.clone()];
     files.extend(spec.assets.iter().chain(spec.choices.iter().flat_map(|c| c.assets.iter())).map(|a| data.join(a.path)));
+    let icon = data.join(format!("icons/hicolor/scalable/apps/{}.svg", spec.name));
+    if icon.symlink_metadata().is_ok() {
+        files.push(icon);
+    }
     files.retain(|f| f.symlink_metadata().is_ok());
     if files.is_empty() {
         println!("{}: {}", spec.name, tr(&["не установлен", "not installed", "não instalado"]));
@@ -349,6 +485,7 @@ fn uninstall(spec: &Spec, o: &Opts) -> i32 {
         println!("{}", tr(&CANCELLED));
         return 1;
     }
+    stop_running_daemon(spec.name, &bin);
     let mut code = 0;
     for f in &files {
         if let Err(e) = std::fs::remove_file(f) {
@@ -363,6 +500,15 @@ fn uninstall(spec: &Spec, o: &Opts) -> i32 {
             code = 1;
         }
     }
+    // если у модуля был бэкенд портала — убрать его из *-portals.conf, написанных yami
+    for a in spec.assets.iter().chain(spec.choices.iter().flat_map(|c| c.assets.iter())) {
+        if let Some(backend) = a.path.strip_prefix("xdg-desktop-portal/portals/").and_then(|n| n.strip_suffix(".portal")) {
+            drop_portal_backend(backend);
+        }
+    }
+    let has_dbus = spec.assets.iter().chain(spec.choices.iter().flat_map(|c| c.assets.iter())).any(|a| a.path.starts_with("dbus-1/services/"));
+    let has_desktop = spec.assets.iter().chain(spec.choices.iter().flat_map(|c| c.assets.iter())).any(|a| a.path.ends_with(".desktop"));
+    refresh_session_caches(has_dbus, has_desktop);
     if code == 0 {
         println!("{}", tr(&["Удалено.", "Removed.", "Removido."]));
     }

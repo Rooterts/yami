@@ -18,11 +18,21 @@ pub fn unix_now() -> u64 {
 
 pub fn local_now() -> Tm {
     let now = unsafe { libc::time(std::ptr::null_mut()) };
-    local_tm(now)
+    local_tm(now as i64)
 }
 pub fn local_tm(t: i64) -> Tm {
+    static TZ: std::sync::Once = std::sync::Once::new();
+    extern "C" {
+        fn tzset();
+    }
+    TZ.call_once(|| unsafe { tzset() });
+    #[allow(clippy::useless_conversion)]
+    let tt: libc::time_t = match libc::time_t::try_from(t) {
+        Ok(v) => v,
+        Err(_) => return Tm { year: 1970, mon: 1, day: 1, hour: 0, min: 0, sec: 0, wday: 4 },
+    };
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
-    let p = unsafe { libc::localtime_r(&t, &mut tm) };
+    let p = unsafe { libc::localtime_r(&tt, &mut tm) };
     if p.is_null() {
         return Tm { year: 1970, mon: 1, day: 1, hour: 0, min: 0, sec: 0, wday: 4 };
     }

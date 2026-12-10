@@ -254,7 +254,7 @@ impl Face {
             let (w, h) = (b.width as usize, b.rows as usize);
             if b.pixel_mode == PIXEL_MODE_GRAY && w > 0 && h > 0 {
                 if let (Ok(wi), Ok(hi), Some(cov)) = (i32::try_from(w), i32::try_from(h), copy_bitmap(b.buffer, w, h, b.pitch)) {
-                    return Some(Glyph { w: wi, h: hi, left: s.bitmap_left, top: -s.bitmap_top, adv, cov });
+                    return Some(Glyph { w: wi, h: hi, left: s.bitmap_left, top: s.bitmap_top.saturating_neg(), adv, cov });
                 }
             }
             Some(Glyph { w: 0, h: 0, left: 0, top: 0, adv, cov: vec![] })

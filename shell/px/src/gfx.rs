@@ -74,9 +74,9 @@ impl R {
     pub fn inter(&self, o: &R) -> R {
         let x0 = self.x.max(o.x);
         let y0 = self.y.max(o.y);
-        let x1 = (self.x + self.w).min(o.x + o.w);
-        let y1 = (self.y + self.h).min(o.y + o.h);
-        R::new(x0, y0, (x1 - x0).max(0), (y1 - y0).max(0))
+        let x1 = self.x.saturating_add(self.w).min(o.x.saturating_add(o.w));
+        let y1 = self.y.saturating_add(self.h).min(o.y.saturating_add(o.h));
+        R::new(x0, y0, x1.saturating_sub(x0).max(0), y1.saturating_sub(y0).max(0))
     }
     pub fn right(&self) -> i32 {
         self.x + self.w
@@ -392,6 +392,9 @@ impl<'a> Canvas<'a> {
     /// строки развёртки: каждая вторая строка темнее на долю k (только где что-то нарисовано;
     /// предумноженный цвет — множим каналы, альфу не трогаем)
     pub fn scanlines(&mut self, k: f32) {
+        if self.w <= 0 || self.h <= 0 || (self.w as usize).checked_mul(self.h as usize).is_none_or(|n| n > self.buf.len()) {
+            return;
+        }
         let m = ((1.0 - k.clamp(0.0, 1.0)) * 256.0) as u32;
         for y in (1..self.h).step_by(2) {
             let row = (y * self.w) as usize;
@@ -853,7 +856,7 @@ impl<'a> Canvas<'a> {
     /// строка картинки пересчитывается один раз, её повтор — копия готовой строки, при равной
     /// ширине — копия строки целиком. На 1080p это ~1 мс против ~10 у image_scaled
     pub fn image_fast(&mut self, img: &Img, r: R) {
-        if img.w <= 0 || img.h <= 0 || r.empty() || img.px.len() < (img.w as usize) * (img.h as usize) {
+        if img.w <= 0 || img.h <= 0 || r.empty() || (img.w as usize).checked_mul(img.h as usize).is_none_or(|n| img.px.len() < n) {
             return;
         }
         let o = R::new(r.x + self.ox, r.y + self.oy, r.w, r.h);

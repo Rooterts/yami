@@ -34,9 +34,16 @@ pub struct Field {
     anchor: Option<usize>,
 }
 
+impl Drop for Field {
+    fn drop(&mut self) {
+        self.wipe();
+    }
+}
+
 impl Field {
     pub fn set(&mut self, s: &str) {
-        self.text = s.to_string();
+        wipe(&mut self.text);
+        self.text.push_str(s);
         self.cur = self.len();
         self.anchor = None;
     }
@@ -82,28 +89,63 @@ impl Field {
     pub fn insert(&mut self, s: &str) {
         self.take_sel();
         let b = self.byte(self.cur);
-        let s: String = s.chars().filter(|c| !c.is_control()).collect();
-        self.text.insert_str(b, &s);
-        self.cur += s.chars().count();
+        let add_bytes: usize = s.chars().filter(|c| !c.is_control()).map(char::len_utf8).sum();
+        if add_bytes == 0 {
+            return;
+        }
+        // при росте буфера затираем старую аллокацию, чтобы префиксы пароля не оставались в куче
+        if self.text.len() + add_bytes > self.text.capacity() {
+            let new_cap = (self.text.len() + add_bytes).max(self.text.capacity().saturating_mul(2)).max(64);
+            let mut next = String::with_capacity(new_cap);
+            next.push_str(&self.text[..b]);
+            for c in s.chars().filter(|c| !c.is_control()) {
+                next.push(c);
+            }
+            next.push_str(&self.text[b..]);
+            wipe(&mut self.text);
+            self.text = next;
+        } else {
+            let mut pos = b;
+            for c in s.chars().filter(|c| !c.is_control()) {
+                let mut buf = [0u8; 4];
+                let enc = c.encode_utf8(&mut buf);
+                self.text.insert_str(pos, enc);
+                pos += enc.len();
+            }
+        }
+        self.cur += s.chars().filter(|c| !c.is_control()).count();
     }
     pub fn backspace(&mut self, word: bool) {
         if self.take_sel() || self.cur == 0 {
             return;
         }
-        let chars: Vec<char> = self.text.chars().collect();
-        let cur = self.cur.min(chars.len());
+        let total = self.len();
+        let cur = self.cur.min(total);
         if cur == 0 {
             self.cur = 0;
             return;
         }
         let mut from = cur - 1;
         if word {
-            while from > 0 && chars[from] == ' ' {
-                from -= 1;
+            let b_cur = self.byte(cur);
+            let before = &self.text[..b_cur];
+            let mut it = before.chars().rev();
+            let mut skipped = 0usize;
+            while let Some(c) = it.next() {
+                if c == ' ' {
+                    skipped += 1;
+                } else {
+                    skipped += 1;
+                    for c2 in it {
+                        if c2 == ' ' {
+                            break;
+                        }
+                        skipped += 1;
+                    }
+                    break;
+                }
             }
-            while from > 0 && chars[from - 1] != ' ' {
-                from -= 1;
-            }
+            from = cur.saturating_sub(skipped);
         }
         let (a, b) = (self.byte(from), self.byte(cur));
         self.text.replace_range(a..b, "");
@@ -164,15 +206,22 @@ impl Field {
     }
     /// слово под символом ci (двойной щелчок): буквы, цифры и всё, кроме пробела и разделителей пути
     pub fn select_word(&mut self, ci: usize) {
-        let chars: Vec<char> = self.text.chars().collect();
         let stop = |c: char| c.is_whitespace() || "/\\.,;:=".contains(c);
-        let ci = ci.min(chars.len());
+        let total = self.len();
+        let ci = ci.min(total);
+        let b_ci = self.byte(ci);
         let mut a = ci;
-        while a > 0 && !stop(chars[a - 1]) {
+        for c in self.text[..b_ci].chars().rev() {
+            if stop(c) {
+                break;
+            }
             a -= 1;
         }
         let mut b = ci;
-        while b < chars.len() && !stop(chars[b]) {
+        for c in self.text[b_ci..].chars() {
+            if stop(c) {
+                break;
+            }
             b += 1;
         }
         if a == b {
