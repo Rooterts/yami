@@ -438,12 +438,26 @@ fn mime_of(d: &[u8]) -> (&'static str, &'static str) {
 }
 
 fn cliphist(args: &[&str], input: &str) -> Vec<u8> {
-    use std::io::Write;
-    let Ok(mut c) = std::process::Command::new("cliphist").args(args).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn() else { return vec![] };
+    use std::io::{Read, Write};
+    let Ok(mut c) = std::process::Command::new("cliphist")
+        .args(args)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+    else {
+        return vec![];
+    };
     if let Some(mut i) = c.stdin.take() {
         let _ = i.write_all(input.as_bytes());
     }
-    c.wait_with_output().map(|o| o.stdout).unwrap_or_default()
+    let mut out = Vec::new();
+    if let Some(stdout) = c.stdout.take() {
+        // потолок 16 МБ: огромная запись буфера не раздует память шелла
+        let _ = stdout.take(crate::icons::MAX_FILE).read_to_end(&mut out);
+    }
+    let _ = c.wait();
+    out
 }
 
 fn save_pins(p: &[Pin]) {
@@ -452,7 +466,13 @@ fn save_pins(p: &[Pin]) {
 
 pub(crate) fn wl_copy(data: Vec<u8>, mime: &str) {
     use std::io::Write;
-    if let Ok(mut c) = std::process::Command::new("setsid").args(["-f", "wl-copy", "--type", mime]).stdin(std::process::Stdio::piped()).spawn() {
+    if let Ok(mut c) = std::process::Command::new("setsid")
+        .args(["-f", "--", "wl-copy", "--type", mime])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+    {
         if let Some(mut i) = c.stdin.take() {
             let _ = i.write_all(&data);
         }

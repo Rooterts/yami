@@ -11,6 +11,7 @@ use smithay_client_toolkit::shell::WaylandSurface;
 #[derive(Clone, Debug, PartialEq)]
 pub enum MAct {
     Win(u64, &'static str),
+    WinWs(u64, u32),
     Tray(String, String, i32),
     Widget(u32, &'static str, String),
     WidgetDel(u32),
@@ -180,6 +181,9 @@ impl App {
     pub fn menu_act(&mut self, a: MAct) {
         match a {
             MAct::Win(id, op) => self.window_op(id, op),
+            MAct::WinWs(id, idx) => {
+                self.st.niri.act(serde_json::json!({"MoveWindowToWorkspace": {"window_id": id, "reference": {"Index": idx}, "focus": false}}));
+            }
             MAct::Tray(svc, path, item) => {
                 crate::dbus::tray_menu_click(&svc, &path, item);
                 // пункт выбран из меню во всплывашке трея — закрыть и её
@@ -249,7 +253,7 @@ impl App {
         let mut wsm = vec![];
         for ws in self.st.niri.ws.iter().filter(|x| x.output == out) {
             let name = ws.name.clone().unwrap_or_else(|| crate::tf!("стол {}", "workspace {}", "área de trabalho {}", ws.idx));
-            wsm.push(MItem::new(&name, "right", MAct::Win(id, Box::leak(format!("ws{}", ws.idx).into_boxed_str()))));
+            wsm.push(MItem::new(&name, "right", MAct::WinWs(id, ws.idx)));
         }
         if !wsm.is_empty() {
             items.push(MItem::sub("на стол", "right", wsm));

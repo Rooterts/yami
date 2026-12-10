@@ -34,9 +34,19 @@ pub fn send(cmd: &str) -> bool {
     }
 }
 
+static LOCK_FILE: std::sync::OnceLock<std::fs::File> = std::sync::OnceLock::new();
+
 pub fn serve(tx: Sender<Msg>) {
     let p = path();
-    if UnixStream::connect(&p).is_ok() {
+    // замок экземпляра до удаления/создания сокета: два одновременных запуска не перетрут сокет друг друга
+    let lock_path = p.with_extension("lock");
+    if let Ok(f) = std::fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).open(&lock_path) {
+        if unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+            eprintln!("{}", crate::tf!("yami-shell уже запущен", "yami-shell is already running", "yami-shell já está em execução"));
+            std::process::exit(0);
+        }
+        let _ = LOCK_FILE.set(f);
+    } else if UnixStream::connect(&p).is_ok() {
         eprintln!("{}", crate::tf!("yami-shell уже запущен", "yami-shell is already running", "yami-shell já está em execução"));
         std::process::exit(0);
     }
@@ -78,7 +88,7 @@ pub fn serve(tx: Sender<Msg>) {
                         }
                     }
                 }
-                if !ok {
+                if !ok || (raw.len() == 4096 && !raw.contains(&b'\n')) {
                     continue;
                 }
                 let line = String::from_utf8_lossy(&raw);
@@ -150,7 +160,12 @@ impl crate::app::App {
                 self.set_editing(!self.st.editing);
             }
             "reload" => {
-                self.st.set = Settings::load();
+                if let Some(s) = Settings::try_load() {
+                    self.st.set = s;
+                    self.set_saved = self.st.set.to_json();
+                    self.set_seen = self.st.set.clone();
+                    self.set_mtime = std::fs::metadata(crate::config::settings_path()).and_then(|m| m.modified()).ok();
+                }
                 self.st.apps = crate::icons::load_apps();
                 self.settings_changed();
             }
@@ -217,7 +232,11 @@ impl crate::app::App {
             }
             // свои обои: путь; без пути — пиксельные из палитры
             c if c == "wallpaper" || c.starts_with("wallpaper ") => self.set_wall(&c["wallpaper".len()..]),
-            c if c == "curtain" || c.starts_with("curtain ") => self.curtain_cmd(&c["curtain".len()..]),
+            c if c == "curtain" || c.starts_with("curtain ") => {
+                if !self.st.locked {
+                    self.curtain_cmd(&c["curtain".len()..]);
+                }
+            }
             "cast-hide"
                 if !self.st.locked => {
                     self.cast_pick();

@@ -121,7 +121,8 @@ impl App {
         if !on {
             // слой шторки на мониторе не рисуется — закрывать с анимацией нечего, сразу убрать
             let old = self.st.curtain.take().map(|c| c.old).unwrap_or_default();
-            self.curtain_wanted = 0;
+            // монотонный счётчик поколений (не обнуляем): запоздавший grim от прежнего включения не пролезет
+            self.curtain_wanted = self.curtain_wanted.wrapping_add(1);
             for id in self.find(&SKind::Curtain).into_iter().chain(old) {
                 self.destroy(id);
             }
@@ -131,7 +132,7 @@ impl App {
             return;
         }
         self.st.curtain = Some(Curtain::default());
-        self.curtain_wanted += 1;
+        self.curtain_wanted = self.curtain_wanted.wrapping_add(1);
         self.write_fx();
         self.show_osd("curtain");
         let out = self.focus_out();
@@ -161,6 +162,8 @@ impl App {
         if let Some(c) = self.st.curtain.as_mut() {
             c.imgs = imgs.into_iter().map(|(k, v)| (k, Rc::new(v))).collect();
             self.curtain_show();
+            // если поверхности шторки уже были созданы — перерисовать новым снимком
+            self.dirty(&SKind::Curtain);
         }
     }
 

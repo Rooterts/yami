@@ -62,18 +62,11 @@ pub fn pyf(t: &str, p: &P, ev: &dyn Fn(&str) -> String) -> String {
 }
 
 // ── файлы ───────────────────────────────────────────────────────────────────
-/// файл целиком: тот же текст — не трогаем; через временное имя рядом; папка чужая — на месте
+/// файл целиком: атомарно через write_atomic; если папка чужая (PermissionDenied) и путь —
+/// обычный файл (не ссылка), пишем на месте
 pub fn write(path: &Path, text: &str) -> Res {
-    if let Some(d) = path.parent() {
-        std::fs::create_dir_all(d)?;
-    }
-    if std::fs::read(path).is_ok_and(|b| b == text.as_bytes()) {
-        return Ok(());
-    }
-    let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-    let tmp = path.with_file_name(format!("{name}.tmp"));
-    match std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, path)) {
-        Err(e) if e.kind() == io::ErrorKind::PermissionDenied => std::fs::write(path, text),
+    match crate::config::write_atomic(path, text) {
+        Err(e) if e.kind() == io::ErrorKind::PermissionDenied && std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file()) => std::fs::write(path, text),
         r => r,
     }
 }
@@ -164,8 +157,37 @@ pub fn output_of(cmd: &[&str]) -> Option<String> {
     Some(String::from_utf8_lossy(&o.stdout).into_owned())
 }
 
+/// послать сигнал процессам текущего пользователя с точным совпадением /proc/<pid>/comm:
+/// без pkill — нет инъекции флагов и ERE-шаблонов (.+)
 pub fn signal(sig: &str, name: &str) {
-    quiet(&["pkill", &format!("-{sig}"), "-x", name]);
+    use std::os::unix::fs::MetadataExt;
+    let num = match sig {
+        "USR1" => libc::SIGUSR1,
+        "USR2" => libc::SIGUSR2,
+        "HUP" => libc::SIGHUP,
+        _ => return,
+    };
+    if name.is_empty() || name.len() > 32 || name.contains('/') || name.starts_with('-') {
+        return;
+    }
+    let me = unsafe { libc::getuid() };
+    let self_pid = std::process::id();
+    let Ok(rd) = std::fs::read_dir("/proc") else { return };
+    for e in rd.flatten() {
+        let Some(pid) = e.file_name().to_str().and_then(|s| s.parse::<u32>().ok()) else { continue };
+        if pid == self_pid || pid <= 1 {
+            continue;
+        }
+        let dir = e.path();
+        if !std::fs::metadata(&dir).is_ok_and(|m| m.uid() == me) {
+            continue;
+        }
+        let Ok(comm) = std::fs::read_to_string(dir.join("comm")) else { continue };
+        if comm.trim_end_matches('\n') == name {
+            // SAFETY: pid принадлежит текущему UID, проверен > 1 и != self_pid
+            unsafe { libc::kill(pid as libc::pid_t, num) };
+        }
+    }
 }
 
 // ── настройки шелла ─────────────────────────────────────────────────────────
@@ -372,6 +394,8 @@ pub fn run(args: &[String]) -> i32 {
             report("templates", tpl::templates(&cx, &cx.palette(&[]), force));
         }
         Some("--fetch") => report("fastfetch", a::fastfetch(&cx, &cx.palette(&[]))),
+        Some("--save-gsettings") => report("gsettings", a::save_gsettings(&cx)),
+        Some("--revert") => report("revert", a::revert(&cx)),
         _ => {
             let p = match first {
                 Some("--accent") if args.len() > 1 => {

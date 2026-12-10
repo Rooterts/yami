@@ -74,9 +74,16 @@ impl OutputHandler for App {
 
 impl LayerShellHandler for App {
     fn closed(&mut self, _: &Connection, _: &QueueHandle<Self>, layer: &LayerSurface) {
-        let id = self.surfs.iter().find(|(_, s)| &s.layer == layer).map(|(i, _)| *i);
-        if let Some(id) = id {
-            self.destroy(id);
+        let found = self.surfs.iter().find(|(_, s)| &s.layer == layer).map(|(i, s)| (*i, s.kind.clone()));
+        if let Some((id, kind)) = found {
+            // при закрытии поверхности композитором (hotplug монитора) синхронизируем состояние UI
+            match kind {
+                SKind::Modal => self.close_modal(),
+                SKind::Popup => self.close_popup(),
+                SKind::Menu => self.close_menu(),
+                SKind::EditBar => self.set_editing(false),
+                _ => self.destroy(id),
+            }
         }
     }
     fn configure(&mut self, _: &Connection, _: &QueueHandle<Self>, layer: &LayerSurface, c: LayerSurfaceConfigure, _: u32) {
@@ -150,13 +157,25 @@ impl SeatHandler for App {
             }
         }
         if cap == Capability::Pointer {
+            if let Some(cd) = self.cursor_dev.take() {
+                cd.destroy();
+            }
             if let Some(p) = self.pointer.take() {
                 p.release();
             }
-            self.cursor_dev = None;
+            self.ptr = None;
+            self.press = None;
+            self.mdrag = None;
+            self.tdrag = None;
+            self.st.seek = None;
         }
     }
-    fn remove_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_seat::WlSeat) {}
+    fn remove_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_seat::WlSeat) {
+        for n in self.idle_notes.drain(..) {
+            n.destroy();
+        }
+        self.setup_idle();
+    }
 }
 
 impl KeyboardHandler for App {
@@ -233,6 +252,9 @@ impl Dispatch<frac_mgr::WpFractionalScaleManagerV1, ()> for App {
 impl Dispatch<frac::WpFractionalScaleV1, u32> for App {
     fn event(app: &mut Self, _: &frac::WpFractionalScaleV1, e: frac::Event, id: &u32, _: &Connection, _: &QueueHandle<Self>) {
         let frac::Event::PreferredScale { scale } = e else { return };
+        if scale == 0 {
+            return;
+        }
         let v = scale as f64 / 120.0;
         if *id >= LOCK_BASE {
             if let Some(l) = app.lock_surfs.get_mut((*id - LOCK_BASE) as usize) {

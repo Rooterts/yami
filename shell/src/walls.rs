@@ -314,8 +314,8 @@ impl App {
         let q = Arc::new((Mutex::new(Q { top, have: vec![false; tiles.len()], stop: false }), Condvar::new()));
         let tx = self.tx.clone();
         spawn(tiles.clone(), q.clone(), move |i, img| tx.send(Msg::WallThumb(gen, i, img)).is_ok());
-        let back = self.st.walls.back;
-        self.st.walls = Walls { gen, dir, tiles, cur, top, back, more, worker: Some(Worker(q)), ..Default::default() };
+        let (back, pick) = (self.st.walls.back, self.st.walls.pick);
+        self.st.walls = Walls { gen, dir, tiles, cur, top, back, pick, more, worker: Some(Worker(q)), ..Default::default() };
         self.dirty(&SKind::Modal);
     }
 

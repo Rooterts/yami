@@ -68,10 +68,19 @@ pub(crate) fn copy_bins(from: &Path, to: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// очистить update.log после взятия замка (чтобы параллельный запуск не стирал чужой лог)
+fn reset_log_locked() {
+    let log = log_path();
+    if let Ok(f) = std::fs::OpenOptions::new().write(true).open(&log) {
+        let _ = f.set_len(0);
+    }
+}
+
 /// поставить найденное обновление; Err — почему нет
 pub fn apply(set: &Settings) -> Result<String, String> {
     require_enabled()?;
     let Some(_l) = lock() else { return Err(crate::tf!("обновление уже идёт", "an update is already running", "uma atualização já está em andamento")) };
+    reset_log_locked();
     progress(&crate::tf!("проверяю, что нового", "checking what is new", "verificando novidades"));
     let i = check(set);
     if !i.err.is_empty() {
@@ -92,6 +101,7 @@ pub fn apply(set: &Settings) -> Result<String, String> {
 pub fn install_tag(set: &Settings, want: &str) -> Result<String, String> {
     require_enabled()?;
     let Some(_l) = lock() else { return Err(crate::tf!("обновление уже идёт", "an update is already running", "uma atualização já está em andamento")) };
+    reset_log_locked();
     let tag = format!("v{}", want.trim().trim_start_matches('v'));
     if ver(&tag).is_empty() || !tag[1..].chars().all(|c| c.is_ascii_digit() || c == '.') {
         return Err(crate::tf!("нет такой версии: {}", "no such version: {}", "versão inexistente: {}", want));
@@ -195,9 +205,18 @@ pub(crate) fn keep_stage(stage: &Path) {
     let _ = std::fs::remove_dir_all(stage);
 }
 
-/// a старее b (по номерам версий; пустое — не старее)
+/// строка похожа на номер версии (X.Y или vX.Y.Z), а не на hex-хэш коммита
+fn is_semver(s: &str) -> bool {
+    let t = s.trim_start_matches('v');
+    let mut parts = t.split('.');
+    let Some(first) = parts.next() else { return false };
+    let Some(second) = parts.next() else { return false };
+    !first.is_empty() && first.bytes().all(|b| b.is_ascii_digit()) && !second.is_empty() && second.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// a старее b (по номерам версий; пустое или hex-хэш — не старее)
 pub(crate) fn older(a: &str, b: &str) -> bool {
-    !a.is_empty() && !b.is_empty() && ver(a) < ver(b)
+    is_semver(a) && is_semver(b) && ver(a) < ver(b)
 }
 
 /// шелл отвечает на сокете; если нет за ~6 с — новый цикл автозапуска niri (второй экземпляр
@@ -275,15 +294,16 @@ pub fn snapshots() -> Vec<(PathBuf, String)> {
 /// копирует их как есть, `cp -a`); один неудачный файл не останавливает остальные — ошибка в конце
 fn snapshot_back(d: &Path) -> std::io::Result<()> {
     let list = std::fs::read_to_string(d.join("paths"))?;
-    let home = yami_px::paths::home();
+    // разрешаем домашнюю папку и явные XDG-корни (если XDG_* вынесены наружу)
+    let roots = [yami_px::paths::home(), yami_px::paths::config_dir(), yami_px::paths::data_dir(), yami_px::paths::state_dir(), yami_px::paths::cache_dir()];
     let mut res = Ok(());
     for line in list.lines() {
         let Some(("G", p)) = line.split_once(' ') else { continue };
         let target = Path::new(p);
-        // точка отката трогает только пути внутри домашней папки, без `..`
+        // точка отката трогает только пути внутри домашней папки / XDG-корней, без `..`
         if !target.is_absolute()
             || target.components().any(|c| matches!(c, std::path::Component::ParentDir))
-            || !target.starts_with(&home)
+            || !roots.iter().any(|r| target.starts_with(r))
         {
             continue;
         }
@@ -345,13 +365,30 @@ pub(crate) fn strip_ansi(s: &str) -> String {
     out
 }
 
+/// перезагрузить службы и композитор после отката, чтобы они не держали старые бинари/конфиги
+fn reload_after_rollback() {
+    let quiet = |bin: &Path, args: &[&str]| {
+        if bin.is_file() {
+            let _ = Command::new(bin).args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
+        }
+    };
+    let bins = bin_dir();
+    quiet(&bins.join("yami-agents"), &["--reload"]);
+    quiet(&bins.join("yami-files"), &["--portal-reload"]);
+    let _ = Command::new("busctl").args(["--user", "call", "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "ReloadConfig"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
+    if crate::comp::running() == crate::comp::Comp::Hyprland {
+        crate::hyprcfg::reload();
+    }
+}
+
 /// вернуть бинари, что стояли до последнего обновления
 pub fn rollback() -> Result<String, String> {
     require_enabled()?;
     let Some(_l) = lock() else { return Err(crate::tf!("обновление уже идёт", "an update is already running", "uma atualização já está em andamento")) };
-    // бинари станут старыми: следующий запуск установщика не должен считать, что этот исходник уже стоит
-    let _ = std::fs::remove_dir_all(crate::config::state_dir().join("built"));
+    reset_log_locked();
     if let Some((d, ver)) = snapshots().into_iter().next() {
+        // бинари станут старыми: сбрасываем built только когда точка отката реально найдена
+        let _ = std::fs::remove_dir_all(crate::config::state_dir().join("built"));
         let from = installed().version;
         if older(&ver, &from) {
             snapshot_settings(&from);
@@ -359,6 +396,7 @@ pub fn rollback() -> Result<String, String> {
         if let Err(e) = snapshot_back(&d) {
             // вернулось всё, что смогло (бинари в их числе): шелл — на них; точка отката остаётся для повтора
             restart_shell();
+            reload_after_rollback();
             return Err(e.to_string());
         }
         if older(&ver, "3.0.0") {
@@ -370,12 +408,14 @@ pub fn rollback() -> Result<String, String> {
             restore_settings(&ver);
         }
         restart_shell();
+        reload_after_rollback();
         return Ok(crate::tf!("вернул {}", "rolled back to {}", "revertido para {}", installed().version));
     }
     let p = prev_dir();
     if !p.join("yami-shell").exists() {
         return Err(crate::tf!("откатывать не на что: прежней сборки нет", "nothing to roll back to: no previous build", "não há como reverter: sem compilação anterior"));
     }
+    let _ = std::fs::remove_dir_all(crate::config::state_dir().join("built"));
     let from = installed().version;
     let to = prev_version().unwrap_or_default();
     if older(&to, &from) {
@@ -393,6 +433,7 @@ pub fn rollback() -> Result<String, String> {
         restore_settings(&to);
     }
     restart_shell();
+    reload_after_rollback();
     Ok(crate::tf!("вернул {}", "rolled back to {}", "revertido para {}", installed().version))
 }
 

@@ -27,8 +27,8 @@ fn is_look(k: &str) -> bool {
         "curtainStyle", "curtainCell", "cpuStyle", "tempStyle", "trayMode", "clockDate", "clockSeconds", "taskWidth", "widgets", "widgetContrast", "titlebars", "fetchFull", "winGap", "winLeft", "winRight", "winTop", "winBottom",
         "mediaViz", "mediaView", "workspaces",
     ];
-    // barOutputs, dockPins, wallDir — имена экранов, программы и папки этой машины
-    EXACT.contains(&k) || ((k.starts_with("bar") || k.starts_with("wall") || k.starts_with("font") || k.starts_with("dock")) && !matches!(k, "dockPins" | "wallpaper" | "wallDir" | "barOutputs"))
+    // barOutputs, dockPins, wallDir, wallSkwd — имена экранов, программы, папки и демон этой машины
+    EXACT.contains(&k) || ((k.starts_with("bar") || k.starts_with("wall") || k.starts_with("font") || k.starts_with("dock")) && !matches!(k, "dockPins" | "wallpaper" | "wallDir" | "wallSkwd" | "barOutputs"))
 }
 
 /// ключи, которые никуда не переносятся: откуда обновления и проверяются ли они
@@ -138,8 +138,8 @@ pub fn export(y: &Sty, file: &str, theme: bool) -> i32 {
     0
 }
 
-/// ключи настроек, что запускают команды: только с --yes
-const RUNS: &[&str] = &["customBinds", "binds", "phoneCustom"];
+/// ключи настроек, что запускают команды или ослабляют защиту (локскрин, приватность, службы): только с --yes
+const RUNS: &[&str] = &["customBinds", "binds", "phoneCustom", "lockAfter", "lockSleep", "screenOffAfter", "castHide", "agentNotif", "agentTray"];
 
 /// какие файлы бывают в полном файле (ровно то, что пишет export) и запускает ли файл команды
 /// имена файлов до 3.0 → нынешние (старый файл настроек тоже импортируется)
@@ -609,9 +609,17 @@ fn wall_file(name: &str, data: &[u8]) -> Option<PathBuf> {
     let stem = if stem.is_empty() { "wallpaper" } else { stem };
     let dir = crate::config::data_dir().join("yami/wallpapers");
     std::fs::create_dir_all(&dir).ok()?;
-    let p = (0..100).map(|n| dir.join(if n == 0 { format!("{stem}.{ext}") } else { format!("{stem}-{n}.{ext}") })).find(|p| std::fs::read(p).map(|d| d == data).unwrap_or(true))?;
-    if !p.exists() {
-        std::fs::write(&p, data).ok()?;
+    let p = (0..100).map(|n| dir.join(if n == 0 { format!("{stem}.{ext}") } else { format!("{stem}-{n}.{ext}") })).find(|p| match std::fs::symlink_metadata(p) {
+        Err(_) => true,
+        Ok(m) if m.is_file() => std::fs::read(p).is_ok_and(|d| d == data),
+        // битый симлинк или чужой спецфайл — пропускаем, не пишем через него
+        Ok(_) => false,
+    })?;
+    if std::fs::symlink_metadata(&p).is_err() {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o644).custom_flags(libc::O_NOFOLLOW).open(&p).ok()?;
+        f.write_all(data).ok()?;
     }
     Some(p)
 }

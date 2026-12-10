@@ -62,7 +62,9 @@ pub fn flag(on: bool) {
     let Some(d) = std::env::var_os("XDG_RUNTIME_DIR") else { return };
     let p = std::path::PathBuf::from(d).join("yami-locked");
     if on {
-        let _ = std::fs::write(p, crate::comp::session_key());
+        let key = crate::comp::session_key();
+        let body = if key.is_empty() { format!("pid:{}", std::process::id()) } else { key };
+        let _ = std::fs::write(p, body);
     } else {
         let _ = std::fs::remove_file(p);
     }
@@ -73,8 +75,12 @@ pub fn flag(on: bool) {
 pub fn was_locked() -> bool {
     let Some(d) = std::env::var_os("XDG_RUNTIME_DIR") else { return false };
     let Ok(s) = std::fs::read_to_string(std::path::PathBuf::from(d).join("yami-locked")) else { return false };
+    let key = crate::comp::session_key();
+    if key.is_empty() {
+        return false;
+    }
     // пустая — от шелла до 3.0: тогда верим ей (обновление под замком тоже должно запереть снова)
-    s.is_empty() || s == crate::comp::session_key()
+    s.is_empty() || s == key
 }
 
 impl App {
@@ -84,10 +90,11 @@ impl App {
         }
         match e.keysym {
             Keysym::Return | Keysym::KP_Enter => {
-                let mut pass = self.st.lock_field.text.clone();
-                if pass.is_empty() {
+                if self.st.lock_field.text.is_empty() {
                     return;
                 }
+                let mut pass = self.st.lock_field.text.clone();
+                self.st.lock_field.wipe();
                 self.st.lock_status = "проверяю…".into();
                 let tx = self.tx.clone();
                 std::thread::spawn(move || {

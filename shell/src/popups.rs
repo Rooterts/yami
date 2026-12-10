@@ -640,6 +640,7 @@ impl App {
                 Keysym::Escape => {
                     self.st.field_focus = None;
                     self.st.wifi_target.clear();
+                    self.st.wifi_pass.wipe();
                     self.resize_popup();
                 }
                 Keysym::Return | Keysym::KP_Enter => {

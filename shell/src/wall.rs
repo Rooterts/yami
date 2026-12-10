@@ -470,18 +470,46 @@ impl App {
         self.wall_job += 1;
         let (n, tx) = (self.wall_job, self.tx.clone());
         let ljob = (lmode == "pixel").then(|| Job::new(&self.st.set, &self.st.t, w, h, None));
-        std::thread::spawn(move || {
-            let (img, accent) = prepare(&job);
-            // экрану входа — та же картинка (или своя: greetWall); PNG пишется уже после отправки
-            // картинки шеллу
-            let login = if lmode == "desktop" && crate::login::wanted(&key) { img.clone() } else { None };
-            let _ = tx.send(Msg::Wall(n, img, accent));
-            if let Some(i) = login {
-                crate::login::wall(&i, &key);
-            } else if lmode != "desktop" {
-                crate::login::wall_other(ljob);
-            }
+        // одна фоновая нить с очередью «последнее задание»: быстрые переключения не плодят потоки декодирования 4K
+        struct Req {
+            n: u64,
+            job: Job,
+            key: String,
+            lmode: String,
+            ljob: Option<Job>,
+            tx: calloop::channel::Sender<Msg>,
+        }
+        type Slot = std::sync::Arc<(std::sync::Mutex<Option<Req>>, std::sync::Condvar)>;
+        static WORKER: std::sync::OnceLock<Slot> = std::sync::OnceLock::new();
+        let slot = WORKER.get_or_init(|| {
+            let s: Slot = std::sync::Arc::new((std::sync::Mutex::new(None), std::sync::Condvar::new()));
+            let w = s.clone();
+            let _ = std::thread::Builder::new().name("wall-prep".into()).spawn(move || loop {
+                let req = {
+                    let (mu, cv) = &*w;
+                    let mut g = mu.lock().unwrap_or_else(|e| e.into_inner());
+                    loop {
+                        if let Some(r) = g.take() {
+                            break r;
+                        }
+                        g = cv.wait(g).unwrap_or_else(|e| e.into_inner());
+                    }
+                };
+                let (img, accent) = prepare(&req.job);
+                // экрану входа — та же картинка (или своя: greetWall); PNG пишется уже после отправки
+                let login = if req.lmode == "desktop" && crate::login::wanted(&req.key) { img.clone() } else { None };
+                let _ = req.tx.send(Msg::Wall(req.n, img, accent));
+                if let Some(i) = login {
+                    crate::login::wall(&i, &req.key);
+                } else if req.lmode != "desktop" {
+                    crate::login::wall_other(req.ljob);
+                }
+            });
+            s
         });
+        let (mu, cv) = &**slot;
+        *mu.lock().unwrap_or_else(|e| e.into_inner()) = Some(Req { n, job, key, lmode: lmode.to_string(), ljob, tx });
+        cv.notify_one();
     }
 
     pub fn wall_ready(&mut self, n: u64, img: Option<Img>, accent: Option<u32>) {

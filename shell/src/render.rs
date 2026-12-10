@@ -51,8 +51,8 @@ impl App {
             s.fresh = false;
             s.born = Instant::now();
         }
-        // обои: пиксели нужны один раз
-        let scaled = matches!(s.kind, SKind::Dim | SKind::Catcher);
+        // Dim/Catcher рисуются 1×1 только при наличии wp_viewporter
+        let scaled = matches!(s.kind, SKind::Dim | SKind::Catcher) && s.viewport.is_some();
         let (bw, bh) = if scaled { (1, 1) } else { (s.w, s.h) };
         if bw <= 0 || bh <= 0 {
             self.surfs.insert(id, s);
@@ -251,7 +251,14 @@ impl App {
             }
             s.blur_set = blur;
         }
-        let wants_frame = s.anim || s.kind == SKind::Wall;
+        // анимация закрытия завершилась: не шлём пустой кадр, сразу корректно уничтожаем proxy и состояние ввода
+        if done_closing {
+            drop(buffer);
+            self.surfs.insert(id, s);
+            self.destroy(id);
+            return;
+        }
+        let wants_frame = s.anim || matches!(s.kind, SKind::Wall | SKind::Curtain);
         if wants_frame {
             surf.frame(&self.qh, surf.clone());
             s.frame_pending = true;
@@ -261,9 +268,6 @@ impl App {
         // обои и шторка рисуются один раз: буфер у композитора, свой не держим
         if matches!(s.kind, SKind::Wall | SKind::Curtain) {
             s.release_pool = true;
-        }
-        if done_closing {
-            return;
         }
         let curtain = (s.kind == SKind::Curtain).then(|| s.output.clone());
         self.surfs.insert(id, s);

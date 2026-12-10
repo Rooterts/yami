@@ -61,9 +61,8 @@ pub fn in_term(argv: Vec<String>) -> Vec<String> {
     let t = terminal();
     let mut pre = vec![t.to_string()];
     match t {
-        "kitty" | "xdg-terminal-exec" => {}
+        "kitty" | "xdg-terminal-exec" | "gnome-terminal" | "ptyxis" | "kgx" => pre.push("--".into()),
         "wezterm" => pre.extend(["start".into(), "--".into()]),
-        "gnome-terminal" | "ptyxis" | "kgx" => pre.push("--".into()),
         "xfce4-terminal" => pre.push("-x".into()),
         _ => pre.push("-e".into()),
     }
@@ -153,8 +152,11 @@ pub fn gentle(cmd: &mut std::process::Command) -> &mut std::process::Command {
 impl App {
     /// папка (или trash:///) — в yami-files, а без него — в файловом менеджере по умолчанию (xdg-open)
     pub fn open_dir(what: String) {
-        let app = if have("yami-files") { "yami-files" } else { "xdg-open" };
-        App::spawn(&[app.into(), what]);
+        if have("yami-files") {
+            App::spawn(&["yami-files".into(), what]);
+        } else {
+            App::spawn(&["xdg-open".into(), "--".into(), what]);
+        }
     }
 
     // ── запуск программ ─────────────────────────────────────────────────────
@@ -162,9 +164,9 @@ impl App {
         if argv.is_empty() {
             return;
         }
-        // setsid -f: процесс отвязывается от шелла и не становится зомби
+        // setsid -f --: процесс отвязывается от шелла и не становится зомби
         let _ = std::process::Command::new("setsid")
-            .arg("-f")
+            .args(["-f", "--"])
             .args(argv)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())

@@ -61,7 +61,7 @@ pub fn total() -> u64 {
 fn niri_src(p: &Path) -> bool {
     let Ok(rd) = std::fs::read_dir(p) else { return false };
     let names: Vec<_> = rd.flatten().map(|e| e.file_name()).collect();
-    names.iter().all(|n| n == "yami-niri" || n == "yami-smithay")
+    !names.is_empty() && names.iter().all(|n| n == "yami-niri" || n == "yami-smithay")
 }
 
 /// дерево yami-niri с работой над патчами: правки или коммиты не из серии (их делает не yami@localhost)

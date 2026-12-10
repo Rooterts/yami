@@ -107,7 +107,7 @@ pub fn spawn(tx: Sender<Msg>) {
     std::thread::Builder::new()
         .name("media".into())
         .spawn(move || loop {
-            let fmt = "{{playerInstance}}\t{{playerName}}\t{{status}}\t{{artist}}\t{{title}}\t{{mpris:artUrl}}\t{{mpris:length}}\t{{position}}";
+            let fmt = "{{playerInstance}}\x1f{{playerName}}\x1f{{status}}\x1f{{artist}}\x1f{{title}}\x1f{{mpris:artUrl}}\x1f{{mpris:length}}\x1f{{position}}";
             // -a: строки всех плееров, не только «главного» по мнению playerctl; пустая — плееров не осталось
             let Ok(mut c) = crate::proc::owned(Command::new("playerctl").args(["-a", "-F", "metadata", "--format", fmt]).stdout(Stdio::piped()).stderr(Stdio::null())).spawn() else {
                 std::thread::sleep(std::time::Duration::from_secs(30));
@@ -120,7 +120,15 @@ pub fn spawn(tx: Sender<Msg>) {
             };
             for l in BufReader::new(out).lines() {
                 let Ok(l) = l else { break };
-                let f: Vec<&str> = l.split('\t').collect();
+                if l.is_empty() {
+                    let _ = tx.send(Msg::Media(MediaState::default()));
+                    continue;
+                }
+                let f: Vec<&str> = l.split('\x1f').collect();
+                // обломки многострочного заголовка трека не должны инъектить фантомный плеер
+                if f.len() < 8 {
+                    continue;
+                }
                 let g = |i: usize| f.get(i).copied().unwrap_or("").to_string();
                 let m = MediaState {
                     inst: g(0),
@@ -143,32 +151,137 @@ pub fn spawn(tx: Sender<Msg>) {
         .ok();
 }
 
-/// обложка: файл или ссылка → 64×64 клетками по 2 px
+/// публичный IP: отсекаем loopback, LAN, link-local (IMDS 169.254.169.254), CGNAT, multicast
+fn is_public_ip(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v) => {
+            let o = v.octets();
+            !(v.is_loopback()
+                || v.is_private()
+                || v.is_link_local()
+                || v.is_broadcast()
+                || v.is_documentation()
+                || v.is_multicast()
+                || v.is_unspecified()
+                || (o[0] == 100 && (o[1] & 0xc0) == 64) // CGNAT 100.64.0.0/10
+                || (o[0] == 198 && (o[1] == 18 || o[1] == 19)) // benchmark
+                || o[0] == 0
+                || o[0] >= 240)
+        }
+        std::net::IpAddr::V6(v) => {
+            if let Some(v4) = v.to_ipv4_mapped() {
+                return is_public_ip(std::net::IpAddr::V4(v4));
+            }
+            let s = v.segments();
+            !(v.is_loopback()
+                || v.is_unspecified()
+                || v.is_multicast()
+                || (s[0] & 0xfe00) == 0xfc00 // ULA fc00::/7
+                || (s[0] & 0xffc0) == 0xfe80 // link-local fe80::/10
+                || (s[0] == 0x2001 && s[1] == 0x0db8)) // documentation
+        }
+    }
+}
+
+/// разбор https:// URL и резолвинг публичного IP (защита от SSRF и DNS rebinding через --resolve)
+fn resolve_public_https(url: &str) -> Option<(String, u16, std::net::IpAddr)> {
+    use std::net::ToSocketAddrs;
+    let rest = url.strip_prefix("https://")?;
+    let authority = rest.split(['/', '?', '#']).next()?;
+    if authority.is_empty() || authority.contains('@') || authority.chars().any(char::is_control) {
+        return None;
+    }
+    let (host, port) = if let Some(h) = authority.strip_prefix('[') {
+        let (addr, tail) = h.split_once(']')?;
+        let port = if tail.is_empty() {
+            443
+        } else {
+            tail.strip_prefix(':')?.parse::<u16>().ok()?
+        };
+        (addr, port)
+    } else if let Some((h, p)) = authority.rsplit_once(':') {
+        (h, p.parse::<u16>().ok()?)
+    } else {
+        (authority, 443)
+    };
+    if host.is_empty() || host.eq_ignore_ascii_case("localhost") || host.ends_with(".local") || host.ends_with(".internal") {
+        return None;
+    }
+    let addrs: Vec<std::net::IpAddr> = (host, port).to_socket_addrs().ok()?.map(|a| a.ip()).collect();
+    if addrs.is_empty() || !addrs.iter().all(|&ip| is_public_ip(ip)) {
+        return None;
+    }
+    Some((host.to_string(), port, addrs[0]))
+}
+
+type ArtQueue = std::sync::Arc<(std::sync::Mutex<std::collections::VecDeque<(String, bool, Sender<Msg>)>>, std::sync::Condvar)>;
+
+fn art_queue() -> &'static ArtQueue {
+    static Q: std::sync::OnceLock<ArtQueue> = std::sync::OnceLock::new();
+    Q.get_or_init(|| {
+        let q: ArtQueue = std::sync::Arc::new((std::sync::Mutex::new(std::collections::VecDeque::new()), std::sync::Condvar::new()));
+        let w = q.clone();
+        let _ = std::thread::Builder::new().name("media-art".into()).spawn(move || loop {
+            let (url, net, tx) = {
+                let (mu, cv) = &*w;
+                let mut g = mu.lock().unwrap_or_else(|e| e.into_inner());
+                loop {
+                    if let Some(job) = g.pop_front() {
+                        break job;
+                    }
+                    g = cv.wait(g).unwrap_or_else(|e| e.into_inner());
+                }
+            };
+            let data = if let Some(p) = url.strip_prefix("file://") {
+                // путь даёт плеер: только обычный файл и не больше потолка (не /dev/zero)
+                crate::icons::uri_path(&url).or_else(|| Some(p.into())).and_then(|p| yami_px::paths::read_capped(&p, crate::icons::MAX_FILE))
+            } else if net && url.starts_with("https://") {
+                // только https на публичный IP с --resolve и без редиректов (защита от SSRF/rebinding)
+                resolve_public_https(&url).and_then(|(host, port, ip)| {
+                    let ip_s = match ip {
+                        std::net::IpAddr::V6(v) => format!("[{v}]"),
+                        std::net::IpAddr::V4(v) => v.to_string(),
+                    };
+                    let resolve = format!("{host}:{port}:{ip_s}");
+                    let max = crate::icons::MAX_FILE.to_string();
+                    let mut cmd = Command::new("curl");
+                    cmd.args(["-q", "-sf", "--max-time", "8", "--max-redirs", "0", "--proto", "=https", "--resolve", &resolve, "--max-filesize", &max, "--", &url])
+                        .stdin(Stdio::null())
+                        .stderr(Stdio::null());
+                    crate::proc::owned(&mut cmd)
+                        .output()
+                        .ok()
+                        .filter(|o| o.status.success())
+                        .map(|o| o.stdout)
+                        .filter(|d| !d.is_empty() && d.len() as u64 <= crate::icons::MAX_FILE)
+                })
+            } else {
+                None
+            };
+            let img = data.and_then(|d| crate::icons::decode(&d, crate::icons::MAX_DECODE)).map(|i| {
+                let small = image::imageops::resize(&i.to_rgba8(), 32, 32, image::imageops::FilterType::Triangle);
+                let big = image::imageops::resize(&small, 64, 64, image::imageops::FilterType::Nearest);
+                crate::icons::from_rgba(&big)
+            });
+            let _ = tx.send(Msg::Art(url, img));
+        });
+        q
+    })
+}
+
+/// обложка: файл или https-ссылка → 64×64 клетками по 2 px (через одну рабочую нить)
 /// net: обложки по сети разрешены (агенты → «обложки из сети»)
 pub fn fetch_art(url: String, net: bool, tx: Sender<Msg>) {
-    std::thread::spawn(move || {
-        let data = if let Some(p) = url.strip_prefix("file://") {
-            // путь даёт плеер: только обычный файл и не больше потолка (не /dev/zero)
-            crate::icons::uri_path(&url).or_else(|| Some(p.into())).and_then(|p| yami_px::paths::read_capped(&p, crate::icons::MAX_FILE))
-        } else if net && (url.starts_with("https://") || url.starts_with("http://")) {
-            // только http(s) и при переадресации, размер с потолком, без чужих конфигов curl (-q)
-            let max = crate::icons::MAX_FILE.to_string();
-            Command::new("curl")
-                .args(["-q", "-sfL", "--max-time", "8", "--max-redirs", "3", "--proto", "=http,https", "--proto-redir", "=https", "--max-filesize", &max, "--", &url])
-                .output()
-                .ok()
-                .map(|o| o.stdout)
-                .filter(|d| !d.is_empty() && d.len() as u64 <= crate::icons::MAX_FILE)
-        } else {
-            None
-        };
-        let img = data.and_then(|d| crate::icons::decode(&d, crate::icons::MAX_DECODE)).map(|i| {
-            let small = image::imageops::resize(&i.to_rgba8(), 32, 32, image::imageops::FilterType::Triangle);
-            let big = image::imageops::resize(&small, 64, 64, image::imageops::FilterType::Nearest);
-            crate::icons::from_rgba(&big)
-        });
-        let _ = tx.send(Msg::Art(url, img));
-    });
+    let (mu, cv) = &**art_queue();
+    let mut g = mu.lock().unwrap_or_else(|e| e.into_inner());
+    if g.iter().any(|(u, _, _)| u == &url) {
+        return;
+    }
+    while g.len() >= 16 {
+        g.pop_front();
+    }
+    g.push_back((url, net, tx));
+    cv.notify_one();
 }
 
 /// новая строка плеера: «заиграл» — переход в Playing (не каждая смена трека); пауза метку не

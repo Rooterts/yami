@@ -363,7 +363,8 @@ pub fn key_of(set: &crate::config::Settings, b: &Bind) -> String {
 /// XF86AudioRaiseVolume). Из файла настроек или чужого импорта может прийти что угодно — с
 /// кавычками и скобками строка дописала бы в binds свои команды
 pub fn key_ok(k: &str) -> bool {
-    !k.is_empty() && k.len() <= 64 && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '+' || c == '_') && !k.starts_with('+') && !k.ends_with('+')
+    let tail_ok = if let Some(p) = k.strip_suffix("++") { !p.is_empty() && !p.ends_with('+') } else { !k.ends_with('+') };
+    !k.is_empty() && k.len() <= 64 && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '+' || c == '_') && !k.starts_with('+') && tail_ok
 }
 
 /// строка KDL: кавычки и обратная косая экранируются, переводы строк — \n (в строке KDL 2 их

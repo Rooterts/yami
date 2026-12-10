@@ -143,6 +143,9 @@ impl App {
         if self.st.modal == Some(Modal::Launcher) {
             self.st.launcher.thumbs_free();
         }
+        if self.st.modal == Some(Modal::Reply) {
+            self.st.reply.field.wipe();
+        }
         // код настроек и выбора обоев велик, а нужен изредка: через полминуты — из памяти. После
         // лаунчера и прочих частых окон — нет: выгрузка задевает и горячий код (бар, тик), а он
         // тут же читается с диска обратно
@@ -228,6 +231,8 @@ impl App {
         if self.st.popup.take().is_some() {
             self.dirty(&SKind::Bar);
             self.st.field_focus = None;
+            self.st.wifi_target.clear();
+            self.st.wifi_pass.wipe();
             self.close_kind(&SKind::Popup);
             if self.st.menu.is_none() {
                 self.close_kind(&SKind::Catcher);
@@ -238,7 +243,13 @@ impl App {
 
     /// прозрачный ловец кликов мимо всплывашки (бар остаётся живым)
     pub fn mk_catcher(&mut self, out: &str) {
-        if self.find(&SKind::Catcher).is_empty() {
+        // при переключении на другой монитор старый Catcher уходит, чтобы клики ловились на нужном экране
+        for cid in self.find(&SKind::Catcher) {
+            if self.surfs.get(&cid).is_some_and(|s| s.output != out) {
+                self.destroy(cid);
+            }
+        }
+        if self.find_on(&SKind::Catcher, out).is_none() {
             let id = self.mk(SKind::Catcher, out, Layer::Top, "yami-catch", Anchor::all(), (0, 0), (0, 0, 0, 0), -1, KeyboardInteractivity::None);
             // ловит всё, кроме самого бара: бар живой, а поля вокруг плавающего — нет
             let (w, h) = self.output_size(out);
@@ -261,8 +272,10 @@ impl App {
         let (ow, oh) = self.output_size(&out);
         // бар не закрываем, у какого бы края он ни был: меню из него встаёт рядом
         let (bt, br, bb, bl) = self.bar_reserve(&out);
-        let x = m.x.clamp(4 + bl, (ow - w - 8 - br).max(4 + bl));
-        let y = m.y.clamp(4.max(bt - 4), (oh - h - 8 - bb).max(4));
+        let x_min = 4 + bl;
+        let x = m.x.clamp(x_min, (ow - w - 8 - br).max(x_min));
+        let y_min = 4.max(bt - 4);
+        let y = m.y.clamp(y_min, (oh - h - 8 - bb).max(y_min));
         self.st.menu = Some(m);
         self.mk_catcher(&out);
         self.mk(SKind::Menu, &out, Layer::Overlay, "yami-menu", Anchor::TOP | Anchor::LEFT, (w, h + 4), (y, 0, 0, x), -1, KeyboardInteractivity::OnDemand);

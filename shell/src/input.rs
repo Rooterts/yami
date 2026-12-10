@@ -84,7 +84,7 @@ impl App {
                 }
             }
             PointerEventKind::Leave { .. } => {
-                if self.surf_kind(sid) == Some(SKind::Dock) {
+                if matches!(self.surf_kind(sid), Some(SKind::Dock | SKind::DockEdge)) {
                     self.dock_hover(false);
                 }
                 if self.ptr.map(|p| p.0) == Some(sid) {
@@ -99,7 +99,7 @@ impl App {
             PointerEventKind::Motion { .. } => {
                 let before = self.ptr.and_then(|p| if p.0 == sid { self.zone_at(sid, p.1, p.2) } else { None });
                 self.ptr = Some((sid, x, y));
-                if self.press.is_some() {
+                if self.press.as_ref().is_some_and(|p| p.button == 0x110) {
                     self.on_drag(x, y);
                     return;
                 }
@@ -123,8 +123,6 @@ impl App {
                     self.press = Some(Press { sid, act: z.act.clone(), button, x, y, zone: z.r, ax: x + sx as f64, ay: y + sy as f64, moved: false, start, origin: (sx, sy) });
                     if z.act.is_drag() && button == 0x110 {
                         self.on_drag(x, y);
-                    }
-                    if z.act.is_drag() {
                         self.set_cursor(if matches!(z.act, Act::TSize(_)) { Cur::Resize } else { Cur::Grab });
                     }
                 } else {
@@ -421,8 +419,9 @@ impl App {
                         Some('U') => f.wipe(),
                         Some('A') => f.select_all(),
                         Some('V') => {
-                            if let Some(t) = yami_px::ui::paste() {
+                            if let Some(mut t) = yami_px::ui::paste() {
                                 f.insert(&t);
+                                yami_px::ui::wipe(&mut t);
                             }
                         }
                         _ => return false,

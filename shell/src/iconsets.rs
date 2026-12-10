@@ -216,21 +216,30 @@ pub fn install(src: &Path) -> Result<Vec<String>, String> {
 }
 
 /// архив в папку to. bsdtar и GNU tar не пишут за её пределы (`..` и абсолютные пути режутся),
-/// unzip — тоже; после распаковки проверяем лимиты (защита от zip-bomb) и убираем внешние ссылки
+/// unzip — тоже; перед и после распаковки проверяем лимиты (защита от zip-bomb), права и убираем
+/// внешние ссылки и спецфайлы
 fn unpack(src: &Path, to: &Path) -> Result<(), String> {
     let abs = std::fs::canonicalize(src).unwrap_or_else(|_| src.to_path_buf());
     let low = abs.to_string_lossy().to_lowercase();
     let mut c = if crate::proc::have("bsdtar") {
         let mut c = std::process::Command::new("bsdtar");
-        c.arg("-xf").arg(&abs).arg("-C").arg(to);
+        c.arg("--no-same-owner").arg("--no-same-permissions").arg("-xf").arg(&abs).arg("-C").arg(to);
         c
     } else if low.ends_with(".zip") {
+        // заранее проверяем список записей zip: если есть симлинки, не даём unzip следовать по ним
+        let list = std::process::Command::new("unzip").arg("-Z").arg("-l").arg("--").arg(&abs).stdin(std::process::Stdio::null()).output();
+        if let Ok(o) = list {
+            let txt = String::from_utf8_lossy(&o.stdout);
+            if txt.lines().any(|l| l.starts_with('l')) {
+                return Err(crate::tf!("в zip-архиве есть симлинки (нужен bsdtar)", "zip archive contains symlinks (install bsdtar)", "o arquivo zip contém links simbólicos (instale bsdtar)"));
+            }
+        }
         let mut c = std::process::Command::new("unzip");
-        c.arg("-qq").arg("-o").arg("-d").arg(to).arg("--").arg(&abs);
+        c.arg("-qq").arg("-n").arg("-d").arg(to).arg("--").arg(&abs);
         c
     } else {
         let mut c = std::process::Command::new("tar");
-        c.arg("--force-local").arg("-xf").arg(&abs).arg("-C").arg(to).arg("--no-same-owner");
+        c.arg("--force-local").arg("-xf").arg(&abs).arg("-C").arg(to).arg("--no-same-owner").arg("--no-same-permissions");
         c
     };
     let out = c.stdin(std::process::Stdio::null()).output().map_err(|e| e.to_string())?;
@@ -240,34 +249,44 @@ fn unpack(src: &Path, to: &Path) -> Result<(), String> {
     sanitize_extracted(to)
 }
 
-/// проверка распакованного архива: потолок файлов/размера и удаление симлинков наружу
+/// проверка распакованного архива: потолок файлов/размера, chmod 0700 (чтобы папки 0000 не
+/// обходили обход), fail-closed на ошибках read_dir, удаление спецфайлов и внешних симлинков
 fn sanitize_extracted(root: &Path) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
     const MAX_FILES: usize = 30_000;
     const MAX_BYTES: u64 = 512 << 20;
-    let canon_root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let canon_root = std::fs::canonicalize(root).map_err(|e| e.to_string())?;
     let mut stack = vec![canon_root.clone()];
     let (mut files, mut bytes) = (0usize, 0u64);
     while let Some(d) = stack.pop() {
-        let Ok(rd) = std::fs::read_dir(&d) else { continue };
-        for e in rd.flatten() {
+        let _ = std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o700));
+        let rd = std::fs::read_dir(&d).map_err(|e| e.to_string())?;
+        for e in rd {
+            let e = e.map_err(|err| err.to_string())?;
             files += 1;
             if files > MAX_FILES {
                 return Err(crate::tf!("в архиве слишком много файлов", "the archive has too many files", "o arquivo tem arquivos demais"));
             }
             let p = e.path();
-            let Ok(m) = std::fs::symlink_metadata(&p) else { continue };
-            if m.file_type().is_symlink() {
+            let m = std::fs::symlink_metadata(&p).map_err(|err| err.to_string())?;
+            let ft = m.file_type();
+            if ft.is_symlink() {
                 let safe = std::fs::canonicalize(&p).is_ok_and(|t| t.starts_with(&canon_root));
                 if !safe {
-                    let _ = std::fs::remove_file(&p);
+                    std::fs::remove_file(&p).map_err(|err| err.to_string())?;
                 }
-            } else if m.is_dir() {
+            } else if ft.is_dir() {
+                let _ = std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o700));
                 stack.push(p);
-            } else {
+            } else if ft.is_file() {
+                let _ = std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o644));
                 bytes = bytes.saturating_add(m.len());
                 if bytes > MAX_BYTES {
                     return Err(crate::tf!("распакованный архив больше 512 МБ", "the unpacked archive is over 512 MB", "o arquivo descompactado passa de 512 MB"));
                 }
+            } else {
+                // FIFO, сокеты и устройства из архива — долой
+                std::fs::remove_file(&p).map_err(|err| err.to_string())?;
             }
         }
     }

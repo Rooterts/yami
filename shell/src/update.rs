@@ -703,7 +703,8 @@ pub(crate) fn spawn_detached(what: &[&str]) {
     if let Some(p) = log.parent() {
         let _ = std::fs::create_dir_all(p);
     }
-    let Ok(f) = std::fs::File::create(&log) else { return };
+    // открываем в режиме append: усечение произойдёт в дочернем процессе только после взятия update.lock
+    let Ok(f) = std::fs::OpenOptions::new().create(true).append(true).open(&log) else { return };
     let Ok(f2) = f.try_clone() else { return };
     let _ = Command::new("setsid").arg("-f").arg(yami_px::paths::self_exe()).arg("update").args(what).arg("--notify").stdin(Stdio::null()).stdout(f).stderr(f2).status();
 }

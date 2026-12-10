@@ -732,23 +732,34 @@ impl Default for Settings {
 }
 
 impl Settings {
+    /// прочитать настройки с диска; None — файл отсутствует, не читается или в нём сломан JSON
+    /// (для перечитывания на лету: синтаксическая ошибка в редакторе не сбрасывает настройки на дефолты)
+    pub fn try_load() -> Option<Settings> {
+        let p = settings_path();
+        let t = std::fs::read_to_string(&p).ok()?;
+        serde_json::from_str::<serde_json::Value>(&t).ok().filter(|v| v.is_object())?;
+        Some(Self::from_text(&t))
+    }
+
+    fn from_text(t: &str) -> Settings {
+        let mut s = Settings::lenient(t);
+        s.migrate(t);
+        s.migrate_theme_apps(t);
+        s.migrate_seps();
+        // Bibata больше не ставится: свой пиксельный курсор
+        if s.cursor == "bibata" {
+            s.cursor = "yami".into();
+        }
+        // виджета агента больше нет
+        s.widgets.retain(|w| w.kind != "agent");
+        s.sanitize();
+        s
+    }
+
     pub fn load() -> Settings {
         let p = settings_path();
         match std::fs::read_to_string(&p) {
-            Ok(t) => {
-                let mut s = Settings::lenient(&t);
-                s.migrate(&t);
-                s.migrate_theme_apps(&t);
-                s.migrate_seps();
-                // Bibata больше не ставится: свой пиксельный курсор
-                if s.cursor == "bibata" {
-                    s.cursor = "yami".into();
-                }
-                // виджета агента больше нет
-                s.widgets.retain(|w| w.kind != "agent");
-                s.sanitize();
-                s
-            }
+            Ok(t) => Self::from_text(&t),
             Err(_) => Settings::default(),
         }
     }
@@ -796,7 +807,10 @@ impl Settings {
         if self.weather_units != "f" {
             self.weather_units = "c".into();
         }
-        // виджет-скрипт: только имя файла в папке модулей (как модули бара `x:`)
+        // виджет-скрипт: только имя файла в папке модулей (как модули бара `x:`); дедуплицируем id
+        let mut wids = std::collections::HashSet::new();
+        self.widgets.retain(|w| w.id > 0 && wids.insert(w.id));
+        self.widgets.truncate(32);
         for w in self.widgets.iter_mut().filter(|w| w.kind == "script") {
             if !crate::plugins::name_ok(&w.source) {
                 w.source.clear();
@@ -805,8 +819,27 @@ impl Settings {
         self.bar_outputs.dedup();
         self.bar_outputs.truncate(16);
         self.cursor_size = self.cursor_size.clamp(16, 96);
+        self.dock_size = self.dock_size.clamp(24, 96);
+        self.lock_after = self.lock_after.min(1440);
+        self.screen_off_after = self.screen_off_after.min(1440);
+        self.notif_timeout = self.notif_timeout.clamp(2, 600);
+        self.notif_max = self.notif_max.clamp(1, 20);
+        self.notif_history = self.notif_history.clamp(10, 500);
+        self.backup_keep = self.backup_keep.clamp(1, 100);
+        self.update_every = self.update_every.clamp(1, 168);
+        self.curtain_cell = self.curtain_cell.clamp(4, 128);
+        self.wall_pixel = self.wall_pixel.clamp(1, 64);
+        let fin = |v: f32, d: f32, lo: f32, hi: f32| if v.is_finite() { v.clamp(lo, hi) } else { d };
         // как у ползунка: ниже 0.15 панели почти невидимы, а тень и размытие под ними — «битые рамки» (#8)
-        self.glass = self.glass.clamp(0.15, 1.0);
+        self.glass = fin(self.glass, 0.78, 0.15, 1.0);
+        self.tint = fin(self.tint, 1.0, 0.0, 1.5);
+        self.lift = fin(self.lift, 0.0, 0.0, 1.0);
+        self.inner = fin(self.inner, 0.0, 0.0, 1.0);
+        self.dim = fin(self.dim, 0.55, 0.0, 1.0);
+        self.anim_speed = fin(self.anim_speed, 1.0, 0.25, 3.0);
+        self.float_w = fin(self.float_w, 0.65, 0.2, 0.98);
+        self.float_h = fin(self.float_h, 0.75, 0.2, 0.98);
+        self.wall_dim = fin(self.wall_dim, 0.0, 0.0, 0.9);
         self.font_pt = self.font_pt.clamp(0, 48);
         self.binds.retain(|_, k| k.is_empty() || crate::keys::key_ok(k));
         self.custom_binds.retain(|c| c.key.is_empty() || crate::keys::key_ok(&c.key));

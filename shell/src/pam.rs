@@ -28,6 +28,7 @@ extern "C" {
     fn pam_start(service: *const c_char, user: *const c_char, conv: *const PamConv, pamh: *mut *mut c_void) -> c_int;
     fn pam_start_confdir(service: *const c_char, user: *const c_char, conv: *const PamConv, confdir: *const c_char, pamh: *mut *mut c_void) -> c_int;
     fn pam_authenticate(pamh: *mut c_void, flags: c_int) -> c_int;
+    fn pam_acct_mgmt(pamh: *mut c_void, flags: c_int) -> c_int;
     fn pam_end(pamh: *mut c_void, status: c_int) -> c_int;
 }
 
@@ -91,12 +92,14 @@ pub fn check(password: &str) -> bool {
     let dir = crate::config::state_dir().join("pam");
     let Some(uname) = yami_px::paths::passwd_name(unsafe { libc::getuid() }) else { return false };
     let Ok(user) = CString::new(uname) else { return false };
-    let sys = if local_user(user.to_bytes()) { None } else { system_service() };
+    let mut sys = if local_user(user.to_bytes()) { None } else { system_service() };
     if sys.is_none() {
-        let _ = std::fs::create_dir_all(&dir);
         let f = dir.join("yami-lock");
-        if std::fs::read_to_string(&f).map(|t| t != SERVICE).unwrap_or(true) {
-            let _ = std::fs::write(&f, SERVICE);
+        let ready = std::fs::create_dir_all(&dir).is_ok()
+            && (std::fs::read_to_string(&f).is_ok_and(|t| t == SERVICE) || std::fs::write(&f, SERVICE).is_ok());
+        // заполненный или read-only $HOME не должен запирать пользователя намертво: откатываемся на системный PAM
+        if !ready {
+            sys = system_service();
         }
     }
     let (Ok(svc), Ok(pass), Ok(cdir)) = (CString::new(sys.unwrap_or("yami-lock")), CString::new(password), CString::new(dir.to_string_lossy().as_bytes())) else { return false };
@@ -105,7 +108,10 @@ pub fn check(password: &str) -> bool {
     unsafe {
         let started = if sys.is_some() { pam_start(svc.as_ptr(), user.as_ptr(), &c, &mut h) } else { pam_start_confdir(svc.as_ptr(), user.as_ptr(), &c, cdir.as_ptr(), &mut h) };
         let ok = started == PAM_SUCCESS && {
-            let r = pam_authenticate(h, 0);
+            let mut r = pam_authenticate(h, 0);
+            if r == PAM_SUCCESS && sys.is_some() {
+                r = pam_acct_mgmt(h, 0);
+            }
             pam_end(h, r);
             r == PAM_SUCCESS
         };

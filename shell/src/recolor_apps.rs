@@ -159,7 +159,7 @@ pub fn kde(cx: &Cx, p: &P) -> Res {
     }
     out.extend(["[Colors:Header][Inactive]".to_string(), format!("BackgroundNormal={}", c(p.g("bg"))), format!("BackgroundAlternate={}", c(p.g("panel"))), format!("ForegroundNormal={}", c(p.g("textDim"))), String::new(), "[WM]".to_string(), format!("activeBackground={}", c(p.g("panel"))), format!("activeForeground={}", c(p.g("text"))), format!("activeBlend={}", c(p.g("accent"))), format!("inactiveBackground={}", c(p.g("bg"))), format!("inactiveForeground={}", c(p.g("textFaint"))), format!("inactiveBlend={}", c(p.g("border"))), String::new()]);
     let scheme = out.join("\n");
-    write(&cx.home.join(".local/share/color-schemes/Yami.colors"), &scheme)?;
+    write(&cx.data.join("color-schemes/Yami.colors"), &scheme)?;
     let target = cx.cfg.join("kdeglobals");
     let mut cfg = if target.exists() { ini_parse(&std::fs::read_to_string(&target)?) } else { vec![] };
     for (sec, kv) in ini_parse(&scheme) {
@@ -350,7 +350,7 @@ fn has_file(d: &Path, prefix: &str) -> bool {
 /// файлы), иначе Terminess из комплекта
 fn mono_font(cx: &Cx) -> String {
     let listed = std::process::Command::new("fc-list").args(["-q", "Monocraft"]).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success());
-    let dirs = [cx.home.join(".local/share/fonts"), cx.home.join(".fonts"), PathBuf::from("/usr/share/fonts"), PathBuf::from("/usr/local/share/fonts")];
+    let dirs = [cx.data.join("fonts"), cx.home.join(".fonts"), PathBuf::from("/usr/share/fonts"), PathBuf::from("/usr/local/share/fonts")];
     if listed || dirs.iter().any(|d| has_file(d, "Monocraft")) { "Monocraft".into() } else { "Terminess Nerd Font Mono".into() }
 }
 
@@ -699,7 +699,7 @@ pub fn btop(cx: &Cx, p: &P) -> Res {
 pub fn firefox_profiles(cx: &Cx) -> Vec<PathBuf> {
     let mut roots = vec![cx.home.join(".mozilla/firefox"), cx.home.join(".librewolf"), cx.cfg.join("librewolf/librewolf"), cx.home.join(".floorp"), cx.home.join(".zen"), cx.cfg.join("mozilla/firefox")];
     // Tor Browser (torbrowser-launcher): профиль внутри скачанного браузера
-    if let Ok(rd) = std::fs::read_dir(cx.home.join(".local/share/torbrowser/tbb")) {
+    if let Ok(rd) = std::fs::read_dir(cx.data.join("torbrowser/tbb")) {
         let mut tor: Vec<PathBuf> = rd.flatten().map(|e| e.path().join("tor-browser/Browser/TorBrowser/Data/Browser")).filter(|p| p.exists()).collect();
         tor.sort();
         roots.extend(tor);
@@ -940,7 +940,7 @@ pub fn mangohud(cx: &Cx, p: &P) -> Res {
         return Ok(());
     }
     let h = |k: &str| p.g(k).trim_start_matches('#').to_string();
-    let font = [cx.home.join(".local/share/fonts/yami/Tiny5.ttf"), cx.home.join(".local/share/fonts/Tiny5.ttf")].into_iter().find(|f| f.exists());
+    let font = [cx.data.join("fonts/yami/Tiny5.ttf"), cx.data.join("fonts/Tiny5.ttf")].into_iter().find(|f| f.exists());
     let mut lines: Vec<String> = vec![format!("{} (shell palette; delete this line to keep your own edits)", MANGO_MARKS[0]), "legacy_layout=false".into(), "horizontal".into(), "hud_compact".into(), "round_corners=0".into(), "background_alpha=0.7".into(), format!("background_color={}", h("bg")), format!("text_color={}", h("text")), format!("gpu_color={}", h("accent")), format!("cpu_color={}", h("bright")), format!("vram_color={}", h("deep")), format!("ram_color={}", h("deep")), format!("frametime_color={}", h("accent")), "fps_color_change".into(), format!("fps_color={},{},{}", h("warn"), h("bright"), h("ok")), "fps_value=30,60".into(), "fps".into(), "frametime".into(), "gpu_stats".into(), "cpu_stats".into(), "vram".into(), "ram".into(), "frame_timing".into(), "position=top-left".into(), "toggle_hud=Shift_R+F12".into(), "font_size=16".into()];
     if let Some(f) = font {
         lines.push(format!("font_file={}", f.display()));
@@ -977,6 +977,324 @@ pub fn icons(cx: &Cx, _p: &P) -> Res {
     Ok(())
 }
 
+// ── откат перекраски (`yami-shell recolor --revert`) и снимок gsettings ───────
+
+const GS_KEYS: [&str; 9] = ["gtk-theme", "color-scheme", "font-name", "document-font-name", "monospace-font-name", "icon-theme", "cursor-theme", "cursor-size", "accent-color"];
+
+fn write_keep_link(path: &Path, text: &str) -> Res {
+    if std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
+        std::fs::write(path, text)
+    } else {
+        write(path, text)
+    }
+}
+
+/// сохранить текущие gsettings до первого перекрашивания (один раз, если снимка ещё нет)
+pub fn save_gsettings(cx: &Cx) -> Res {
+    let dst = cx.state.join("gsettings.orig");
+    if dst.exists() || !which("gsettings") {
+        return Ok(());
+    }
+    let mut lines = Vec::new();
+    for k in GS_KEYS {
+        if let Some(v) = output_of(&["gsettings", "get", "org.gnome.desktop.interface", k]) {
+            let v = v.trim();
+            if !v.is_empty() {
+                lines.push(format!("{k}={v}"));
+            }
+        }
+    }
+    if !lines.is_empty() {
+        write(&dst, &(lines.join("\n") + "\n"))?;
+    }
+    Ok(())
+}
+
+fn revert_gsettings(cx: &Cx) {
+    if !which("gsettings") {
+        return;
+    }
+    let orig = cx.state.join("gsettings.orig");
+    if let Ok(text) = std::fs::read_to_string(&orig) {
+        for l in text.lines() {
+            if let Some((k, v)) = l.split_once('=') {
+                if GS_KEYS.contains(&k) && !v.is_empty() {
+                    let clean = v.trim().trim_matches('\'');
+                    gs_set(k, clean);
+                }
+            }
+        }
+        let _ = std::fs::remove_file(&orig);
+        return;
+    }
+    // снимка нет (старая установка): сбрасываем только ключи, в которых сейчас стоят значения yami
+    let get = |k: &str| output_of(&["gsettings", "get", "org.gnome.desktop.interface", k]).map(|s| s.trim().trim_matches('\'').to_string()).unwrap_or_default();
+    let reset = |k: &str| quiet(&["gsettings", "reset", "org.gnome.desktop.interface", k]);
+    let gt = get("gtk-theme");
+    let was_our_gtk = gt == "adw-gtk3" || gt == "adw-gtk3-dark";
+    if was_our_gtk {
+        reset("gtk-theme");
+        reset("color-scheme");
+        reset("accent-color");
+    }
+    if get("font-name").starts_with("Tiny5") {
+        reset("font-name");
+    }
+    if get("document-font-name").starts_with("Tiny5") {
+        reset("document-font-name");
+    }
+    let mono = get("monospace-font-name");
+    if mono.starts_with("Monocraft") || mono.starts_with("Terminess Nerd Font Mono") {
+        reset("monospace-font-name");
+    }
+    let cur = get("cursor-theme");
+    if cur.starts_with("yami-") {
+        reset("cursor-theme");
+        reset("cursor-size");
+    }
+}
+
+fn revert_cava(text: &str) -> String {
+    let yami_keys = ["gradient", "gradient_count", "gradient_color_1", "gradient_color_2", "gradient_color_3", "gradient_color_4"];
+    let has_mark = text.contains("; yami: off, the palette gradient of this section wins");
+    let mut out: Vec<String> = vec![];
+    let mut in_color = false;
+    for line in lines_of(text) {
+        if let Some(h) = head_word(line) {
+            in_color = h == "color";
+            out.push(line.to_string());
+            continue;
+        }
+        if in_color {
+            if let Some(rest) = line.strip_prefix("; ").and_then(|r| r.strip_suffix("  ; yami: off, the palette gradient of this section wins")) {
+                out.push(rest.to_string());
+                continue;
+            }
+            if has_mark && key_word(line).is_some_and(|k| yami_keys.contains(&k)) {
+                continue;
+            }
+        }
+        out.push(line.to_string());
+    }
+    out.join("\n") + "\n"
+}
+
+fn revert_starship(text: &str) -> String {
+    let mut out: Vec<String> = vec![];
+    let mut skip = false;
+    let mut seen_table = false;
+    for line in lines_of(text) {
+        if line.starts_with("# YAMI: пишет ") || line.starts_with("# YAMI: written by ") { // i18n-ok
+            continue;
+        }
+        if let Some(h) = table_name(line) {
+            seen_table = true;
+            skip = h.trim() == "palettes.yami";
+            if skip {
+                continue;
+            }
+        }
+        if skip {
+            continue;
+        }
+        if !seen_table && palette_value(line) == Some("yami") {
+            continue;
+        }
+        out.push(line.to_string());
+    }
+    while out.last().is_some_and(|l| l.trim().is_empty()) {
+        out.pop();
+    }
+    if out.is_empty() { String::new() } else { out.join("\n") + "\n" }
+}
+
+fn revert_firefox_user_js(text: &str) -> String {
+    let lines: Vec<&str> = lines_of(text);
+    let mut out: Vec<&str> = vec![];
+    let mut i = 0;
+    while i < lines.len() {
+        let l = lines[i];
+        if (l.starts_with("// yami: file dialogs through the portal (yami-files)") && lines.get(i + 1).is_some_and(|n| n.contains("widget.use-xdg-desktop-portal.file-picker")))
+            || (l.starts_with("// yami: lets the browser read chrome/userChrome.css") && lines.get(i + 1).is_some_and(|n| n.contains("toolkit.legacyUserProfileCustomizations.stylesheets")))
+        {
+            i += 2;
+            continue;
+        }
+        out.push(l);
+        i += 1;
+    }
+    let body = out.join("\n");
+    if body.trim().is_empty() { String::new() } else { body + "\n" }
+}
+
+/// симметричный откат всех правок recolor (вызывается из `yami-shell recolor --revert` и деинсталлятора)
+pub fn revert(cx: &Cx) -> Res {
+    revert_gsettings(cx);
+    // курсоры yami-* и default/index.theme (если указывает на yami-*)
+    let icons = cx.data.join("icons");
+    let def_cur = icons.join("default/index.theme");
+    if read_lossy(&def_cur).ok().is_some_and(|t| t.contains("Inherits=yami-")) {
+        let _ = std::fs::remove_file(&def_cur);
+    }
+    if let Ok(rd) = std::fs::read_dir(&icons) {
+        for e in rd.flatten() {
+            let n = e.file_name().to_string_lossy().to_string();
+            let rest = n.strip_prefix("yami-").map(|r| r.strip_suffix("-l").unwrap_or(r));
+            let is_ours = rest.is_some_and(|h| h.len() == 6 && h.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)));
+            if is_ours && std::fs::symlink_metadata(e.path()).is_ok_and(|m| m.is_dir()) {
+                let _ = std::fs::remove_dir_all(e.path());
+            }
+        }
+    }
+    // значки приложений yami
+    for name in ["yami-files.svg", "yami-view.svg", "yami-play.svg", "yami-connect.svg"] {
+        let _ = std::fs::remove_file(icons.join("hicolor/scalable/apps").join(name));
+    }
+    // KDE / Qt
+    let _ = std::fs::remove_file(cx.data.join("color-schemes/Yami.colors"));
+    let _ = std::fs::remove_file(cx.cfg.join("qt6ct/colors/yami.conf"));
+    let _ = std::fs::remove_file(cx.cfg.join("qt6ct/qss/yami.qss"));
+    let _ = std::fs::remove_dir_all(cx.cfg.join("qt6ct/qss/yami"));
+    let qt = cx.cfg.join("qt6ct/qt6ct.conf");
+    if let Ok(t) = read_lossy(&qt) {
+        if t.contains("qt6ct/colors/yami.conf") || t.contains("qt6ct/qss/yami.qss") {
+            let mut out: Vec<String> = vec![];
+            for l in lines_of(&t) {
+                if l.starts_with("color_scheme_path=") && l.contains("qt6ct/colors/yami.conf") {
+                    continue;
+                }
+                if l.starts_with("stylesheets=") && l.contains("qt6ct/qss/yami.qss") {
+                    continue;
+                }
+                if l == "custom_palette=true" {
+                    out.push("custom_palette=false".into());
+                    continue;
+                }
+                if l.starts_with("general=\"Tiny5,") || l.starts_with("fixed=\"Monocraft,") || l.starts_with("fixed=\"Terminess Nerd Font Mono,") {
+                    continue;
+                }
+                out.push(l.to_string());
+            }
+            let _ = write_keep_link(&qt, &(out.join("\n") + "\n"));
+        }
+    }
+    let kdeg = cx.cfg.join("kdeglobals");
+    if let Ok(t) = read_lossy(&kdeg) {
+        let mut secs = ini_parse(&t);
+        let was_yami = secs.iter().any(|(s, kv)| s == "[General]" && kv.iter().any(|(k, v)| k == "ColorScheme" && v == "Yami"));
+        if was_yami {
+            secs.retain(|(s, _)| !s.starts_with("[Colors:") && s != "[WM]");
+            for (s, kv) in &mut secs {
+                if s == "[General]" {
+                    kv.retain(|(k, v)| !(k == "ColorScheme" && v == "Yami"));
+                } else if s == "[KDE]" {
+                    kv.retain(|(k, v)| !(k == "widgetStyle" && v == "Fusion"));
+                }
+            }
+            secs.retain(|(_, kv)| !kv.is_empty());
+            if secs.is_empty() {
+                let _ = std::fs::remove_file(&kdeg);
+            } else {
+                let text = secs.iter().map(|(s, kv)| format!("{s}\n{}", kv.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join("\n"))).collect::<Vec<_>>().join("\n\n") + "\n";
+                let _ = write_keep_link(&kdeg, &text);
+            }
+        }
+    }
+    // GTK 3/4
+    for v in gtk_dirs() {
+        let dir = cx.cfg.join(format!("gtk-{v}"));
+        let _ = gtk_detach(&dir);
+        let ini = dir.join("settings.ini");
+        if let Ok(t) = read_lossy(&ini) {
+            let keep: Vec<&str> = lines_of(&t)
+                .into_iter()
+                .filter(|l| {
+                    !(l.starts_with("gtk-cursor-theme-name=yami-")
+                        || l.starts_with("gtk-font-name=Tiny5 ")
+                        || *l == "gtk-theme-name=adw-gtk3"
+                        || *l == "gtk-theme-name=adw-gtk3-dark")
+                })
+                .collect();
+            if keep.len() != lines_of(&t).len() {
+                let _ = write_keep_link(&ini, &(keep.join("\n") + "\n"));
+            }
+        }
+    }
+    // kitty
+    let _ = kitty_detach(cx);
+    let _ = std::fs::remove_file(cx.cfg.join("kitty/yami.conf"));
+    let _ = std::fs::remove_file(cx.cfg.join("kitty/yami-colors.conf"));
+    let _ = std::fs::remove_file(cx.cfg.join("kitty/yami-font.conf"));
+    // foot
+    let foot_ini = cx.cfg.join("foot/foot.ini");
+    if let Ok(t) = read_lossy(&foot_ini) {
+        if t.contains("yami-colors.ini") || t.contains(FOOT_MARK) {
+            let stripped = foot_strip(&t);
+            let _ = write_keep_link(&foot_ini, &stripped);
+        }
+    }
+    let _ = std::fs::remove_file(cx.cfg.join("foot/yami-colors.ini"));
+    // fastfetch
+    let _ = std::fs::remove_file(cx.cfg.join("fastfetch/yami-logo.txt"));
+    let _ = std::fs::remove_file(cx.cfg.join("fastfetch/yami.jsonc"));
+    let ff = cx.cfg.join("fastfetch/config.jsonc");
+    if read_lossy(&ff).ok().is_some_and(|t| t.trim_start().starts_with("// YAMI")) {
+        let _ = std::fs::remove_file(&ff);
+    }
+    // btop
+    let _ = std::fs::remove_file(cx.cfg.join("btop/themes/yami.theme"));
+    let btop_c = cx.cfg.join("btop/btop.conf");
+    if let Ok(t) = read_lossy(&btop_c) {
+        if t.starts_with("#? Config file for btop (YAMI:") {
+            let _ = std::fs::remove_file(&btop_c);
+        } else if t.lines().any(|l| l.trim() == "color_theme = \"yami\"") {
+            let replaced = set_lines(&t, |l| l.trim() == "color_theme = \"yami\"", "color_theme = \"Default\"");
+            let _ = write_keep_link(&btop_c, &replaced);
+        }
+    }
+    // cava
+    let cava_c = cx.cfg.join("cava/config");
+    if let Ok(t) = read_lossy(&cava_c) {
+        let rev = revert_cava(&t);
+        if rev != t {
+            let _ = write_keep_link(&cava_c, &rev);
+            signal("USR2", "cava");
+        }
+    }
+    // starship
+    let star_c = cx.cfg.join("starship.toml");
+    if let Ok(t) = read_lossy(&star_c) {
+        let rev = revert_starship(&t);
+        if rev != t {
+            let _ = write_keep_link(&star_c, &rev);
+        }
+    }
+    // MangoHud
+    let mh = cx.cfg.join("MangoHud/MangoHud.conf");
+    if read_lossy(&mh).ok().is_some_and(|t| MANGO_MARKS.iter().any(|m| t.starts_with(m))) {
+        let _ = std::fs::remove_file(&mh);
+    }
+    // Firefox / форки
+    for prof in firefox_profiles(cx) {
+        let css = prof.join("chrome/userChrome.css");
+        if read_lossy(&css).ok().is_some_and(|t| t.starts_with("/* YAMI:")) {
+            let _ = std::fs::remove_file(&css);
+        }
+        let uj = prof.join("user.js");
+        if let Ok(t) = read_lossy(&uj) {
+            let rev = revert_firefox_user_js(&t);
+            if rev != t {
+                if rev.is_empty() {
+                    let _ = std::fs::remove_file(&uj);
+                } else {
+                    let _ = write_keep_link(&uj, &rev);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1006,5 +1324,15 @@ mod tests {
         assert_eq!(once, "[general]\nbars = 0\n\n[color]\ngradient = 1\ngradient_color_1 = '#000000'\n; theme = 'tricolor'  ; yami: off, the palette gradient of this section wins\nbackground = default\n");
         assert_eq!(cava_merge(&once, &ours), once, "a second run changes nothing");
         assert!(cava_merge("[general]\n", &ours).ends_with("[color]\ngradient = 1\ngradient_color_1 = '#000000'\n"));
+        let rev = revert_cava(&once);
+        assert!(rev.contains("theme = 'tricolor'\n") && !rev.contains("gradient_color_1"));
+    }
+
+    #[test]
+    fn revert_helpers_keep_user_settings() {
+        let star = "palette = \"yami\"\nformat = \"$all\"\n\n# YAMI: пишет yami recolor по палитре шелла\n[palettes.yami]\naccent = \"#c4161c\"\n\n[character]\nsuccess_symbol = \">\"\n"; // i18n-ok
+        assert_eq!(revert_starship(star), "format = \"$all\"\n\n[character]\nsuccess_symbol = \">\"\n");
+        let uj = "user_pref(\"foo.bar\", 1);\n// yami: file dialogs through the portal (yami-files)\nuser_pref(\"widget.use-xdg-desktop-portal.file-picker\", 1);\n";
+        assert_eq!(revert_firefox_user_js(uj), "user_pref(\"foo.bar\", 1);\n");
     }
 }

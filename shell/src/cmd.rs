@@ -114,6 +114,7 @@ fn help(y: &Sty, me: &str) {
     y.row("login status | log", &crate::tf!("экран входа: стоит ли, как прошёл последний запуск, его журнал", "the login screen: installed or not, how its last start went, its log", "a tela de login: instalada ou não, como foi a última inicialização, o log"));
     y.row("login preview", &crate::tf!("экран входа поверх стола (пароль yami или Esc)", "the login screen over the desktop (password yami or Esc)", "a tela de login sobre a área de trabalho (senha yami ou Esc)"));
     y.row("clean [--dry-run] [--all]", &crate::tf!("убрать кеш сборки: исходники yami-niri и target шелла (--all — ещё миниатюры и кеши)", "remove the build cache: yami-niri sources and the shell's target (--all also drops thumbnails and caches)", "remover o cache de compilação: código-fonte do yami-niri e target do shell (--all também remove miniaturas e caches)"));
+    y.row("uninstall [--dry-run]", &crate::tf!("удалить yami и вернуть конфиги (настройки в ~/.config/yami останутся)", "remove yami and restore configs (settings in ~/.config/yami stay)", "remover o yami e restaurar configurações (as configurações em ~/.config/yami ficam)"));
     y.row("version", &crate::tf!("версии всех частей", "versions of every part", "versões de cada componente"));
     y.row("shot …", &crate::tf!("панели в PNG без Wayland (разработка)", "panels to PNG without Wayland (development)", "painéis em PNG sem Wayland (desenvolvimento)"));
     println!("\n {} {}", y.dim(&crate::tf!("подробнее:", "more:", "mais:")), y.dim(&crate::tf!("yami help <команда> · docs/CONFIG.md · NO_COLOR=1 — без цвета", "yami help <command> · docs/CONFIG.md · NO_COLOR=1 for plain output", "yami help <comando> · docs/CONFIG.md · NO_COLOR=1 para saída sem cores")));
@@ -497,6 +498,99 @@ fn update(y: &Sty, args: &[&str]) -> i32 {
     }
 }
 
+/// `yami uninstall [--user] [--dry-run] [--yes] [--force]`
+fn uninstall(y: &Sty, args: &[&str]) -> i32 {
+    let dry = args.contains(&"--dry-run");
+    let yes = args.contains(&"--yes") || args.contains(&"-y");
+    let user_only = args.contains(&"--user");
+    let force = args.contains(&"--force");
+    if !force && crate::lock::was_locked() {
+        eprintln!(" {} {}", y.warn("!"), crate::tf!("экран заблокирован — не удаляю (yami uninstall --force)", "screen is locked: refusing to uninstall (yami uninstall --force)", "a tela está bloqueada: sem desinstalar (yami uninstall --force)"));
+        return 3;
+    }
+    if !crate::update::enabled() {
+        println!(" {} {}", y.warn("!"), crate::tf!("yami поставлен пакетным менеджером — удаляй бинари через него (pacman/dnf/apt/Nix).", "yami is managed by your package manager: remove its packages through it (pacman/dnf/apt/Nix).", "o yami é gerenciado pelo seu gerenciador de pacotes: remova os pacotes por ele (pacman/dnf/apt/Nix)."));
+        if !user_only {
+            println!("   {}", y.dim(&crate::tf!("чтобы убрать пользовательские конфиги и перекраску: yami uninstall --user", "to clean user configs and app restyling: yami uninstall --user", "para limpar configurações e temas do usuário: yami uninstall --user")));
+            return 0;
+        }
+    } else {
+        let script = crate::wizinst::source_dir().join("install.sh");
+        if script.is_file() {
+            let mut cmd = std::process::Command::new("bash");
+            cmd.arg(&script).arg("--uninstall");
+            if dry {
+                cmd.arg("--dry-run");
+            }
+            if yes {
+                cmd.arg("--yes");
+            }
+            if user_only {
+                cmd.arg("--no-sudo");
+            }
+            if force {
+                cmd.arg("--force");
+            }
+            return cmd.status().map(|s| s.code().unwrap_or(1)).unwrap_or(1);
+        }
+    }
+    // встроенная очистка пользовательских файлов (когда install.sh уже удалён или пакетный --user)
+    if dry {
+        println!(" {} {}", y.acc("▪"), crate::tf!("--dry-run: отключение niri/Hyprland, откат перекраски (recolor --revert), очистка ~/.config/yami/{{niri,hypr}} и кэша", "--dry-run: disconnect niri/Hyprland, revert restyling (recolor --revert), clean ~/.config/yami/{{niri,hypr}} and cache", "--dry-run: desconectar niri/Hyprland, reverter temas (recolor --revert), limpar ~/.config/yami/{{niri,hypr}} e cache"));
+        return 0;
+    }
+    if !yes {
+        if !std::io::stdin().is_terminal() {
+            eprintln!(" {} {}", y.bad("✕"), crate::tf!("нужен терминал или --yes", "a terminal or --yes is needed", "é necessário um terminal ou --yes"));
+            return 2;
+        }
+        eprint!(" {} {} [y/N] ", y.warn("!"), crate::tf!("Убрать yami и его правки конфигов? Настройки в ~/.config/yami останутся.", "Remove yami and its config edits? Settings in ~/.config/yami stay.", "Remover o yami e suas edições de configuração? As configurações em ~/.config/yami ficam."));
+        let mut ans = String::new();
+        let _ = std::io::stdin().read_line(&mut ans);
+        if !ans.trim().chars().next().is_some_and(|c| matches!(c.to_lowercase().next(), Some('y' | 'д' | 's'))) {
+            println!(" {}", crate::tf!("отменено", "cancelled", "cancelado"));
+            return 0;
+        }
+    }
+    let _ = crate::niricfg::disconnect();
+    let _ = crate::hyprcfg::disconnect();
+    let _ = crate::recolor_apps::revert(&crate::recolor::Cx::new());
+    let _ = crate::ipc::send("quit");
+    let cfg = yami_px::paths::config_dir();
+    let data = yami_px::paths::data_dir();
+    let state = crate::config::state_dir();
+    let cache = yami_px::paths::cache_dir().join("yami");
+    let _ = std::fs::remove_dir_all(cfg.join("yami/niri"));
+    let _ = std::fs::remove_dir_all(cfg.join("yami/hypr"));
+    let _ = std::fs::remove_file(cfg.join("fontconfig/conf.d/50-yami-pixel.conf"));
+    for name in ["niri-portals.conf", "hyprland-portals.conf", "sway-portals.conf"] {
+        let p = cfg.join("xdg-desktop-portal").join(name);
+        if std::fs::read_to_string(&p).ok().is_some_and(|t| t.starts_with("# yami:")) {
+            let _ = std::fs::remove_file(&p);
+        }
+    }
+    if crate::update::enabled() {
+        let bin = yami_px::paths::home().join(".local/bin");
+        for b in ["yami", "yami-shell", "yami-agents", "yami-files", "yami-view", "yami-play", "yami-shot", "yami-connect", "yami-setup"] {
+            let _ = std::fs::remove_file(bin.join(b));
+        }
+        let _ = std::fs::remove_dir_all(data.join("yami/modules"));
+        let _ = std::fs::remove_dir_all(data.join("yami/src"));
+        let _ = std::fs::remove_dir_all(data.join("fonts/yami"));
+        let _ = std::fs::remove_dir_all(&cache);
+        if let Ok(rd) = std::fs::read_dir(&state) {
+            for e in rd.flatten() {
+                if e.file_name() != "counted" {
+                    let p = e.path();
+                    let _ = if p.is_dir() { std::fs::remove_dir_all(p) } else { std::fs::remove_file(p) };
+                }
+            }
+        }
+    }
+    println!(" {} {}", y.ok("✓"), crate::tf!("готово. настройки остались в {}", "done. settings are kept in {}", "concluído. as configurações ficam em {}", yami_px::paths::pretty(&cfg.join("yami"))));
+    0
+}
+
 /// разбор команды; as_yami — вызвали как `yami` (без команды — справка, а не запуск шелла)
 pub fn run(args: &[String], me: &str) -> i32 {
     // перекраска — отдельная работа: настройки разбирает сама, справка и цвета ей не нужны
@@ -593,6 +687,7 @@ pub fn run(args: &[String], me: &str) -> i32 {
         Some("export") => crate::bundle::run(&y, "export", &a[1..]),
         Some("import") => crate::bundle::run(&y, "import", &a[1..]),
         Some("clean") => crate::clean::run(&y, &a[1..]),
+        Some("uninstall") => uninstall(&y, &a[1..]),
         Some("login") => crate::login::cli(&a[1..]),
         Some("palette") => palette(&y, &a[1..]),
         Some("wallpaper") => {

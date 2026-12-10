@@ -148,7 +148,7 @@ pub fn run(y: &Sty, args: &[&str]) -> i32 {
     }
     for f in files {
         if let (Some(name), Ok(t)) = (f.file_name(), std::fs::read_to_string(&f)) {
-            let t = if name == "binds.kdl" { scrub_custom_binds(&t) } else { private_keys(&t) };
+            let t = if name == "binds.kdl" || name == "user.kdl" { scrub_custom_binds(&t) } else { private_keys(&t) };
             let _ = std::fs::write(base.join("config").join(name), scrub(&t, &h, &user, &host, false));
         }
     }
@@ -169,10 +169,10 @@ pub fn run(y: &Sty, args: &[&str]) -> i32 {
 /// бывают токены)
 const PRIVATE: &[&str] = &["nightGeo", "weatherCity", "servers", "audioNames", "devsHidden", "customBinds", "phoneCustom", "dockPins", "updateRepo"];
 
-/// в binds.kdl пользовательские команды (`spawn-sh`) могут содержать токены: прячем их так же, как customBinds
+/// в binds.kdl и user.kdl пользовательские команды (`spawn-sh`) могут содержать токены: прячем их так же, как customBinds
 fn scrub_custom_binds(text: &str) -> String {
     text.lines()
-        .map(|l| if l.contains("spawn-sh ") { "    // <custom bind hidden>".to_string() } else { l.to_string() })
+        .map(|l| if l.contains("spawn-sh ") || l.contains("spawn-sh\t") { "    // <custom bind hidden>".to_string() } else { l.to_string() })
         .collect::<Vec<_>>()
         .join("\n")
         + "\n"

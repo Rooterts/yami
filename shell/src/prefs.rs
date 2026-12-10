@@ -37,7 +37,6 @@ impl App {
         }
         // тот же разбор, что у модулей: шелл и модули не могут разойтись во внешности
         self.st.t = yami_px::look::Look::from_json(&s.style_value(), Some(s.light)).theme;
-        crate::prefs::write_style(s);
         // уход карточек уведомлений (настройки → анимации)
         self.st.notifs.leave_s = crate::notif::leave_s(s);
         // набор значков сменился (или «авто» и в системе теперь другой) — собрать заново
@@ -47,6 +46,24 @@ impl App {
             self.res.iset = iset;
         }
         self.res.icons.set_style(self.st.t.icon_ramp(), s.icon_pixel, s.icon_tint);
+        self.sync_bar_outputs();
+        self.sync_widgets();
+        self.sync_dock();
+        self.sync_bar();
+        self.dirty_all();
+        // во время перетаскивания ползунка не делаем тяжёлые fsync / hyprctl reload / recolor на каждый кадр —
+        // отложим их до отпускания кнопки мыши
+        if self.press.is_some() {
+            self.prefs_pending = true;
+            return;
+        }
+        self.flush_prefs_side_effects();
+    }
+
+    /// применить дисковые и системные побочные эффекты настроек (конфиги, recolor, обои, службы)
+    pub(crate) fn flush_prefs_side_effects(&mut self) {
+        self.prefs_pending = false;
+        crate::prefs::write_style(&self.st.set);
         self.write_palette();
         self.write_fx();
         self.side_sync();
@@ -55,28 +72,11 @@ impl App {
         crate::keys::write(&self.st.set);
         crate::login::publish(&self.st.set);
         self.setup_idle();
-        self.sync_bar_outputs();
-        self.sync_widgets();
-        self.sync_dock();
-        self.sync_bar();
-        self.dirty_all();
     }
 
-    /// записать настройки сейчас (перед перезапуском), даже посреди перетаскивания
-    pub fn save_now(&mut self) {
+    fn write_settings_file(&mut self) {
         let j = self.st.set.to_json();
-        if j != self.set_saved {
-            let _ = config::write_atomic(&config::settings_path(), &j);
-            self.set_saved = j;
-        }
-    }
-
-    pub(crate) fn save_settings_if_changed(&mut self) {
-        if self.press.is_some() || self.st.set == self.set_seen {
-            return;
-        }
         self.set_seen = self.st.set.clone();
-        let j = self.st.set.to_json();
         if j != self.set_saved {
             let _ = config::write_atomic(&config::settings_path(), &j);
             self.set_saved = j;
@@ -84,11 +84,30 @@ impl App {
         }
     }
 
+    /// записать настройки сейчас (перед перезапуском), даже посреди перетаскивания
+    pub fn save_now(&mut self) {
+        self.write_settings_file();
+    }
+
+    pub(crate) fn save_settings_if_changed(&mut self) {
+        if self.press.is_some() {
+            return;
+        }
+        if self.prefs_pending {
+            self.flush_prefs_side_effects();
+        }
+        if self.st.set == self.set_seen {
+            return;
+        }
+        self.write_settings_file();
+    }
+
     pub(crate) fn check_settings_file(&mut self) {
         let m = std::fs::metadata(config::settings_path()).and_then(|m| m.modified()).ok();
         if m != self.set_mtime {
             self.set_mtime = m;
-            let s = Settings::load();
+            // синтаксическая ошибка при правке руками — оставляем текущие настройки, не затираем дефолтами
+            let Some(s) = Settings::try_load() else { return };
             if s != self.st.set {
                 // правка извне (своя тема, yami config set, руками): шрифты и курсор программ
                 // recolor перекрашивает сам только со сменой палитры — их входы сверяем отдельно
@@ -97,6 +116,7 @@ impl App {
                 let (f0, c0, pal0) = (fonts(&self.st.set), cursor(&self.st.set), self.palette_written.clone());
                 self.st.set = s;
                 self.set_saved = self.st.set.to_json();
+                self.set_seen = self.st.set.clone();
                 self.settings_changed();
                 // новая палитра — recolor уже идёт целиком (шрифты и курсор в нём)
                 if self.palette_written == pal0 {
@@ -199,9 +219,7 @@ impl App {
     /// курсор сменили в настройках: recolor --cursor (niri перечитает свой конфиг сам)
     pub fn apply_cursor(&mut self) {
         // настройки должны быть на диске до запуска скрипта
-        let j = self.st.set.to_json();
-        let _ = config::write_atomic(&config::settings_path(), &j);
-        self.set_saved = j;
+        self.write_settings_file();
         std::thread::spawn(|| {
             crate::proc::recolor_run(&["--cursor".as_ref()]);
         });
@@ -209,9 +227,7 @@ impl App {
 
     /// размер шрифта программ сменили (или экраны): recolor --fonts — GTK, Qt, kitty, браузер
     pub fn apply_fonts(&mut self) {
-        let j = self.st.set.to_json();
-        let _ = config::write_atomic(&config::settings_path(), &j);
-        self.set_saved = j;
+        self.write_settings_file();
         std::thread::spawn(|| {
             crate::proc::recolor_run(&["--fonts".as_ref()]);
         });

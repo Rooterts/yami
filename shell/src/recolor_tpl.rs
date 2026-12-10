@@ -124,7 +124,7 @@ pub fn sha256(data: &[u8]) -> String {
 }
 
 fn good_prog(s: &str) -> bool {
-    (1..=32).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"._+-".contains(&b))
+    (1..=32).contains(&s.len()) && !s.starts_with('-') && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"_-.".contains(&b))
 }
 
 pub fn templates(cx: &Cx, p: &P, force: Option<&str>) -> Res {
@@ -144,7 +144,7 @@ pub fn templates(cx: &Cx, p: &P, force: Option<&str>) -> Res {
             }
         }
     }
-    let roots: Vec<String> = [cx.cfg.clone(), cx.home.join(".local/share"), cx.home.join(".cache")].iter().map(|r| format!("{}/", real_path(r).display())).collect();
+    let roots: Vec<String> = [cx.cfg.clone(), cx.data.clone(), yami_px::paths::cache_dir()].iter().map(|r| format!("{}/", real_path(r).display())).collect();
     let mut files: Vec<PathBuf> = std::fs::read_dir(&d)?.flatten().map(|e| e.path()).collect();
     files.sort();
     let mut rows = vec![];

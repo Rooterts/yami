@@ -28,7 +28,14 @@ pub fn spawn(tx: Sender<Msg>) -> mpsc::Sender<()> {
         .name("sleep".into())
         .spawn(move || {
             let Some(c) = crate::net::system() else { return };
-            let rule = zbus::MatchRule::builder().msg_type(zbus::message::Type::Signal).interface("org.freedesktop.login1.Manager").and_then(|b| b.member("PrepareForSleep")).map(|b| b.build());
+            // слушаем только настоящий logind на системной шине: чужой локальный процесс не подделает сон
+            let rule = zbus::MatchRule::builder()
+                .msg_type(zbus::message::Type::Signal)
+                .sender("org.freedesktop.login1")
+                .and_then(|b| b.path("/org/freedesktop/login1"))
+                .and_then(|b| b.interface("org.freedesktop.login1.Manager"))
+                .and_then(|b| b.member("PrepareForSleep"))
+                .map(|b| b.build());
             let Ok(rule) = rule else { return };
             let Ok(it) = MessageIterator::for_match_rule(rule, &c, Some(8)) else { return };
             let mut fd = inhibit(&c);

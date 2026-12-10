@@ -99,7 +99,7 @@ pub fn parse_pick(text: &str) -> Option<(PathBuf, String)> {
 /// "#rrggbb" или "#rrggbbaa" → 0xrrggbb
 fn hex(v: &Value, k: &str) -> Option<u32> {
     let s = v.get(k)?.as_str()?.trim();
-    let s = if s.len() == 9 { &s[..7] } else { s };
+    let s = if s.len() == 9 && s.is_char_boundary(7) { &s[..7] } else { s };
     crate::theme::parse_hex(s)
 }
 
@@ -167,7 +167,8 @@ impl App {
             return;
         }
         let k = &mut self.st.skwd;
-        let fresh = |at: &Option<(PathBuf, Instant)>| at.as_ref().is_some_and(|(p, t)| t.elapsed().as_secs() < 30 && p.is_file());
+        // кэшируем путь на 30 с (включая случай отсутствия файла — без ежесекундного сканирования)
+        let fresh = |at: &Option<(PathBuf, Instant)>| at.as_ref().is_some_and(|(_, t)| t.elapsed().as_secs() < 30);
         if !fresh(&k.colors_at) {
             k.colors_at = Some((colors_dir().join("colors.json"), Instant::now()));
         }
@@ -189,15 +190,20 @@ impl App {
             k.colors = std::fs::read_to_string(&cp).ok().and_then(|t| parse_colors(&t));
             self.skwd_colors();
         }
-        // кто рисует обои: спросить niri в нити, ответ — Msg::SkwdLayers
+        // кто рисует обои: спросить niri в нити (только под niri и без наложения запросов)
+        if !crate::comp::niri() {
+            return;
+        }
+        static IN_FLIGHT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
         let k = &mut self.st.skwd;
-        if k.layers_at.is_none_or(|t| t.elapsed().as_secs() >= 3) {
+        if k.layers_at.is_none_or(|t| t.elapsed().as_secs() >= 3) && !IN_FLIGHT.swap(true, std::sync::atomic::Ordering::AcqRel) {
             k.layers_at = Some(Instant::now());
             let tx = self.tx.clone();
             std::thread::spawn(move || {
                 if let Some(v) = crate::niri::request(&serde_json::json!("Layers")) {
                     let _ = tx.send(Msg::SkwdLayers(drawn_on(&v["Ok"]["Layers"])));
                 }
+                IN_FLIGHT.store(false, std::sync::atomic::Ordering::Release);
             });
         }
     }

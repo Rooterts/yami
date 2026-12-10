@@ -40,6 +40,7 @@ pub fn askpass() -> bool {
         let mut line = String::new();
         let _ = BufReader::new(s).read_line(&mut line);
         print!("{line}");
+        yami_px::ui::wipe(&mut line);
     }
     true
 }
@@ -60,13 +61,44 @@ impl Drop for Secret {
     }
 }
 
-/// собеседник по сокету — процесс того же пользователя (поверх прав 0700 на папку)
+/// собеседник по сокету — наш бинарь того же пользователя, запущенный под sudo
 fn same_user(s: &UnixStream) -> bool {
     let mut cred = libc::ucred { pid: 0, uid: u32::MAX, gid: 0 };
     let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
     // SAFETY: getsockopt пишет не больше len байт в cred
     let r = unsafe { libc::getsockopt(s.as_raw_fd(), libc::SOL_SOCKET, libc::SO_PEERCRED, &mut cred as *mut _ as *mut libc::c_void, &mut len) };
-    r == 0 && cred.uid == unsafe { libc::getuid() }
+    if r != 0 || cred.uid != unsafe { libc::getuid() } || cred.pid <= 0 {
+        return false;
+    }
+    // в unit-тесте тестовый процесс сам подключается к своему сокету
+    #[cfg(test)]
+    if cred.pid == std::process::id() as i32 {
+        return true;
+    }
+    let me = std::fs::canonicalize(yami_px::paths::self_exe()).ok();
+    let peer = std::fs::canonicalize(format!("/proc/{}/exe", cred.pid)).ok();
+    if me.is_none() || me != peer {
+        return false;
+    }
+    // проверяем, что в цепочке родителей есть sudo (глубина до 8 звеньев)
+    let mut pid = cred.pid;
+    for _ in 0..8 {
+        let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else { break };
+        let Some(after) = stat.rsplit_once(')') else { break };
+        let mut fields = after.1.split_whitespace();
+        let _state = fields.next();
+        let Ok(ppid) = fields.next().unwrap_or("").parse::<i32>() else { break };
+        if ppid <= 1 {
+            break;
+        }
+        if let Ok(comm) = std::fs::read_to_string(format!("/proc/{ppid}/comm")) {
+            if comm.trim() == "sudo" {
+                return true;
+            }
+        }
+        pid = ppid;
+    }
+    false
 }
 
 impl Askpass {
@@ -160,9 +192,12 @@ pub fn start(modules: Vec<String>, lang: String, password: String, tx: calloop::
         // первая установка шла из папки, которой уже нет (/tmp после перезагрузки): своя копия заново
         if !script.exists() {
             send(Ev::Line("git clone yami".into()));
+            let st = crate::update::installed();
+            let set = crate::config::Settings::load();
+            let repo = [set.update_repo.as_str(), st.repo.as_str(), REPO].into_iter().find(|u| !u.is_empty() && !u.starts_with('-')).unwrap_or(REPO);
             let ok = Command::new("git")
                 .env("GIT_TERMINAL_PROMPT", "0")
-                .args(["-c", "core.hooksPath=/dev/null", "clone", "-q", "--filter=blob:none", "--", REPO])
+                .args(["-c", "core.hooksPath=/dev/null", "clone", "-q", "--filter=blob:none", "--", repo])
                 .arg(&src)
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
@@ -172,22 +207,32 @@ pub fn start(modules: Vec<String>, lang: String, password: String, tx: calloop::
             if !ok {
                 return send(Ev::Done(Err(crate::tf!("нет исходников yami и не удалось их скачать: проверь интернет", "the yami sources are gone and could not be downloaded: check the internet", "os fontes do yami sumiram e não foi possível baixá-los: verifique a internet"))));
             }
-            // свежий клон стоит на main: берём только проверенный тег или зафиксированный коммит установленной версии
-            let st = crate::update::installed();
-            let set = crate::config::Settings::load();
+            // свежий клон стоит на main: проверяем подпись тега/коммита ДО checkout (verify-tag + sig_ok)
             let tag_ver = if st.version.is_empty() { env!("CARGO_PKG_VERSION").to_string() } else { st.version.clone() };
             let tag_ref = format!("refs/tags/v{tag_ver}");
+            let has_tag = crate::update::git(&src, &["rev-parse", "-q", "--verify", &format!("{tag_ref}^{{commit}}")]).is_ok();
             let hex = !st.commit.is_empty() && st.commit.chars().all(|c| c.is_ascii_hexdigit());
             let mut picked = false;
-            if crate::update::checkout(&src, &tag_ref).is_ok() {
-                let sig = crate::update::verify(&src, &st, true, &set.update_verify, "tag", &tag_ref);
-                if !sig.is_empty() {
+            if has_tag {
+                let sig = crate::update::verify(&src, &st, false, &set.update_verify, "verify-tag", &tag_ref);
+                let info = crate::update::Info { sig: sig.clone(), ..Default::default() };
+                if !info.sig_ok(&set.update_verify) {
                     let _ = std::fs::remove_dir_all(&src);
-                    return send(Ev::Done(Err(sig)));
+                    return send(Ev::Done(Err(crate::update::sig_text(&sig))));
                 }
-                picked = true;
-            } else if hex && crate::update::checkout(&src, &st.commit).is_ok() {
-                picked = true;
+                if crate::update::checkout(&src, &tag_ref).is_ok() {
+                    picked = true;
+                }
+            } else if hex && crate::update::has_commit(&src, &st.commit) {
+                let sig = crate::update::verify(&src, &st, true, &set.update_verify, "verify-commit", &st.commit);
+                let info = crate::update::Info { sig: sig.clone(), ..Default::default() };
+                if set.update_verify == "require" && !info.sig_ok(&set.update_verify) {
+                    let _ = std::fs::remove_dir_all(&src);
+                    return send(Ev::Done(Err(crate::update::sig_text(&sig))));
+                }
+                if crate::update::checkout(&src, &st.commit).is_ok() {
+                    picked = true;
+                }
             }
             if !picked {
                 let _ = std::fs::remove_dir_all(&src);

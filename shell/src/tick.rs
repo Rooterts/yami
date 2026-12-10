@@ -62,7 +62,9 @@ impl App {
                 self.dirty(&SKind::Modal);
                 self.dirty_where(|k| matches!(k, SKind::Widget(_) | SKind::Popup));
                 for l in self.lock_surfs.iter_mut() {
-                    l.dirty = true;
+                    if self.outputs.outputs().any(|o| o == l.wl) {
+                        l.dirty = true;
+                    }
                 }
             }
         }
@@ -95,7 +97,9 @@ impl App {
                 self.last_min = lt.min;
                 self.dirty_where(|k| matches!(k, SKind::Bar | SKind::Widget(_) | SKind::Popup));
                 for l in self.lock_surfs.iter_mut() {
-                    l.dirty = true;
+                    if self.outputs.outputs().any(|o| o == l.wl) {
+                        l.dirty = true;
+                    }
                 }
             } else {
                 self.dirty(&SKind::Bar);
@@ -110,20 +114,26 @@ impl App {
                 self.st.night.on = n;
                 self.dirty(&SKind::Bar);
             }
-            if self.st.started.elapsed().as_secs().is_multiple_of(60) {
+            if now.duration_since(self.tick_60s) >= Duration::from_secs(60) {
+                self.tick_60s = now;
                 self.update_tick();
             }
             // ежедневная резервная копия: проверка раз в час (первая — через две минуты после старта)
-            if self.st.started.elapsed().as_secs() % 3600 == 120 {
+            if now >= self.tick_bak_due {
+                self.tick_bak_due = now + Duration::from_secs(3600);
                 self.bak_tick();
             }
-            if self.st.started.elapsed().as_secs().is_multiple_of(5) {
+            if now.duration_since(self.tick_5s) >= Duration::from_secs(5) {
+                self.tick_5s = now;
                 self.session_tick();
                 self.templates_tick();
             }
             // профиль могли сменить снаружи (powerprofilesctl, другой апплет)
-            if self.st.started.elapsed().as_secs().is_multiple_of(15) && self.st.set.on_bar("profile") {
-                crate::profile::refresh(None, self.tx.clone());
+            if now.duration_since(self.tick_15s) >= Duration::from_secs(15) {
+                self.tick_15s = now;
+                if self.st.set.on_bar("profile") {
+                    crate::profile::refresh(None, self.tx.clone());
+                }
             }
         }
         // уведомления и всплывашка громкости гаснут сами
@@ -158,10 +168,10 @@ impl App {
         }
         let (Some(idle), Some(seat)) = (self.idle.clone(), self.seat.seats().next()) else { return };
         if cfg.0 > 0 {
-            self.idle_notes.push(idle.get_idle_notification(cfg.0 * 60_000, &seat, &self.qh, 0));
+            self.idle_notes.push(idle.get_idle_notification(cfg.0.saturating_mul(60_000), &seat, &self.qh, 0));
         }
         if cfg.1 > 0 {
-            self.idle_notes.push(idle.get_idle_notification(cfg.1 * 60_000, &seat, &self.qh, 1));
+            self.idle_notes.push(idle.get_idle_notification(cfg.1.saturating_mul(60_000), &seat, &self.qh, 1));
         }
     }
 }

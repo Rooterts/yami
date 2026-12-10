@@ -31,6 +31,9 @@ fn tile(w: &Win) -> R {
 
 /// куски полосы (в её координатах), не закрытые окнами выше
 fn visible(bar: R, above: &[R]) -> Vec<R> {
+    if bar.empty() {
+        return vec![];
+    }
     let mut parts = vec![bar];
     for a in above {
         let mut next = vec![];
@@ -211,17 +214,17 @@ impl App {
     /// (окно ушло — его украшения тоже), новые создать, остальные сдвинуть
     fn place(&mut self, is_title: bool, want: Vec<Want>, held: Option<u64>) {
         let kind: fn(u64) -> SKind = if is_title { SKind::Title } else { SKind::Grip };
-        let have: Vec<(u32, u64)> = self
+        let have: Vec<(u32, u64, String)> = self
             .surfs
             .iter()
             .filter_map(|(sid, s)| match s.kind {
-                SKind::Title(id) if is_title => Some((*sid, id)),
-                SKind::Grip(id) if !is_title => Some((*sid, id)),
+                SKind::Title(id) if is_title => Some((*sid, id, s.output.clone())),
+                SKind::Grip(id) if !is_title => Some((*sid, id, s.output.clone())),
                 _ => None,
             })
             .collect();
-        for (sid, id) in &have {
-            if !want.iter().any(|w| w.id == *id) {
+        for (sid, id, out) in &have {
+            if !want.iter().any(|w| w.id == *id && w.out == *out) {
                 self.destroy(*sid);
             }
         }
@@ -236,7 +239,7 @@ impl App {
                 continue;
             }
             let (r, ns) = (w.r, if is_title { "yami-title" } else { "yami-grip" });
-            match have.iter().find(|h| h.1 == w.id).map(|h| h.0) {
+            match have.iter().find(|h| h.1 == w.id && h.2 == w.out).map(|h| h.0) {
                 None => {
                     let sid = self.mk(kind(w.id), &w.out, Layer::Top, ns, Anchor::TOP | Anchor::LEFT, (r.w, r.h), (r.y, 0, 0, r.x), -1, KeyboardInteractivity::None);
                     if let Some(s) = self.surfs.get_mut(&sid) {

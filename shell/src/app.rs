@@ -452,7 +452,12 @@ pub struct App {
     /// (flush идёт на каждом проходе цикла — при эквалайзере 30 раз в секунду)
     pub(crate) set_seen: Settings,
     pub(crate) set_mtime: Option<std::time::SystemTime>,
+    pub(crate) prefs_pending: bool,
     pub(crate) last_sample: Instant,
+    pub(crate) tick_5s: Instant,
+    pub(crate) tick_15s: Instant,
+    pub(crate) tick_60s: Instant,
+    pub(crate) tick_bak_due: Instant,
     pub(crate) last_min: u32,
     pub(crate) palette_written: String,
     /// обои: ключ того, из чего собрана текущая картинка, и номер последнего задания
@@ -705,7 +710,12 @@ pub fn run() {
         set_saved,
         set_seen: Settings::default(),
         set_mtime: std::fs::metadata(config::settings_path()).and_then(|m| m.modified()).ok(),
+        prefs_pending: false,
         last_sample: Instant::now(),
+        tick_5s: Instant::now(),
+        tick_15s: Instant::now(),
+        tick_60s: Instant::now(),
+        tick_bak_due: Instant::now() + Duration::from_secs(120),
         last_min: 99,
         palette_written: String::new(),
         wall_key: String::new(),
@@ -782,15 +792,32 @@ pub fn run() {
         // считать этот сеанс запертым
         crate::lock::flag(false);
     }
+    // SIGTERM / SIGINT: чистый выход с Drop (остановка wlsunset/скриптов и сохранённые настройки),
+    // если экран не заперт
+    static STOP_SIG: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    extern "C" fn on_stop(_: libc::c_int) {
+        STOP_SIG.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    // SAFETY: обработчик делает только atomic store (async-signal-safe)
+    unsafe {
+        libc::signal(libc::SIGTERM, on_stop as *const () as libc::sighandler_t);
+        libc::signal(libc::SIGINT, on_stop as *const () as libc::sighandler_t);
+    }
     app.flush();
     loop {
-        if ev.dispatch(Some(Duration::from_secs(5)), &mut app).is_err() {
+        if ev.dispatch(Some(Duration::from_secs(1)), &mut app).is_err() {
             break;
+        }
+        if STOP_SIG.load(std::sync::atomic::Ordering::Relaxed) && !app.st.locked {
+            app.quit = true;
         }
         app.flush();
         if app.quit || app.restart {
             break;
         }
+    }
+    if app.quit {
+        app.save_now();
     }
     if app.restart {
         app.save_now();
@@ -932,10 +959,12 @@ impl App {
         }
     }
 
-    /// поверхность ушла: нажатие на ней больше ни к чему, и перемотка, которую там тянули, не залипнет
+    /// поверхность ушла: нажатие на ней больше ни к чему, и перемотка/перетаскивание не залипнут
     fn drop_press(&mut self, id: u32) {
         if self.press.as_ref().is_some_and(|p| p.sid == id) {
             self.press = None;
+            self.mdrag = None;
+            self.tdrag = None;
             self.st.seek = None;
         }
     }
