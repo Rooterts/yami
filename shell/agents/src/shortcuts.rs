@@ -208,7 +208,8 @@ async fn app_name(conn: &zbus::Connection, app_id: &str, session: &str) -> Strin
             s.strip_suffix(" (deleted)").unwrap_or(&s).to_string()
         })
         .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "?".into())
+        // неопознанный процесс не делит права с другими неопознанными через общий ключ "?"
+        .unwrap_or_else(|| format!("unknown:{session}"))
 }
 
 // ── источники нажатий ────────────────────────────────────────────────────────
@@ -469,10 +470,11 @@ impl Shortcuts {
         let key = session_handle.to_string();
         let Some(app) = self.st.lock().unwrap_or_else(|e| e.into_inner()).apps.get(&key).cloned() else { return (2, HashMap::new()) };
         let text = |m: &HashMap<String, OwnedValue>, k: &str| m.get(k).and_then(|v| String::try_from(v.try_clone().ok()?).ok()).unwrap_or_default();
-        // (id, описание, клавиша как просили, разобранная)
+        // (id, описание до 200 символов, клавиша как просили, разобранная)
         let want: Vec<WantShortcut> = shortcuts.iter().map(|(id, m)| {
-            let tr = text(m, "preferred_trigger");
-            (id.clone(), text(m, "description"), tr.clone(), parse(&tr))
+            let tr: String = text(m, "preferred_trigger").chars().take(128).collect();
+            let desc: String = text(m, "description").chars().take(200).collect();
+            (id.clone(), desc, tr.clone(), parse(&tr))
         }).collect();
         let is_typing = |p: &Option<(u32, u32)>| p.is_some_and(|(c, m)| typing(c, m));
         let want_typing = want.iter().filter(|w| is_typing(&w.3)).count();
@@ -485,12 +487,13 @@ impl Shortcuts {
             eprintln!("yami-agents: shortcuts: {app} asked for more than {MAX_TYPING} typing keys for every window: refused");
             return (2, HashMap::new());
         }
-        let known = allowed().get(&app).cloned().unwrap_or_default();
+        let unknown_app = app.starts_with("unknown:");
+        let known = if unknown_app { BTreeMap::new() } else { allowed().get(&app).cloned().unwrap_or_default() };
         let new: Vec<&WantShortcut> = want.iter().filter(|w| w.3.is_some() && known.get(&w.0) != Some(&w.2)).collect();
-        // приложение уже разрешали: смена клавиши в его настройках не спрашивает снова — кроме клавиши печати
-        if !new.is_empty() && (known.is_empty() || new.iter().any(|w| is_typing(&w.3))) {
+        // приложение уже разрешали: смена клавиши в его настройках не спрашивает снова — кроме клавиши печати и неопознанных
+        if !new.is_empty() && (unknown_app || known.is_empty() || new.iter().any(|w| is_typing(&w.3))) {
             let body = new.iter().map(|w| format!("{} — {}", plain(if w.1.is_empty() { &w.0 } else { &w.1 }, 60), pretty(&w.2))).collect::<Vec<_>>().join("\n");
-            let app_t = plain(&app, 40);
+            let app_t = plain(if unknown_app { "?" } else { &app }, 40);
             let summary = crate::tf!("{}: клавиша для всех окон", "{}: a key for every window", "{}: uma tecla para todas as janelas", app_t);
             let allow = crate::tf!("разрешить", "allow", "permitir");
             let yes = blocking::unblock(move || crate::notify::send_ex(&summary, &body, "input-keyboard", Some(&allow), 120, 0)).await;
@@ -529,7 +532,7 @@ impl Shortcuts {
             }
             out
         };
-        if !new.is_empty() {
+        if !new.is_empty() && !unknown_app {
             // перечитываем файл перед сохранением, чтобы не затереть правки из настроек за время ожидания
             let mut ok = allowed();
             let e = ok.entry(app.clone()).or_default();

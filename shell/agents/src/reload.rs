@@ -54,6 +54,7 @@ pub fn single_instance() -> Option<Option<File>> {
     let _ = f.set_len(0);
     let _ = f.rewind();
     let _ = write!(f, "{}", std::process::id());
+    let _ = f.flush();
     Some(Some(f))
 }
 
@@ -64,9 +65,18 @@ pub fn running_pid() -> Option<i32> {
     if unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
         return None;
     }
-    let mut s = String::new();
-    f.read_to_string(&mut s).ok()?;
-    parse_pid(&s)
+    // если попали в окно между flock и write нового экземпляра — чуть ждём
+    for _ in 0..5 {
+        let mut s = String::new();
+        let _ = f.rewind();
+        if f.read_to_string(&mut s).is_ok() {
+            if let Some(pid) = parse_pid(&s) {
+                return Some(pid);
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    None
 }
 
 fn parse_pid(s: &str) -> Option<i32> {
@@ -119,12 +129,10 @@ pub fn watch(f: impl Fn() + Send + 'static) {
     });
 }
 
-/// заменить процесс новым бинарём (маска и дескрипторы: замок закроется, новый образ возьмёт его заново)
+/// заменить процесс новым бинарём (SIGHUP остаётся заблокированным до нового main::block_hangup,
+/// чтобы конкурентный --reload или ошибка exec() не убили процесс по умолчанию)
 pub fn exec_self() {
     use std::os::unix::process::CommandExt;
-    let s = hangup_set();
-    // SAFETY: снять блокировку SIGHUP, чтобы маска не досталась новому образу
-    unsafe { libc::pthread_sigmask(libc::SIG_UNBLOCK, &s, std::ptr::null_mut()) };
     let e = std::process::Command::new(yami_px::paths::self_exe()).exec();
     eprintln!("yami-agents: reload: {e}");
 }

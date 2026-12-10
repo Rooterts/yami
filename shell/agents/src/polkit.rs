@@ -12,8 +12,8 @@ use yami_px::font::PX;
 use yami_px::gfx::{BoxStyle, R};
 use yami_px::ui::{Cur, Field, Tone};
 use std::io::{BufRead, BufReader, Write};
-use std::sync::mpsc;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::Instant;
 use zbus::blocking::Connection;
 use zbus::zvariant::{OwnedValue, Value};
@@ -37,8 +37,17 @@ pub fn helper() -> Option<std::path::PathBuf> {
 }
 const TRIES: u32 = 3;
 
-/// ответы окна нитям запросов: cookie → пароль (None — отмена)
-static REPLY: Mutex<Vec<(String, mpsc::Sender<Option<String>>)>> = Mutex::new(Vec::new());
+type AbortFn = Arc<Mutex<Option<Box<dyn FnOnce() + Send>>>>;
+
+struct Pending {
+    cookie: String,
+    tx: mpsc::Sender<Option<String>>,
+    cancelled: Arc<AtomicBool>,
+    abort: AbortFn,
+}
+
+/// ответы окна нитям запросов: cookie → канал пароля + флаг и обработчик прерывания помощника
+static REPLY: Mutex<Vec<Pending>> = Mutex::new(Vec::new());
 
 pub enum Ev {
     Begin { cookie: String, message: String, action: String, user: String },
@@ -118,34 +127,78 @@ enum Out {
 }
 
 /// один заход PAM через помощника: строки PAM_* туда-сюда до SUCCESS/FAILURE
-fn session(user: &str, cookie: &str, tx: &Sender<Msg>, rx: &mpsc::Receiver<Option<String>>) -> Out {
+fn session(user: &str, cookie: &str, tx: &Sender<Msg>, rx: &mpsc::Receiver<Option<String>>, cancelled: &AtomicBool, abort: &AbortFn) -> Out {
+    if cancelled.load(Ordering::SeqCst) {
+        return Out::Cancel;
+    }
     if user.contains(['\n', '\r', '\0']) || cookie.contains(['\n', '\r', '\0']) {
         return Out::Bad;
     }
     let (mut w, r): (Box<dyn Write>, Box<dyn std::io::Read>) = if let Ok(s) = std::os::unix::net::UnixStream::connect(SOCKET) {
         let Ok(s2) = s.try_clone() else { return Out::Bad };
+        if let Ok(s_kill) = s.try_clone() {
+            *abort.lock().unwrap_or_else(|e| e.into_inner()) = Some(Box::new(move || {
+                let _ = s_kill.shutdown(std::net::Shutdown::Both);
+            }));
+        }
+        if cancelled.load(Ordering::SeqCst) {
+            if let Some(f) = abort.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                f();
+            }
+            return Out::Cancel;
+        }
         let mut w: Box<dyn Write> = Box::new(s);
         if writeln!(w, "{user}\n{cookie}").is_err() {
-            return Out::Bad;
+            return if cancelled.load(Ordering::SeqCst) { Out::Cancel } else { Out::Bad };
         }
         (w, Box::new(s2))
     } else {
         let Some(h) = helper() else { return Out::Bad };
         let Ok(mut ch) = std::process::Command::new(h).arg(user).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn() else { return Out::Bad };
-        let (Some(mut i), Some(o)) = (ch.stdin.take(), ch.stdout.take()) else { return Out::Bad };
-        if writeln!(i, "{cookie}").is_err() {
+        let pid = ch.id() as i32;
+        let done = Arc::new(AtomicBool::new(false));
+        let done_abort = done.clone();
+        *abort.lock().unwrap_or_else(|e| e.into_inner()) = Some(Box::new(move || {
+            if !done_abort.load(Ordering::SeqCst) && pid > 0 {
+                // SAFETY: pid принадлежит дочернему helper до wait() (контролируется done_abort)
+                unsafe { libc::kill(pid, libc::SIGKILL) };
+            }
+        }));
+        let (Some(mut i), Some(o)) = (ch.stdin.take(), ch.stdout.take()) else {
+            let _ = ch.kill();
+            let _ = ch.wait();
+            done.store(true, Ordering::SeqCst);
             return Out::Bad;
+        };
+        if cancelled.load(Ordering::SeqCst) {
+            let _ = ch.kill();
+            let _ = ch.wait();
+            done.store(true, Ordering::SeqCst);
+            return Out::Cancel;
+        }
+        if writeln!(i, "{cookie}").is_err() {
+            let _ = ch.kill();
+            let _ = ch.wait();
+            done.store(true, Ordering::SeqCst);
+            return if cancelled.load(Ordering::SeqCst) { Out::Cancel } else { Out::Bad };
         }
         // помощник сам выйдет, когда закроем ему вход; ждём его в фоне, чтобы не было зомби
+        let done_wait = done.clone();
         std::thread::spawn(move || {
             let _ = ch.wait();
+            done_wait.store(true, Ordering::SeqCst);
         });
         (Box::new(i), Box::new(o))
     };
     let send = |e: Ev| {
         let _ = tx.send(Msg::Auth(e));
     };
+    let mut out = Out::Bad;
     for line in BufReader::new(r).lines() {
+        if cancelled.load(Ordering::SeqCst) {
+            out = Out::Cancel;
+            break;
+        }
         let Ok(line) = line else { break };
         let line = line.trim_end();
         let (head, rest) = line.split_once(' ').unwrap_or((line, ""));
@@ -155,22 +208,41 @@ fn session(user: &str, cookie: &str, tx: &Sender<Msg>, rx: &mpsc::Receiver<Optio
                 send(Ev::Prompt { cookie: cookie.into(), prompt: rest, echo: head.ends_with("ON") });
                 match rx.recv() {
                     Ok(Some(mut p)) => {
+                        if cancelled.load(Ordering::SeqCst) {
+                            yami_px::ui::wipe(&mut p);
+                            out = Out::Cancel;
+                            break;
+                        }
                         let ok = writeln!(w, "{p}").and_then(|_| w.flush()).is_ok();
                         yami_px::ui::wipe(&mut p);
                         if !ok {
-                            return Out::Bad;
+                            out = if cancelled.load(Ordering::SeqCst) { Out::Cancel } else { Out::Bad };
+                            break;
                         }
                     }
-                    _ => return Out::Cancel,
+                    _ => {
+                        out = Out::Cancel;
+                        break;
+                    }
                 }
             }
             "PAM_ERROR_MSG" | "PAM_TEXT_INFO" => send(Ev::Info { cookie: cookie.into(), text: rest }),
-            "SUCCESS" => return Out::Ok,
-            "FAILURE" => return Out::Bad,
+            "SUCCESS" => {
+                out = if cancelled.load(Ordering::SeqCst) { Out::Cancel } else { Out::Ok };
+                break;
+            }
+            "FAILURE" => {
+                out = if cancelled.load(Ordering::SeqCst) { Out::Cancel } else { Out::Bad };
+                break;
+            }
             _ => {}
         }
     }
-    Out::Bad
+    *abort.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    if cancelled.load(Ordering::SeqCst) {
+        return Out::Cancel;
+    }
+    out
 }
 
 #[zbus::interface(name = "org.freedesktop.PolicyKit1.AuthenticationAgent")]
@@ -183,28 +255,33 @@ impl Agent {
         }
         let Some(user) = pick(&identities) else { return Err(PkError::Failed("no unix-user identity".into())) };
         let (ptx, prx) = mpsc::channel();
-        REPLY.lock().unwrap_or_else(|e| e.into_inner()).push((cookie.clone(), ptx));
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let abort: AbortFn = Arc::new(Mutex::new(None));
+        REPLY.lock().unwrap_or_else(|e| e.into_inner()).push(Pending { cookie: cookie.clone(), tx: ptx, cancelled: cancelled.clone(), abort: abort.clone() });
         let (done_tx, done_rx) = async_channel::bounded::<Result<(), PkError>>(1);
         let tx = self.tx.clone();
         let _ = tx.send(Msg::Auth(Ev::Begin { cookie: cookie.clone(), message, action: action_id, user: user.clone() }));
         std::thread::spawn(move || {
             let mut res = Err(PkError::Failed("authentication failed".into()));
             for _ in 0..TRIES {
-                match session(&user, &cookie, &tx, &prx) {
-                    Out::Ok => {
+                match session(&user, &cookie, &tx, &prx, &cancelled, &abort) {
+                    Out::Ok if !cancelled.load(Ordering::SeqCst) => {
                         res = Ok(());
+                        break;
+                    }
+                    Out::Ok | Out::Cancel => {
+                        res = Err(PkError::Cancelled("cancelled".into()));
                         break;
                     }
                     Out::Bad => {
                         let _ = tx.send(Msg::Auth(Ev::Fail { cookie: cookie.clone() }));
                     }
-                    Out::Cancel => {
-                        res = Err(PkError::Cancelled("cancelled".into()));
-                        break;
-                    }
                 }
             }
-            REPLY.lock().unwrap_or_else(|e| e.into_inner()).retain(|(c, _)| *c != cookie);
+            if cancelled.load(Ordering::SeqCst) {
+                res = Err(PkError::Cancelled("cancelled".into()));
+            }
+            REPLY.lock().unwrap_or_else(|e| e.into_inner()).retain(|p| p.cookie != cookie);
             // дочистить пароли, которые могли остаться в канале при выходе до чтения
             while let Ok(Some(mut p)) = prx.try_recv() {
                 yami_px::ui::wipe(&mut p);
@@ -232,10 +309,24 @@ async fn from_polkit(hdr: &zbus::message::Header<'_>, conn: &zbus::Connection) -
 
 /// пароль (или None — отмена) нити запроса
 pub fn reply(cookie: &str, mut pass: Option<String>) {
-    let sent = REPLY.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(c, _)| c == cookie).map(|(_, s)| s.clone());
-    if let Some(s) = sent {
+    let found = REPLY
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .find(|p| p.cookie == cookie)
+        .map(|p| (p.tx.clone(), p.cancelled.clone(), p.abort.clone()));
+    if let Some((s, cancelled, abort)) = found {
+        let is_cancel = pass.is_none();
+        if is_cancel {
+            cancelled.store(true, Ordering::SeqCst);
+        }
         if let Err(mpsc::SendError(Some(mut p))) = s.send(pass.take()) {
             yami_px::ui::wipe(&mut p);
+        }
+        if is_cancel {
+            if let Some(f) = abort.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                f();
+            }
         }
     }
     if let Some(mut p) = pass {

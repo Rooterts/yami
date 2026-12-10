@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use crate::app::Msg;
 use calloop::channel::Sender;
 use std::sync::{Arc, Mutex, OnceLock};
-use zbus::blocking::{Connection, MessageIterator, Proxy};
+use zbus::blocking::{Connection, Proxy};
 use zbus::zvariant::{ObjectPath, OwnedObjectPath, OwnedValue, Value};
 
 pub static CONN: OnceLock<Connection> = OnceLock::new();
@@ -124,12 +124,14 @@ struct Started {
     size: Option<(i32, i32)>,
 }
 
-/// поток у niri: сеанс Mutter, запись монитора или окна, номер узла PipeWire
-fn record(pick: &str, cursor: u32) -> Option<Started> {
-    let c = CONN.get()?;
-    let sc = Proxy::new(c, MUTTER, "/org/gnome/Mutter/ScreenCast", MUTTER).ok()?;
-    let sess: OwnedObjectPath = sc.call("CreateSession", &(HashMap::<&str, Value>::new(),)).ok()?;
-    let sp = Proxy::new(c, MUTTER, sess.to_string(), "org.gnome.Mutter.ScreenCast.Session").ok()?;
+/// поток у niri: сеанс Mutter, запись монитора или окна, номер узла PipeWire.
+/// Асинхронно на соединении портала: при таймауте MessageStream сбрасывается сам (убирает match rule и не течёт нить),
+/// а .sender(MUTTER) не даёт чужому процессу подделать PipeWireStreamAdded.
+async fn record(conn: &zbus::Connection, pick: &str, cursor: u32) -> Option<Started> {
+    use futures_util::StreamExt;
+    let sc = zbus::Proxy::new(conn, MUTTER, "/org/gnome/Mutter/ScreenCast", MUTTER).await.ok()?;
+    let sess: OwnedObjectPath = sc.call("CreateSession", &(HashMap::<&str, Value>::new(),)).await.ok()?;
+    let sp = zbus::Proxy::new(conn, MUTTER, sess.as_str(), "org.gnome.Mutter.ScreenCast.Session").await.ok()?;
     // курсор портала → курсор Mutter: 1 скрыт → 0, 2 в кадре → 1, 4 метаданные → 2
     let cm: u32 = match cursor {
         1 => 0,
@@ -137,48 +139,73 @@ fn record(pick: &str, cursor: u32) -> Option<Started> {
         _ => 1,
     };
     let (kind, rest) = pick.split_once(' ')?;
-    let try_record = |cm: u32| -> Option<OwnedObjectPath> {
-        let mut props: HashMap<&str, Value> = HashMap::new();
-        props.insert("cursor-mode", Value::from(cm));
-        if kind == "window" {
-            props.insert("window-id", Value::from(rest.parse::<u64>().ok()?));
-            sp.call("RecordWindow", &(props,)).ok()
-        } else {
-            sp.call("RecordMonitor", &(rest, props)).ok()
+    let try_record = |cm: u32| {
+        let sp = sp.clone();
+        async move {
+            let mut props: HashMap<&str, Value> = HashMap::new();
+            props.insert("cursor-mode", Value::from(cm));
+            if kind == "window" {
+                props.insert("window-id", Value::from(rest.parse::<u64>().ok()?));
+                sp.call::<_, _, OwnedObjectPath>("RecordWindow", &(props,)).await.ok()
+            } else {
+                sp.call::<_, _, OwnedObjectPath>("RecordMonitor", &(rest, props)).await.ok()
+            }
         }
     };
     // метаданные курсора умеют не все — тогда курсор в кадре
-    let stream = try_record(cm).or_else(|| if cm == 2 { try_record(1) } else { None });
+    let mut stream = try_record(cm).await;
+    if stream.is_none() && cm == 2 {
+        stream = try_record(1).await;
+    }
     let Some(stream) = stream else {
-        let _ = sp.call_method("Stop", &());
+        let _ = sp.call_method("Stop", &()).await;
         return None;
     };
-    // сигнал о номере узла слушаем до Start, ждём не дольше 5 с
-    let rule = zbus::MatchRule::builder().msg_type(zbus::message::Type::Signal).interface("org.gnome.Mutter.ScreenCast.Stream").ok()?.member("PipeWireStreamAdded").ok()?.path(stream.as_str()).ok()?.build();
-    let it = MessageIterator::for_match_rule(rule, c, Some(4)).ok()?;
-    let (ntx, nrx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        for m in it.flatten() {
-            if let Ok(n) = m.body().deserialize::<u32>() {
-                let _ = ntx.send(n);
-                return;
-            }
-        }
-    });
-    if sp.call_method("Start", &()).is_err() {
-        let _ = sp.call_method("Stop", &());
+    // сигнал о номере узла слушаем до Start, только от владельца MUTTER, ждём не дольше 5 с
+    let rule = zbus::MatchRule::builder()
+        .msg_type(zbus::message::Type::Signal)
+        .sender(MUTTER)
+        .ok()?
+        .interface("org.gnome.Mutter.ScreenCast.Stream")
+        .ok()?
+        .member("PipeWireStreamAdded")
+        .ok()?
+        .path(stream.as_str())
+        .ok()?
+        .build();
+    let mut ms = zbus::MessageStream::for_match_rule(rule, conn, Some(4)).await.ok()?;
+    if sp.call_method("Start", &()).await.is_err() {
+        let _ = sp.call_method("Stop", &()).await;
         return None;
     }
-    let node = nrx.recv_timeout(std::time::Duration::from_secs(5)).ok();
+    let wait_node = async {
+        while let Some(m) = ms.next().await {
+            if let Ok(m) = m {
+                if let Ok(n) = m.body().deserialize::<u32>() {
+                    return Some(n);
+                }
+            }
+        }
+        None
+    };
+    let timeout = blocking::unblock(|| std::thread::sleep(std::time::Duration::from_secs(5)));
+    futures_util::pin_mut!(wait_node, timeout);
+    let node = match futures_util::future::select(wait_node, timeout).await {
+        futures_util::future::Either::Left((n, _)) => n,
+        futures_util::future::Either::Right(_) => None,
+    };
+    drop(ms);
     let Some(node) = node else {
-        let _ = sp.call_method("Stop", &());
+        let _ = sp.call_method("Stop", &()).await;
         return None;
     };
-    let st = Proxy::new(c, MUTTER, stream.to_string(), "org.gnome.Mutter.ScreenCast.Stream").ok()?;
-    let params: HashMap<String, OwnedValue> = st.get_property("Parameters").unwrap_or_default();
+    let st = zbus::Proxy::new(conn, MUTTER, stream.as_str(), "org.gnome.Mutter.ScreenCast.Stream").await.ok()?;
+    let params: HashMap<String, OwnedValue> = st.get_property("Parameters").await.unwrap_or_default();
     let pair = |k: &str| params.get(k).and_then(|v| <(i32, i32)>::try_from(v.try_clone().ok()?).ok());
     Some(Started { mutter: sess, node, kind: if kind == "window" { 2 } else { 1 }, pos: pair("position"), size: pair("size") })
 }
+
+const MAX_SESSIONS: usize = 32;
 
 #[zbus::interface(name = "org.freedesktop.impl.portal.ScreenCast")]
 impl ScreenCast {
@@ -188,8 +215,11 @@ impl ScreenCast {
             return (2, HashMap::new());
         }
         let key = session_handle.to_string();
-        if self.sessions.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&key) {
-            return (2, HashMap::new());
+        {
+            let all = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            if all.len() >= MAX_SESSIONS || all.contains_key(&key) {
+                return (2, HashMap::new());
+            }
         }
         if !matches!(server.at(key.as_str(), Session { sessions: self.sessions.clone(), key: key.clone(), _busy: crate::reload::Busy::take() }).await, Ok(true)) {
             return (2, HashMap::new());
@@ -224,25 +254,23 @@ impl ScreenCast {
         if self.tx.lock().unwrap_or_else(|e| e.into_inner()).send(Msg::PickScreen(s.types, ptx)).is_err() {
             return (2, HashMap::new());
         }
-        let res = blocking::unblock(move || {
-            let pick = prx.recv().ok()??;
-            Some(record(&pick, s.cursor))
-        })
-        .await;
-        let started = match res {
-            None => return (1, HashMap::new()),
-            Some(None) => return (2, HashMap::new()),
-            Some(Some(st)) => st,
+        let Some(pick) = blocking::unblock(move || prx.recv().ok().flatten()).await else {
+            return (1, HashMap::new());
         };
-        let attached = {
+        let Some(started) = record(conn, &pick, s.cursor).await else {
+            return (2, HashMap::new());
+        };
+        let (attached, prev_mutter) = {
             let mut all = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(s) = all.get_mut(&key) {
-                s.mutter = Some(started.mutter.clone());
-                true
+                (true, s.mutter.replace(started.mutter.clone()))
             } else {
-                false
+                (false, None)
             }
         };
+        if let Some(old) = prev_mutter {
+            blocking::unblock(move || stop(&old)).await;
+        }
         if !attached {
             // сеанс закрыли, пока выбирали экран — останавливаем поток у niri, чтобы не висел
             let m = started.mutter;

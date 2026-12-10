@@ -98,14 +98,21 @@ fn run(bus: zbus::Connection, st: Shared, rx: calloop::channel::Channel<Ev>, eve
     while el.dispatch(None, &mut k).is_ok() {}
 }
 
-/// .socket2.sock: после «configreloaded» привязки ставятся заново
+/// .socket2.sock: после «configreloaded» привязки ставятся заново (читаем байтами, не-UTF-8 не рвёт поток)
 fn reloads(tx: Sender<Ev>) {
     let Some(d) = dir() else { return };
     let Ok(s) = UnixStream::connect(d.join(".socket2.sock")) else { return };
-    for line in BufReader::new(s).lines() {
-        let Ok(l) = line else { return };
-        if l.starts_with("configreloaded>>") && tx.send(Ev::Reloaded).is_err() {
-            return;
+    let mut rd = BufReader::new(s);
+    let mut buf = Vec::new();
+    loop {
+        buf.clear();
+        match rd.read_until(b'\n', &mut buf) {
+            Ok(0) | Err(_) => return,
+            Ok(_) => {
+                if buf.starts_with(b"configreloaded>>") && tx.send(Ev::Reloaded).is_err() {
+                    return;
+                }
+            }
         }
     }
 }
@@ -123,7 +130,16 @@ impl K {
         });
         for (_, n, label) in &want {
             if !self.have.contains_key(n) {
-                let s = self.mgr.register_shortcut(n.to_string(), app_id().to_string(), label.clone(), String::new(), &self.qh, *n);
+                // лимит Wayland-сообщения 4 КБ: длинное описание не должно ронять сокет
+                let mut desc = label.clone();
+                if desc.len() > 256 {
+                    let mut end = 256;
+                    while !desc.is_char_boundary(end) {
+                        end -= 1;
+                    }
+                    desc.truncate(end);
+                }
+                let s = self.mgr.register_shortcut(n.to_string(), app_id().to_string(), desc, String::new(), &self.qh, *n);
                 self.have.insert(*n, s);
             }
         }

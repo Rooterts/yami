@@ -261,7 +261,8 @@ fn owned(c: &mut Command) -> &mut Command {
     }
 }
 
-/// заперт ли экран: шелл yami ставит метку; у остальных спрашиваем logind
+/// заперт ли экран: шелл yami ставит метку; у остальных спрашиваем logind напрямую по D-Bus
+/// (работает и под systemd user service без XDG_SESSION_ID и без форка loginctl на каждое нажатие)
 pub(crate) fn session_locked() -> bool {
     if let Some(d) = std::env::var_os("XDG_RUNTIME_DIR") {
         // в метке — ключ сеанса, под которым заперли (сокет niri, подпись Hyprland): метка прошлого сеанса не в счёт
@@ -273,29 +274,47 @@ pub(crate) fn session_locked() -> bool {
             }
         }
     }
-    let Ok(id) = std::env::var("XDG_SESSION_ID") else { return false };
-    if id.is_empty() || id.starts_with('-') {
-        return false;
-    }
-    let Ok(out) = Command::new("loginctl").args(["show-session", "-p", "LockedHint", "--value", "--", &id]).stdin(Stdio::null()).stderr(Stdio::null()).output() else { return false };
-    String::from_utf8_lossy(&out.stdout).trim() == "yes"
+    logind_locked().unwrap_or(false)
+}
+
+fn logind_locked() -> Option<bool> {
+    static SYS: std::sync::OnceLock<Option<zbus::blocking::Connection>> = std::sync::OnceLock::new();
+    let c = SYS.get_or_init(|| zbus::blocking::Connection::system().ok()).as_ref()?;
+    let path: zbus::zvariant::OwnedObjectPath = if let Ok(id) = std::env::var("XDG_SESSION_ID") {
+        let id = id.trim();
+        if !id.is_empty() && !id.starts_with('-') {
+            let mgr = zbus::blocking::Proxy::new(c, "org.freedesktop.login1", "/org/freedesktop/login1", "org.freedesktop.login1.Manager").ok()?;
+            mgr.call("GetSession", &(id,)).ok()?
+        } else {
+            let u = zbus::blocking::Proxy::new(c, "org.freedesktop.login1", "/org/freedesktop/login1/user/self", "org.freedesktop.login1.User").ok()?;
+            u.get_property::<(String, zbus::zvariant::OwnedObjectPath)>("Display").ok()?.1
+        }
+    } else {
+        let u = zbus::blocking::Proxy::new(c, "org.freedesktop.login1", "/org/freedesktop/login1/user/self", "org.freedesktop.login1.User").ok()?;
+        u.get_property::<(String, zbus::zvariant::OwnedObjectPath)>("Display").ok()?.1
+    };
+    let s = zbus::blocking::Proxy::new(c, "org.freedesktop.login1", path, "org.freedesktop.login1.Session").ok()?;
+    s.get_property::<bool>("LockedHint").ok()
 }
 
 /// игра на весь экран: новое окно поверх неё не открываем
 fn fullscreen_in_front() -> bool {
     let json = |prog: &str, args: &[&str]| Command::new(prog).args(args).stderr(Stdio::null()).output().ok().and_then(|o| serde_json::from_slice::<serde_json::Value>(&o.stdout).ok());
     if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
-        return json("hyprctl", &["-j", "activewindow"]).is_some_and(|w| w["fullscreen"].as_i64().unwrap_or(0) == 2);
+        return json("hyprctl", &["-j", "activewindow"]).is_some_and(|w| (w["fullscreen"].as_i64().unwrap_or(0) & 2) != 0);
     }
     if std::env::var_os("NIRI_SOCKET").is_none() {
         return false;
     }
-    let Ok(o) = Command::new("niri").args(["msg", "-j", "focused-window"]).stderr(Stdio::null()).output() else { return false };
-    serde_json::from_slice::<serde_json::Value>(&o.stdout).is_ok_and(|v| v["is_fullscreen"].as_bool() == Some(true))
+    let Some(w) = json("niri", &["msg", "-j", "focused-window"]) else { return false };
+    let Some(o) = json("niri", &["msg", "-j", "focused-output"]) else { return false };
+    let (Some(tw), Some(th)) = (w["layout"]["tile_size"][0].as_f64(), w["layout"]["tile_size"][1].as_f64()) else { return false };
+    let (Some(ow), Some(oh)) = (o["logical"]["width"].as_f64(), o["logical"]["height"].as_f64()) else { return false };
+    ow > 0.0 && oh > 0.0 && (tw - ow).abs() < 2.0 && (th - oh).abs() < 2.0
 }
 
 fn open_path(p: &str) {
-    let _ = Command::new("xdg-open").arg(p).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map(|mut c| std::thread::spawn(move || c.wait()));
+    let _ = Command::new("xdg-open").arg("--").arg(p).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map(|mut c| std::thread::spawn(move || c.wait()));
 }
 
 /// поле /proc/self/mounts: пробел, таб, перевод строки и «\» ядро пишет как \040 \011 \012 \134
