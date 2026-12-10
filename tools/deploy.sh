@@ -23,30 +23,45 @@ done
 # shellcheck source=/dev/null
 [[ -f $MODS/env.sh ]] && . "$MODS/env.sh"
 
-# a locked screen: the restart takes the lock surfaces away for a moment, and a compositor that does not
-# let a new client take the lock (Hyprland without misc:allow_session_lock_restore) then shows its
-# «lockscreen app died» screen until a tty fixes it. Deploy when the screen is unlocked
-if ((!FORCE && !ONLY_MODULES)) && [[ -f ${XDG_RUNTIME_DIR:-/run/user/$UID}/yami-locked ]]; then
-  echo "deploy: the screen is locked, not restarting the shell (use --force)" >&2
-  exit 3
-fi
-if ((!FORCE && !ONLY_MODULES)) && command -v niri >/dev/null && [[ -n ${NIRI_SOCKET:-} ]]; then
-  focus="$(niri msg --json focused-window 2>/dev/null || true)"
-  if grep -qiE '"app_id":"(steam_app_[0-9]+|gamescope|org\.vinegarhq\.Sober|.*\.exe)"' <<<"$focus" ||
-    grep -q '"is_fullscreen":true' <<<"$focus"; then
-    echo "deploy: a game / fullscreen window has focus, not restarting the shell (use --force)" >&2
+# a locked screen or focused game/fullscreen window: checked both before building and right before
+# swapping binaries / restarting the shell (closes the TOCTOU window during cargo build)
+check_busy() {
+  ((FORCE || ONLY_MODULES)) && return 0
+  if [[ -f ${XDG_RUNTIME_DIR:-/run/user/$UID}/yami-locked ]]; then
+    echo "deploy: the screen is locked, not restarting the shell (use --force)" >&2
     exit 3
   fi
-fi
-# the same under Hyprland: its class and fullscreen mode 2 (fullscreen; 1 = maximized)
-if ((!FORCE && !ONLY_MODULES)) && [[ -n ${HYPRLAND_INSTANCE_SIGNATURE:-} ]] && command -v hyprctl >/dev/null; then
-  focus="$(hyprctl -j activewindow 2>/dev/null || true)"
-  if grep -qiE '"class": *"(steam_app_[0-9]+|gamescope|org\.vinegarhq\.Sober|[^"]*\.exe)"' <<<"$focus" ||
-    grep -q '"fullscreen": *2' <<<"$focus"; then
-    echo "deploy: a game / fullscreen window has focus, not restarting the shell (use --force)" >&2
-    exit 3
+  if command -v niri >/dev/null && [[ -n ${NIRI_SOCKET:-} ]]; then
+    local focus out_j tw th ow oh
+    focus="$(niri msg --json focused-window 2>/dev/null || true)"
+    if grep -qiE '"app_id":"(steam_app_[0-9]+|gamescope|org\.vinegarhq\.Sober|.*\.exe)"' <<<"$focus" ||
+      grep -q '"is_fullscreen":true' <<<"$focus"; then
+      echo "deploy: a game / fullscreen window has focus, not restarting the shell (use --force)" >&2
+      exit 3
+    fi
+    # niri exposes fullscreen via tile_size matching focused-output logical size
+    if [[ $focus == *'"tile_size":['* ]]; then
+      out_j="$(niri msg --json focused-output 2>/dev/null || true)"
+      IFS=' ' read -r tw th < <(sed -nE 's/.*"tile_size":\[([0-9]+)(\.[0-9]+)?,([0-9]+)(\.[0-9]+)?\].*/\1 \3/p' <<<"$focus")
+      IFS=' ' read -r ow oh < <(sed -nE 's/.*"logical":\{[^}]*"width":([0-9]+)[^}]*"height":([0-9]+).*/\1 \2/p' <<<"$out_j")
+      if [[ -n ${tw:-} && -n ${ow:-} && $tw -ge $ow && $th -ge $oh && $ow -gt 0 && $oh -gt 0 ]]; then
+        echo "deploy: a game / fullscreen window has focus, not restarting the shell (use --force)" >&2
+        exit 3
+      fi
+    fi
   fi
-fi
+  # the same under Hyprland: its class and fullscreen mode 2 or 3 (fullscreen; 1 = maximized)
+  if [[ -n ${HYPRLAND_INSTANCE_SIGNATURE:-} ]] && command -v hyprctl >/dev/null; then
+    local focus
+    focus="$(hyprctl -j activewindow 2>/dev/null || true)"
+    if grep -qiE '"class": *"(steam_app_[0-9]+|gamescope|org\.vinegarhq\.Sober|[^"]*\.exe)"' <<<"$focus" ||
+      grep -qE '"fullscreen": *[23]\b' <<<"$focus"; then
+      echo "deploy: a game / fullscreen window has focus, not restarting the shell (use --force)" >&2
+      exit 3
+    fi
+  fi
+}
+check_busy
 
 # fast linker when available (mold → lld)
 if [[ -z ${CARGO_ENCODED_RUSTFLAGS:-} ]]; then
@@ -114,6 +129,8 @@ pc="${XDG_CONFIG_HOME:-$HOME/.config}/xdg-desktop-portal/niri-portals.conf"
 old_cast=0
 grep -qs 'ScreenCast=yami;' "$pc" && old_cast=1
 cargo build --release --locked --workspace --manifest-path "$ROOT/shell/Cargo.toml"
+# re-check right before swapping binaries and restarting: the screen could have locked or a game started during build
+check_busy
 # the separate setup window of the development tree is part of the shell now: `yami setup`
 rm -f "$HOME/.local/bin/yami-setup"
 put yami-shell

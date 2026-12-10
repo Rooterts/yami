@@ -24,6 +24,7 @@ package_yami-shell-bin() {
     'grim: screenshots' 'wl-clipboard: clipboard' 'cliphist: clipboard history' 'playerctl: music' 'brightnessctl: brightness'
     'wlsunset: night light' 'kitty: the terminal yami restyles' 'udisks2: automount of drives' 'gvfs: phones and cameras')
   provides=(yami-shell) conflicts=(yami-shell)
+  backup=('etc/xdg/autostart/yami-shell.desktop')
   _put yami-shell
 }
 package_yami-files-bin() {

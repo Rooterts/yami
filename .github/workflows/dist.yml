@@ -15,7 +15,7 @@ jobs:
       - name: build tools
         run: |
           apt-get update -q
-          apt-get install -y -q --no-install-recommends git curl ca-certificates build-essential pkg-config libxkbcommon-dev libpam0g-dev binutils xz-utils
+          apt-get install -y -q --no-install-recommends git openssh-client curl ca-certificates build-essential pkg-config libxkbcommon-dev libpam0g-dev binutils xz-utils
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -28,5 +28,6 @@ jobs:
           while read -r repo tag; do
             [[ -z $repo || $repo == \#* ]] && continue
             git clone -q --depth 1 --branch "$tag" "https://github.com/Trendorin/$repo.git" "../yami-modules/$repo"
+            git -C "../yami-modules/$repo" -c "gpg.ssh.allowedSignersFile=$PWD/keys/allowed_signers" verify-tag "$tag"
           done <modules.lock
       - run: tools/dist.sh --deb --no-sysroot

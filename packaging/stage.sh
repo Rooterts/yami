@@ -4,6 +4,7 @@
 #   stage.sh --prefix /usr --destdir "$pkgdir" [--managed] [--only yami-shell|yami-files|…]
 # --managed leaves the mark that hands updates and modules to the package manager (the updater stays off).
 set -euo pipefail
+shopt -u patsub_replacement 2>/dev/null || true
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PREFIX=/usr DESTDIR="" MANAGED=0 ONLY=""
 while (($#)); do
@@ -35,6 +36,7 @@ if want yami-shell; then
   install -Dm644 -t "$D/share/fonts/yami" "$HERE"/fonts/*.ttf
   install -Dm644 -t "$D/share/licenses/yami-shell" "$HERE"/fonts/OFL-*.txt
   install -Dm644 -t "$D/share/yami" "$HERE/config/kitty/yami.conf" "$HERE/config/fontconfig/50-yami-pixel.conf"
+  install -Dm644 "$HERE/config/fontconfig/50-yami-pixel.conf" "$D/share/fontconfig/conf.avail/50-yami-pixel.conf"
   ((MANAGED)) && install -Dm644 /dev/null "$D/share/yami/package-managed"
   licence yami-shell
   # the shell's services (polkit window, screen sharing, automount): part of the shell's package
@@ -59,5 +61,12 @@ if want yami-greet; then
   install -Dm755 "$HERE/bin/yami-greet" "$D/bin/yami-greet"
   install -Dm755 "$M/yami-greet/greet-session" "$D/libexec/yami/greet-session"
   install -Dm644 -t "$D/share/yami-greet/fonts" "$M/yami-greet/fonts/Tiny5.ttf" "$M/yami-greet/fonts/DotGothic16-Regular.ttf"
+  install -d "$D/lib/tmpfiles.d"
+  cat >"$D/lib/tmpfiles.d/yami-greet.conf" <<'EOF'
+d /var/lib/yami-greet 0755 root root -
+d /var/lib/yami-greet/state 0700 greeter greeter -
+d /var/lib/yami-greet/log 0755 greeter greeter -
+EOF
+  chmod 644 "$D/lib/tmpfiles.d/yami-greet.conf"
   licence yami-greet
 fi

@@ -21,6 +21,7 @@ let
     export PATH=${
       lib.makeBinPath [
         niri
+        pkgs.greetd
         pkgs.coreutils
         pkgs.util-linux
         pkgs.systemd
@@ -84,7 +85,7 @@ in
   config = lib.mkIf cfg.enable (
     lib.mkMerge [
       {
-        programs.niri.enable = true;
+        programs.niri.enable = lib.mkDefault true;
 
         environment.systemPackages =
           [ cfg.package ]

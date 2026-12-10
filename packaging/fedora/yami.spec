@@ -74,7 +74,8 @@ yami-greet.
 %{_bindir}/yami-agents
 %{_datadir}/xdg-desktop-portal/portals/yami-agents.portal
 %{_datadir}/dbus-1/services/org.freedesktop.impl.portal.desktop.yamiagents.service
-%{_sysconfdir}/xdg/autostart/yami-shell.desktop
+%config(noreplace) %{_sysconfdir}/xdg/autostart/yami-shell.desktop
+%{_datadir}/fontconfig/conf.avail/50-yami-pixel.conf
 %{_datadir}/fonts/yami
 %{_datadir}/yami
 %{_datadir}/licenses/yami-shell
@@ -107,5 +108,6 @@ yami-greet.
 %files greet
 %{_bindir}/yami-greet
 %{_prefix}/libexec/yami/greet-session
+%{_prefix}/lib/tmpfiles.d/yami-greet.conf
 %{_datadir}/yami-greet
 %{_datadir}/licenses/yami-greet

@@ -68,7 +68,13 @@ unverified_note() {
 make_sysroot() {
   if [[ -f $SYS/.done ]]; then
     # a sysroot made before the signature was checked, or without Debian's keys
-    if ((STRICT)) && [[ "$(cat "$SYS/.done")" != verified ]]; then unverified_note; fi
+    if [[ "$(cat "$SYS/.done")" != verified ]]; then
+      unverified_note
+      if ((STRICT)); then
+        echo "dist: --strict refuses an unverified sysroot (install debian-archive-keyring and gpgv, then remove $SYS)" >&2
+        return 1
+      fi
+    fi
     return 0
   fi
   command -v clang >/dev/null && command -v ld.lld >/dev/null && command -v bsdtar >/dev/null || { echo "dist: the sysroot build needs clang, lld and bsdtar" >&2; return 1; }
@@ -85,6 +91,10 @@ make_sysroot() {
     state=verified
   else
     unverified_note
+    if ((STRICT)); then
+      echo "dist: --strict refuses to build an unverified sysroot (install debian-archive-keyring and gpgv)" >&2
+      return 1
+    fi
     cp "$tmp/InRelease" "$tmp/Release"
   fi
   want="$(awk '/^SHA256:/ { on = 1; next } /^[A-Z]/ { on = 0 } on && $3 == "main/binary-amd64/Packages.xz" { print $1 }' "$tmp/Release")"
@@ -192,8 +202,13 @@ make_deb() { # package, stage.sh target
       printf 'Section: x11\nPriority: optional\nHomepage: https://github.com/Trendorin/yami\nDescription: %s, part of the yami desktop shell for Wayland\n' "$pkg"
     } >"$ctl/control"
     (cd "$dir" && find . -type f -printf '%P\0' | LC_ALL=C sort -z | xargs -0 md5sum) >"$ctl/md5sums"
+    local ctl_files=(control md5sums)
+    if [[ -d $dir/etc ]]; then
+      (cd "$dir" && find etc -type f -printf '/%p\n' | LC_ALL=C sort) >"$ctl/conffiles"
+      [[ -s $ctl/conffiles ]] && ctl_files+=(conffiles)
+    fi
     local tars=(--sort=name --owner=0 --group=0 --numeric-owner --mtime="@$EPOCH")
-    tar "${tars[@]}" -C "$ctl" -cJf "$ctl/control.tar.xz" control md5sums
+    tar "${tars[@]}" -C "$ctl" -cJf "$ctl/control.tar.xz" "${ctl_files[@]}"
     tar "${tars[@]}" -C "$dir" -cJf "$ctl/data.tar.xz" .
     printf '2.0\n' >"$ctl/debian-binary"
     local to="$OUT/${pkg}_${VER}_amd64.deb"

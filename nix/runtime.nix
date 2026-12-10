@@ -12,6 +12,7 @@ pkgs: {
     glib # gio: drives, phones and network places
     curl
     xwayland-satellite
+    sshfs
   ];
   apps = with pkgs; [
     kitty

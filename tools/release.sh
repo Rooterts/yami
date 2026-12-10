@@ -328,6 +328,15 @@ preflight() { # ver
   else ok "$(t "ключ выпуска" "the release key"): ${k%.pub}"; fi
   # the ready binaries: tools/dist.sh links against an old glibc with clang and lld
   for f in clang ld.lld bsdtar ar xz objdump b2sum sha512sum ssh-keygen; do command -v "$f" >/dev/null || no "$(t "нет программы" "missing program") $f (tools/dist.sh)"; done
+  if [[ -z ${YAMI_RELEASE_DIST:-} ]]; then
+    local hg
+    hg="$(getconf GNU_LIBC_VERSION 2>/dev/null | awk '{print $2}' || true)"
+    if [[ -n $hg ]] && newer "$hg" "2.34"; then
+      command -v gpgv >/dev/null || no "$(t "нет gpgv для проверки sysroot Debian" "missing gpgv for Debian sysroot verification")"
+      [[ -s /usr/share/keyrings/debian-archive-keyring.gpg || -s /usr/share/keyrings/debian-archive-keyring.pgp ]] ||
+        no "$(t "нет debian-archive-keyring для проверки sysroot" "missing debian-archive-keyring for sysroot verification")"
+    fi
+  fi
   gh_ok && ok "gh" || printf '  \e[33m!\e[0m %s\n' "$(t "gh не вошёл: нужен только для публикации (gh auth login)" "gh is not logged in: needed only to publish (gh auth login)")"
   return "$bad"
 }
