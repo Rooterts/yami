@@ -71,7 +71,11 @@ pub fn parse(text: &str) -> (Vec<Line>, bool) {
                 Some(t) => times.push(t),
                 None if times.is_empty() && tag.contains(':') => {
                     if let Some(v) = tag.strip_prefix("offset:") {
-                        offset = v.trim().parse::<f64>().unwrap_or(0.0) / 1000.0;
+                        if let Ok(ms) = v.trim().parse::<f64>() {
+                            if ms.is_finite() {
+                                offset = ms.clamp(-60_000.0, 60_000.0) / 1000.0;
+                            }
+                        }
                     }
                     meta = true;
                     break;
@@ -136,13 +140,15 @@ fn stamp(tag: &str) -> Option<f64> {
     if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
         return None;
     }
-    Some(m.parse::<f64>().ok()? * 60.0 + s.parse::<f64>().ok()?)
+    let v = m.parse::<f64>().ok()? * 60.0 + s.parse::<f64>().ok()?;
+    v.is_finite().then_some(v)
 }
 
 /// найти текст в своей нити → Msg::Lyrics; net — можно спросить lrclib.net
 pub fn fetch(m: &MediaState, net: bool, tx: Sender<Msg>) {
     let key = key(m);
-    let (player, artist, title, len) = (m.player.clone(), m.artist.clone(), m.title.clone(), m.length);
+    let player = if !m.inst.is_empty() { m.inst.clone() } else { m.player.clone() };
+    let (artist, title, len) = (m.artist.clone(), m.title.clone(), m.length);
     std::thread::spawn(move || {
         let text = from_player(&player, "xesam:asText").or_else(|| from_file(&player)).or_else(|| match cached(&key) {
             Some(hit) => hit,
@@ -237,7 +243,8 @@ fn from_net(artist: &str, title: &str, len: f64) -> Result<Option<String>, ()> {
         let o = crate::proc::curl_get(8, 2_000_000, url, q).args(["-w", "\n%{http_code}"]).stderr(std::process::Stdio::null()).output().map_err(|_| ())?;
         let n = o.stdout.iter().rposition(|b| *b == b'\n').ok_or(())?;
         match (o.status.success(), &o.stdout[n + 1..]) {
-            (true, b"200") => Ok(serde_json::from_slice(&o.stdout[..n]).ok()),
+            // при HTTP 200 не-JSON (например HTML captive-портала) считаем ошибкой сети, не «текста нет»
+            (true, b"200") => serde_json::from_slice(&o.stdout[..n]).map(Some).map_err(|_| ()),
             (true, b"404") => Ok(None),
             _ => Err(()),
         }

@@ -50,7 +50,7 @@ pub struct NetState {
 /// а на русской системе он бы ответил по-русски
 fn nm() -> Command {
     let mut c = Command::new("nmcli");
-    c.env("LC_ALL", "C").env("LANG", "C");
+    c.args(["-w", "10"]).env("LC_ALL", "C").env("LANG", "C");
     c
 }
 
@@ -442,8 +442,8 @@ type Objects = HashMap<OwnedObjectPath, HashMap<String, HashMap<String, OwnedVal
 
 fn query_bt() -> BtState {
     let mut s = BtState::default();
-    let Some(c) = SYS.get() else { return s };
-    let Ok(p) = Proxy::new(c, "org.bluez", "/", "org.freedesktop.DBus.ObjectManager") else { return s };
+    let Some(c) = system() else { return s };
+    let Ok(p) = Proxy::new(&c, "org.bluez", "/", "org.freedesktop.DBus.ObjectManager") else { return s };
     let Ok(m) = p.call_method("GetManagedObjects", &()) else { return s };
     let Ok(objs) = m.body().deserialize::<Objects>() else { return s };
     let b = |m: &HashMap<String, OwnedValue>, k: &str| matches!(m.get(k).map(|v| &**v), Some(Value::Bool(true)));
@@ -490,17 +490,21 @@ pub fn spawn_bt(tx: Sender<Msg>) {
             let _ = tx.send(Msg::Bt(query_bt()));
             let Ok(rule) = zbus::MatchRule::builder().msg_type(zbus::message::Type::Signal).sender("org.bluez").map(|r| r.build()) else { return };
             let Ok(it) = MessageIterator::for_match_rule(rule, &c, Some(64)) else { return };
-            let mut last = std::time::Instant::now();
-            for m in it {
-                if m.is_err() {
-                    continue;
+            // пачки сигналов при поиске устройств сворачиваем в один опрос (trailing-edge не теряется)
+            let (btx, brx) = std::sync::mpsc::channel::<()>();
+            std::thread::spawn(move || {
+                for m in it {
+                    if m.is_ok() && btx.send(()).is_err() {
+                        return;
+                    }
                 }
-                // пачки сигналов при поиске устройств — не чаще раза в 300 мс
-                if last.elapsed().as_millis() < 300 {
-                    continue;
+            });
+            while brx.recv().is_ok() {
+                std::thread::sleep(std::time::Duration::from_millis(300));
+                while brx.try_recv().is_ok() {}
+                if tx.send(Msg::Bt(query_bt())).is_err() {
+                    return;
                 }
-                last = std::time::Instant::now();
-                let _ = tx.send(Msg::Bt(query_bt()));
             }
         })
         .ok();
@@ -509,8 +513,8 @@ pub fn spawn_bt(tx: Sender<Msg>) {
 pub fn bt_power(adapter: &str, on: bool, tx: Sender<Msg>) {
     let a = adapter.to_string();
     std::thread::spawn(move || {
-        if let Some(c) = SYS.get() {
-            if let Ok(p) = Proxy::new(c, "org.bluez", a, "org.freedesktop.DBus.Properties") {
+        if let Some(c) = system() {
+            if let Ok(p) = Proxy::new(&c, "org.bluez", a, "org.freedesktop.DBus.Properties") {
                 let _ = p.call_method("Set", &("org.bluez.Adapter1", "Powered", Value::from(on)));
             }
         }
@@ -536,15 +540,15 @@ pub fn bt_toggle_dev(d: BtDev, tx: Sender<Msg>, mut cur: BtState) {
     let _ = tx.send(Msg::Bt(cur));
     std::thread::spawn(move || {
         let mut msg = String::new();
-        if let Some(c) = SYS.get() {
+        if let Some(c) = system() {
             let run = || -> Result<(), zbus::Error> {
-                let dev = Proxy::new(c, "org.bluez", d.path.as_str(), "org.bluez.Device1")?;
+                let dev = Proxy::new(&c, "org.bluez", d.path.as_str(), "org.bluez.Device1")?;
                 if d.connected {
                     return dev.call_method("Disconnect", &()).map(|_| ());
                 }
                 if !d.paired {
                     dev.call_method("Pair", &())?;
-                    let props = Proxy::new(c, "org.bluez", d.path.as_str(), "org.freedesktop.DBus.Properties")?;
+                    let props = Proxy::new(&c, "org.bluez", d.path.as_str(), "org.freedesktop.DBus.Properties")?;
                     let _ = props.call_method("Set", &("org.bluez.Device1", "Trusted", Value::from(true)));
                 }
                 dev.call_method("Connect", &()).map(|_| ())
@@ -563,8 +567,8 @@ pub fn bt_toggle_dev(d: BtDev, tx: Sender<Msg>, mut cur: BtState) {
 pub fn bt_scan(adapter: &str, tx: Sender<Msg>) {
     let a = adapter.to_string();
     std::thread::spawn(move || {
-        let Some(c) = SYS.get() else { return };
-        let Ok(p) = Proxy::new(c, "org.bluez", a, "org.bluez.Adapter1") else { return };
+        let Some(c) = system() else { return };
+        let Ok(p) = Proxy::new(&c, "org.bluez", a, "org.bluez.Adapter1") else { return };
         let _ = p.call_method("StartDiscovery", &());
         let _ = tx.send(Msg::Bt(BtState { op: true, ..query_bt() }));
         std::thread::sleep(std::time::Duration::from_secs(12));
@@ -582,9 +586,9 @@ pub fn bt_forget(adapter: &str, path: &str, tx: Sender<Msg>, mut cur: BtState) {
     let (a, d) = (adapter.to_string(), path.to_string());
     std::thread::spawn(move || {
         let mut msg = String::new();
-        if let Some(c) = SYS.get() {
+        if let Some(c) = system() {
             let run = || -> Result<(), zbus::Error> {
-                let p = Proxy::new(c, "org.bluez", a.as_str(), "org.bluez.Adapter1")?;
+                let p = Proxy::new(&c, "org.bluez", a.as_str(), "org.bluez.Adapter1")?;
                 let dev = zbus::zvariant::ObjectPath::try_from(d.as_str()).map_err(zbus::Error::from)?;
                 p.call_method("RemoveDevice", &(dev,)).map(|_| ())
             };
@@ -608,9 +612,9 @@ pub fn bt_reconnect(paths: Vec<String>, tx: Sender<Msg>) {
     std::thread::Builder::new()
         .name("bt-reconnect".into())
         .spawn(move || {
-            let Some(c) = SYS.get() else { return };
+            let Some(c) = system() else { return };
             for p in &paths {
-                if let Ok(dev) = Proxy::new(c, "org.bluez", p.as_str(), "org.bluez.Device1") {
+                if let Ok(dev) = Proxy::new(&c, "org.bluez", p.as_str(), "org.bluez.Device1") {
                     let _ = dev.call_method("Connect", &());
                 }
             }

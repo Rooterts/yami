@@ -13,11 +13,11 @@ fn key_parts(k: &str) -> (Vec<&'static str>, String) {
     let (raw_mods, raw_key) = crate::keys::split_combo(k);
     let mut mods = vec![];
     for p in raw_mods {
-        match p {
-            "Mod" | "Super" | "Win" => mods.push("SUPER"),
-            "Ctrl" | "Control" => mods.push("CTRL"),
-            "Shift" => mods.push("SHIFT"),
-            "Alt" => mods.push("ALT"),
+        match p.to_ascii_lowercase().as_str() {
+            "mod" | "super" | "win" | "mod4" => mods.push("SUPER"),
+            "ctrl" | "control" => mods.push("CTRL"),
+            "shift" => mods.push("SHIFT"),
+            "alt" | "mod1" => mods.push("ALT"),
             _ => {}
         }
     }

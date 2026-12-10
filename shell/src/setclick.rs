@@ -511,18 +511,21 @@ impl App {
                 "game_apply" => {
                     let p = self.st.game_field.text.trim().to_string();
                     self.st.set.game_apps = p;
+                    self.st.set.sanitize();
                     self.st.field_focus = None;
                     self.settings_changed();
                 }
                 "float_apply" => {
                     let p = self.st.float_field.text.trim().to_string();
                     self.st.set.float_apps = p;
+                    self.st.set.sanitize();
                     self.st.field_focus = None;
                     self.settings_changed();
                 }
                 "cast_apply" => {
                     let p = self.st.cast_field.text.trim().to_string();
                     self.st.set.cast_hide = p;
+                    self.st.set.sanitize();
                     self.st.field_focus = None;
                     self.settings_changed();
                 }

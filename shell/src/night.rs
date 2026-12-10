@@ -16,17 +16,41 @@ pub struct Night {
 
 impl Night {
     pub fn running(&mut self) -> bool {
-        match &mut self.child {
+        let alive = match &mut self.child {
             Some(c) => matches!(c.try_wait(), Ok(None)),
             None => false,
+        };
+        if !alive {
+            // уже собранный PID больше не храним, чтобы stop() не послал SIGTERM чужому процессу
+            self.child = None;
         }
+        alive
     }
     fn stop(&mut self) {
-        if let Some(mut c) = self.child.take() {
-            // wlsunset сам возвращает гамму, когда завершается
-            unsafe { libc::kill(c.id() as i32, libc::SIGTERM) };
-            let _ = c.wait();
+        let Some(mut c) = self.child.take() else { return };
+        if !matches!(c.try_wait(), Ok(None)) {
+            return;
         }
+        // wlsunset сам возвращает гамму, когда завершается; ожидание и SIGKILL fallback — в фоне, без фриза UI
+        let pid = c.id() as i32;
+        if pid > 0 {
+            // SAFETY: pid принадлежит ещё живому дочернему процессу c (try_wait вернул Ok(None))
+            unsafe { libc::kill(pid, libc::SIGTERM) };
+        }
+        std::thread::spawn(move || {
+            let end = std::time::Instant::now() + std::time::Duration::from_secs(2);
+            loop {
+                match c.try_wait() {
+                    Ok(Some(_)) | Err(_) => return,
+                    Ok(None) if std::time::Instant::now() < end => std::thread::sleep(std::time::Duration::from_millis(25)),
+                    Ok(None) => {
+                        let _ = c.kill();
+                        let _ = c.wait();
+                        return;
+                    }
+                }
+            }
+        });
     }
 }
 

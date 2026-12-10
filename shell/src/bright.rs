@@ -130,7 +130,9 @@ pub fn spawn(tx: Sender<Msg>) {
     }
     let _ = std::thread::Builder::new().name("bright".into()).spawn(move || {
         // начальная яркость — для ползунка панели управления, без OSD
-        let mut last = device().and_then(|d| level(&d.1));
+        let primary = device();
+        let primary_name = primary.as_ref().map(|d| d.0.clone());
+        let mut last = primary.as_ref().and_then(|d| level(&d.1));
         if let Some(v) = last {
             let _ = tx.send(Msg::Bright(v, false));
         }
@@ -139,13 +141,35 @@ pub fn spawn(tx: Sender<Msg>) {
         loop {
             // SAFETY: читаем в свой буфер его длины
             let n = unsafe { libc::recv(fd.as_raw_fd(), b.as_mut_ptr() as *mut libc::c_void, b.len(), 0) };
-            if n <= 0 {
-                if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
-                    continue;
-                }
+            if n == 0 {
                 return;
             }
+            if n < 0 {
+                let err = std::io::Error::last_os_error();
+                match err.raw_os_error() {
+                    Some(libc::EINTR) => continue,
+                    // ENOBUFS на netlink случается при пробуждении/hotplug: перечитываем текущую яркость и живём дальше
+                    Some(libc::ENOBUFS) => {
+                        if let Some(v) = device().and_then(|d| level(&d.1)) {
+                            if !last.is_some_and(|l| (l - v).abs() < 0.001) {
+                                last = Some(v);
+                                if tx.send(Msg::Bright(v, false)).is_err() {
+                                    return;
+                                }
+                            }
+                        }
+                        continue;
+                    }
+                    _ => return,
+                }
+            }
             let Some(dp) = devpath(&b[..n as usize]) else { continue };
+            // на ноутбуках с hybrid-GPU пропускаем uevent вторичного устройства подсветки
+            if let Some(ref want) = primary_name {
+                if dp.rsplit('/').next() != Some(want.as_str()) {
+                    continue;
+                }
+            }
             let Some(v) = level(&Path::new("/sys").join(dp.trim_start_matches('/'))) else { continue };
             if last.is_some_and(|l| (l - v).abs() < 0.001) {
                 continue;

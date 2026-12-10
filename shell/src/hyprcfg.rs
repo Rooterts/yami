@@ -38,9 +38,8 @@ fn hypr_dir() -> PathBuf {
     yami_px::paths::config_dir().join("hypr")
 }
 
-/// какой конфиг Hyprland прочтёт, без запущенного Hyprland: свой hyprland.lua — Lua, свой только .conf —
-/// старый; своего нет — по примеру, что поставил пакет (у Lua-версий /usr/share/hypr/hyprland.lua)
-pub fn dialect() -> Dialect {
+/// какой конфиг Hyprland прочтёт по файлам (без IPC)
+pub(crate) fn file_dialect() -> Dialect {
     let d = hypr_dir();
     if d.join("hyprland.lua").exists() {
         return Dialect::Lua;
@@ -57,6 +56,18 @@ pub fn dialect() -> Dialect {
         return Dialect::Legacy;
     }
     Dialect::Lua
+}
+
+/// какой конфиг Hyprland прочтёт: в живой сессии Hyprland сверяемся с живым диалектом, иначе по файлам
+pub fn dialect() -> Dialect {
+    let d = hypr_dir();
+    if d.join("hyprland.lua").exists() || d.join("hyprland.conf").exists() {
+        return file_dialect();
+    }
+    if crate::comp::hyprland() {
+        return crate::hypr::dialect();
+    }
+    file_dialect()
 }
 
 fn ext(d: Dialect) -> &'static str {
@@ -122,11 +133,12 @@ pub fn write_monitors(outs: &[crate::displays::Out]) {
             continue;
         }
         let m = o.modes.get(o.mode).cloned().unwrap_or_default();
-        let mode = format!("{}x{}@{:.2}", m.w, m.h, m.mhz as f64 / 1000.0);
+        let mode = if m.w > 0 && m.h > 0 { format!("{}x{}@{:.2}", m.w, m.h, m.mhz as f64 / 1000.0) } else { "preferred".to_string() };
+        let sc = if o.scale.is_finite() && o.scale > 0.0 { o.scale } else { 1.0 };
         let pos = format!("{}x{}", o.x - mx, o.y - my);
         let tr = TR.iter().position(|t| *t == o.transform).unwrap_or(0);
-        lua += &format!("hl.monitor({{ output = {}, mode = \"{mode}\", position = \"{pos}\", scale = {}, transform = {tr}, vrr = {} }})\n", lua_str(&o.name), o.scale, o.vrr);
-        conf += &format!("monitor = {}, {mode}, {pos}, {}, transform, {tr}, vrr, {}\n", o.name, o.scale, o.vrr);
+        lua += &format!("hl.monitor({{ output = {}, mode = \"{mode}\", position = \"{pos}\", scale = {sc}, transform = {tr}, vrr = {} }})\n", lua_str(&o.name), o.vrr);
+        conf += &format!("monitor = {}, {mode}, {pos}, {sc}, transform, {tr}, vrr, {}\n", o.name, o.vrr);
     }
     let d = dir();
     let a = put(&d.join("monitors.lua"), &lua);
@@ -142,7 +154,7 @@ pub fn write_monitors(outs: &[crate::displays::Out]) {
 }
 
 /// запущенный Hyprland перечитывает конфиг: dofile-части сам он не видит
-fn reload() {
+pub(crate) fn reload() {
     if crate::comp::running() == crate::comp::Comp::Hyprland {
         let _ = crate::hypr::request("reload");
     }
@@ -164,6 +176,12 @@ fn entry(set: &Settings, d: Dialect) -> String {
         Dialect::Lua => {
             // шелл и модули живут в ~/.local/bin, а PATH сеанса (вход через bash на Arch) его может не знать
             t.push_str("local home = os.getenv(\"HOME\") or \"\"\nlocal path = os.getenv(\"PATH\") or \"/usr/bin\"\nif not (\":\" .. path .. \":\"):find(\":\" .. home .. \"/.local/bin:\", 1, true) then hl.env(\"PATH\", home .. \"/.local/bin:\" .. path) end\n");
+            if set.game_ntsync && std::path::Path::new("/dev/ntsync").exists() {
+                t.push_str("hl.env(\"PROTON_USE_NTSYNC\", \"1\")\n");
+            }
+            if set.game_cache {
+                t.push_str("hl.env(\"__GL_SHADER_DISK_CACHE_SKIP_CLEANUP\", \"1\")\nhl.env(\"MESA_SHADER_CACHE_MAX_SIZE\", \"12G\")\n");
+            }
             t.push_str("local cfg = os.getenv(\"XDG_CONFIG_HOME\")\nif not cfg or cfg:sub(1, 1) ~= \"/\" then cfg = home .. \"/.config\" end\nlocal dir = cfg .. \"/yami/hypr/\"\n");
             t.push_str("local function part(name)\n    local f = io.open(dir .. name, \"r\")\n    if not f then return end\n    f:close()\n    local ok, e = pcall(dofile, dir .. name)\n    if not ok then hl.notification.create({ text = \"yami \" .. name .. \": \" .. tostring(e), timeout = 10000 }) end\nend\n");
             for p in PARTS.iter().filter(|p| part_on(set, p)) {
@@ -177,9 +195,16 @@ fn entry(set: &Settings, d: Dialect) -> String {
             t.push_str("end)\n");
         }
         Dialect::Legacy => {
-            // source файла, которого нет, — ошибка конфига: только те, что уже лежат
-            for p in PARTS.iter().filter(|p| part_on(set, p) && dir().join(format!("{p}.conf")).exists()) {
-                t.push_str(&format!("source = ~/.config/yami/hypr/{p}.conf\n"));
+            let base = dir();
+            if set.game_ntsync && std::path::Path::new("/dev/ntsync").exists() {
+                t.push_str("env = PROTON_USE_NTSYNC,1\n");
+            }
+            if set.game_cache {
+                t.push_str("env = __GL_SHADER_DISK_CACHE_SKIP_CLEANUP,1\nenv = MESA_SHADER_CACHE_MAX_SIZE,12G\n");
+            }
+            // source файла, которого нет, — ошибка конфига: только те, что уже лежат (путь от XDG_CONFIG_HOME)
+            for p in PARTS.iter().filter(|p| part_on(set, p) && base.join(format!("{p}.conf")).exists()) {
+                t.push_str(&format!("source = {}\n", base.join(format!("{p}.conf")).display()));
             }
             t.push_str(LOCK_RESTORE_CONF);
             t.push_str("\n# the shell (a second copy exits by itself) and the clipboard history; ~/.local/bin first\n");
@@ -205,7 +230,7 @@ fn look(set: &Settings, d: Dialect) -> String {
     let radius = set.num("win_radius");
     let blur = set.blur_on() || set.blur_term();
     let anim = set.anim();
-    let follow = u8::from(set.focus_follows_mouse);
+    let follow = u8::from(set.focus_follows_mouse && !set.stacking);
     let (tap, nat) = (set.touchpad_tap, set.touchpad_natural);
     let mut t = head(d, "its look of Hyprland: input, gaps, borders, animations, blur");
     match d {
@@ -296,8 +321,12 @@ pub fn colors(cfg: &Path, accent: &str, border: &str, bright: &str) {
         return;
     }
     let d = cfg.join("yami/hypr");
+    let had_conf = d.join("colors.conf").exists();
     let a = put(&d.join("colors.lua"), &format!("{}hl.config({{ general = {{ col = {{ active_border = {}, inactive_border = {} }} }}, group = {{ col = {{ border_active = {}, border_inactive = {} }} }} }})\n-- urgent: {}\n", head(Dialect::Lua, "border colours of the palette"), lua_str(&rgb(accent)), lua_str(&rgb(border)), lua_str(&rgb(accent)), lua_str(&rgb(border)), rgb(bright)));
     let b = put(&d.join("colors.conf"), &format!("{}general {{\n    col.active_border = {}\n    col.inactive_border = {}\n}}\n", head(Dialect::Legacy, "border colours of the palette"), rgb(accent), rgb(border)));
+    if !had_conf && d.join("colors.conf").exists() {
+        let _ = put(&d.join("yami.conf"), &entry(&Settings::load(), Dialect::Legacy));
+    }
     if a || b {
         reload();
     }
@@ -309,15 +338,24 @@ pub fn cursor(cfg: &Path, theme: Option<(&str, i32)>) {
         return;
     }
     let d = cfg.join("yami/hypr");
+    let had_conf = d.join("cursor.conf").exists();
     let Some((name, size)) = theme else {
         let _ = std::fs::remove_file(d.join("cursor.lua"));
         let _ = std::fs::remove_file(d.join("cursor.conf"));
+        // убираем source = .../cursor.conf из yami.conf, чтобы Hyprland Legacy не ругался на пропавший файл
+        if had_conf {
+            let _ = put(&d.join("yami.conf"), &entry(&Settings::load(), Dialect::Legacy));
+            reload();
+        }
         return;
     };
     let _ = put(&d.join("cursor.lua"), &format!("{}hl.env(\"XCURSOR_THEME\", {})\nhl.env(\"XCURSOR_SIZE\", \"{size}\")\nhl.env(\"HYPRCURSOR_SIZE\", \"{size}\")\n", head(Dialect::Lua, "the cursor"), lua_str(name)));
     let _ = put(&d.join("cursor.conf"), &format!("{}env = XCURSOR_THEME,{name}\nenv = XCURSOR_SIZE,{size}\nenv = HYPRCURSOR_SIZE,{size}\n", head(Dialect::Legacy, "the cursor")));
+    if !had_conf && d.join("cursor.conf").exists() {
+        let _ = put(&d.join("yami.conf"), &entry(&Settings::load(), Dialect::Legacy));
+    }
     // запущенному Hyprland — сразу (env действует только на программы, что запустятся потом)
-    if crate::comp::running() == crate::comp::Comp::Hyprland {
+    if crate::comp::running() == crate::comp::Comp::Hyprland && !name.contains(' ') {
         let _ = crate::hypr::request(&format!("setcursor {name} {size}"));
     }
 }
@@ -412,10 +450,10 @@ fn rules(set: &Settings, d: Dialect, curtain: bool) -> String {
             for x in &r {
                 let mut m = vec![];
                 if let Some(c) = alt(&x.class) {
-                    m.push(format!("class:{c}"));
+                    m.push(format!("class:{}", c.replace('#', "\\#")));
                 }
                 if let Some(c) = alt(&x.title) {
-                    m.push(format!("title:{c}"));
+                    m.push(format!("title:{}", c.replace('#', "\\#")));
                 }
                 for (k, v) in &x.does {
                     let name = match *k {
@@ -562,7 +600,7 @@ fn our_line(d: Dialect) -> String {
     match d {
         // XDG_CONFIG_HOME пустой или не абсолютный — не в счёт (как у yami_px::paths::config_dir)
         Dialect::Lua => "do local c = os.getenv(\"XDG_CONFIG_HOME\") if not c or c:sub(1, 1) ~= \"/\" then c = (os.getenv(\"HOME\") or \"\") .. \"/.config\" end local ok, e = pcall(dofile, c .. \"/yami/hypr/yami.lua\") if not ok then hl.notification.create({ text = \"yami: \" .. tostring(e), timeout = 10000 }) end end".into(),
-        Dialect::Legacy => "source = ~/.config/yami/hypr/yami.conf".into(),
+        Dialect::Legacy => format!("source = {}", dir().join("yami.conf").display()),
     }
 }
 
@@ -659,18 +697,67 @@ pub fn connect(mode: Mode) -> Result<String, String> {
     Ok(compcfg::connected_note(fresh, &cfg, saved.as_deref()))
 }
 
-/// убрать строку yami из конфига Hyprland (его вид, клавиши и правила уходят со следующим перечитыванием)
+/// остался ли только стартовый шаблон yami (без пользовательских строк ниже monitor)
+fn is_only_start_template(text: &str, d: Dialect) -> bool {
+    let c = comment(d);
+    let def_mon = match d {
+        Dialect::Lua => "hl.monitor({ output = \"\", mode = \"preferred\", position = \"auto\", scale = \"auto\" })",
+        Dialect::Legacy => "monitor = , preferred, auto, auto",
+    };
+    text.lines().all(|l| {
+        let t = l.trim();
+        t.is_empty() || t.starts_with(c) || t == def_mon
+    })
+}
+
+/// убрать строку yami из конфигов Hyprland (оба возможных файла: hyprland.lua и hyprland.conf)
 pub fn disconnect() -> Result<String, String> {
-    let cfg = real_config()?;
-    let Ok(text) = std::fs::read_to_string(&cfg) else { return Ok(crate::tf!("конфига Hyprland нет", "no Hyprland config", "sem configuração do Hyprland")) };
-    if !connected(&text) {
+    let base = yami_px::paths::config_dir().join("hypr");
+    let mut targets: Vec<(PathBuf, Dialect)> = vec![(base.join("hyprland.lua"), Dialect::Lua), (base.join("hyprland.conf"), Dialect::Legacy)];
+    // если основной путь задан через real_config() иначе — убедимся, что он в списке
+    let primary = config_path();
+    if !targets.iter().any(|(p, _)| *p == primary) {
+        targets.push((primary, dialect()));
+    }
+    let mut done: Vec<String> = vec![];
+    let mut any_exists = false;
+    let heads = BLOCK_HEAD_LUA.to_string() + BLOCK_HEAD_CONF;
+    for (p, d) in targets {
+        if !p.exists() && std::fs::symlink_metadata(&p).is_err() {
+            continue;
+        }
+        any_exists = true;
+        let cfg = compcfg::real_config(&p, &our_line(d))?;
+        let Ok(text) = std::fs::read_to_string(&cfg) else { continue };
+        let out = compcfg::uncomment_ours(&compcfg::drop_block(&text, is_our_line, &heads), comment(d));
+        if !connected(&text) && out == text {
+            continue;
+        }
+        let was_start = text.starts_with("-- Hyprland config. yami's part comes first") || text.starts_with("# Hyprland config. yami's part comes first");
+        if (was_start && is_only_start_template(&out, d)) || compcfg::is_empty_config(&out, comment(d)) {
+            if let Some(bak) = compcfg::latest_backup(&cfg) {
+                if let Ok(orig) = std::fs::read_to_string(&bak) {
+                    compcfg::write_checked(&cfg, Some(&text), &orig, validate)?;
+                    done.push(yami_px::paths::pretty(&cfg));
+                    continue;
+                }
+            }
+            let _ = std::fs::remove_file(&cfg);
+            done.push(yami_px::paths::pretty(&cfg));
+        } else {
+            compcfg::write_checked(&cfg, Some(&text), &out, validate)?;
+            done.push(yami_px::paths::pretty(&cfg));
+        }
+    }
+    if !any_exists {
+        return Ok(crate::tf!("конфига Hyprland нет", "no Hyprland config", "sem configuração do Hyprland"));
+    }
+    if done.is_empty() {
         return Ok(crate::tf!("yami и так не подключён", "yami is not connected", "o yami não está conectado"));
     }
-    let out = compcfg::drop_block(&text, is_our_line, &(BLOCK_HEAD_LUA.to_string() + BLOCK_HEAD_CONF));
-    compcfg::write_checked(&cfg, Some(&text), &out, validate)?;
     let _ = std::fs::create_dir_all(crate::config::state_dir());
     let _ = std::fs::write(off_mark(), "");
-    Ok(crate::tf!("строки yami убраны из {}", "yami's lines are out of {}", "as linhas do yami saíram de {}", yami_px::paths::pretty(&cfg)))
+    Ok(crate::tf!("строки yami убраны из {}", "yami's lines are out of {}", "as linhas do yami saíram de {}", done.join(", ")))
 }
 
 /// первое слово команды автозапуска в строке конфига: exec-once = waybar / hl.exec_cmd("waybar …")

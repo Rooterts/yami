@@ -100,9 +100,12 @@ pub struct Bat {
     pub mins: Option<u32>,
 }
 
-/// заряд батарей системы (не мышек и наушников: у них scope=Device); несколько — по энергии
+/// заряд батарей системы (не мышек и наушников: у них scope=Device); несколько — по энергии,
+/// без смешивания несовместимых единиц (µWh vs µAh vs %)
 fn read_bat() -> Option<Bat> {
-    let (mut now, mut full, mut rate, mut any) = (0.0f64, 0.0f64, 0.0f64, false);
+    let (mut e_now, mut e_full, mut e_rate, mut e_cnt) = (0.0f64, 0.0f64, 0.0f64, 0usize);
+    let (mut c_now, mut c_full, mut c_rate, mut c_cnt) = (0.0f64, 0.0f64, 0.0f64, 0usize);
+    let (mut p_sum, mut p_cnt) = (0.0f64, 0usize);
     let (mut charging, mut plugged, mut discharging) = (false, false, false);
     for e in fs::read_dir("/sys/class/power_supply").ok()?.flatten() {
         let p = e.path();
@@ -110,21 +113,32 @@ fn read_bat() -> Option<Bat> {
         if rd("type") != "Battery" || rd("scope") == "Device" || rd("present") == "0" {
             continue;
         }
-        let num = |k: &str| rd(k).parse::<f64>().ok();
-        let (n, f) = match (num("energy_now").or(num("charge_now")), num("energy_full").or(num("charge_full"))) {
-            (Some(n), Some(f)) if f > 0.0 => {
-                // мощность в тех же единицах, что запас: µW к µWh, µA к µAh
-                rate += if num("energy_now").is_some() { num("power_now") } else { num("current_now") }.unwrap_or(0.0).abs();
-                (n, f)
+        let num = |k: &str| rd(k).parse::<f64>().ok().filter(|v| v.is_finite());
+        let pct_one = if let (Some(n), Some(f)) = (num("energy_now"), num("energy_full")) {
+            if f <= 0.0 {
+                continue;
             }
-            _ => match num("capacity") {
-                Some(c) => (c, 100.0),
-                None => continue,
-            },
+            e_now += n;
+            e_full += f;
+            e_rate += num("power_now").unwrap_or(0.0).abs();
+            e_cnt += 1;
+            n / f * 100.0
+        } else if let (Some(n), Some(f)) = (num("charge_now"), num("charge_full")) {
+            if f <= 0.0 {
+                continue;
+            }
+            c_now += n;
+            c_full += f;
+            c_rate += num("current_now").unwrap_or(0.0).abs();
+            c_cnt += 1;
+            n / f * 100.0
+        } else if let Some(c) = num("capacity") {
+            c
+        } else {
+            continue;
         };
-        now += n;
-        full += f;
-        any = true;
+        p_sum += pct_one.clamp(0.0, 100.0);
+        p_cnt += 1;
         match rd("status").as_str() {
             "Charging" => charging = true,
             "Discharging" => discharging = true,
@@ -132,14 +146,23 @@ fn read_bat() -> Option<Bat> {
             _ => {}
         }
     }
-    if !any {
+    if p_cnt == 0 {
         return None;
     }
     // одна батарея разряжается, другая полная — значит, от батареи
     let plugged = plugged && !discharging && !charging;
-    let left = if charging { full - now } else { now };
-    let mins = (rate > 0.0 && (charging || discharging)).then(|| (left / rate * 60.0).round() as u32).filter(|m| *m > 0 && *m < 100 * 60);
-    Some(Bat { pct: ((now / full.max(1e-9)) * 100.0).round().clamp(0.0, 100.0) as u8, charging, plugged, mins })
+    let (pct, mins) = if e_cnt == p_cnt && e_full > 0.0 {
+        let left = if charging { (e_full - e_now).max(0.0) } else { e_now };
+        let m = (e_rate > 0.0 && (charging || discharging)).then(|| (left / e_rate * 60.0).round() as u32).filter(|m| *m > 0 && *m < 100 * 60);
+        ((e_now / e_full * 100.0).round().clamp(0.0, 100.0) as u8, m)
+    } else if c_cnt == p_cnt && c_full > 0.0 {
+        let left = if charging { (c_full - c_now).max(0.0) } else { c_now };
+        let m = (c_rate > 0.0 && (charging || discharging)).then(|| (left / c_rate * 60.0).round() as u32).filter(|m| *m > 0 && *m < 100 * 60);
+        ((c_now / c_full * 100.0).round().clamp(0.0, 100.0) as u8, m)
+    } else {
+        ((p_sum / p_cnt as f64).round().clamp(0.0, 100.0) as u8, None)
+    };
+    Some(Bat { pct, charging, plugged, mins })
 }
 
 fn find_temp() -> Option<String> {
@@ -221,6 +244,8 @@ impl Sys {
         self.online = iface.is_some();
         if iface.as_deref().unwrap_or("") != self.iface {
             self.wifi = iface.as_ref().is_some_and(|i| std::path::Path::new("/sys/class/net").join(i).join("wireless").exists());
+            // при смене активного интерфейса сбрасываем предыдущие счётчики, чтобы не было ложного пика ГБ/с
+            self.prev_net = None;
         }
         let t = fs::read_to_string("/proc/net/dev").ok()?;
         let (mut rx, mut tx) = (0u64, 0u64);
@@ -249,7 +274,7 @@ impl Sys {
             if let Some((pi, pt)) = self.prev_cpu {
                 let dt = total.saturating_sub(pt) as f32;
                 if dt > 0.0 {
-                    self.cpu = 1.0 - idle.saturating_sub(pi) as f32 / dt;
+                    self.cpu = (1.0 - idle.saturating_sub(pi) as f32 / dt).clamp(0.0, 1.0);
                 }
             }
             self.prev_cpu = Some((idle, total));
@@ -300,15 +325,53 @@ impl Sys {
             self.gpu_temp = 0.0;
             self.gpu_load = 0.0;
         } else if self.want_gpu && self.gpu_sys.is_none() && self.tick.is_multiple_of(3) {
-            let (tx, rx) = std::sync::mpsc::channel();
-            self.gpu_rx = Some(rx);
-            std::thread::spawn(move || {
-                if let Ok(o) = std::process::Command::new("nvidia-smi").args(["--query-gpu=temperature.gpu,utilization.gpu", "--format=csv,noheader,nounits"]).output() {
-                    let s = String::from_utf8_lossy(&o.stdout);
-                    let mut it = s.trim().split(',').map(|x| x.trim().parse::<f32>().unwrap_or(0.0));
-                    let _ = tx.send((it.next().unwrap_or(0.0), it.next().unwrap_or(0.0) / 100.0));
-                }
-            });
+            static GPU_BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            if !GPU_BUSY.swap(true, std::sync::atomic::Ordering::AcqRel) {
+                let (tx, rx) = std::sync::mpsc::channel();
+                self.gpu_rx = Some(rx);
+                std::thread::spawn(move || {
+                    use std::io::Read;
+                    let mut cmd = std::process::Command::new("nvidia-smi");
+                    cmd.args(["--query-gpu=temperature.gpu,utilization.gpu", "--format=csv,noheader,nounits"])
+                        .stdin(std::process::Stdio::null())
+                        .stdout(std::process::Stdio::piped())
+                        .stderr(std::process::Stdio::null());
+                    if let Ok(mut ch) = crate::proc::owned(&mut cmd).spawn() {
+                        let out_pipe = ch.stdout.take();
+                        let reader = out_pipe.map(|mut p| {
+                            std::thread::spawn(move || {
+                                let mut s = String::new();
+                                let _ = p.by_ref().take(65_536).read_to_string(&mut s);
+                                s
+                            })
+                        });
+                        let end = std::time::Instant::now() + std::time::Duration::from_secs(2);
+                        let ok = loop {
+                            match ch.try_wait() {
+                                Ok(Some(st)) => break st.success(),
+                                Ok(None) if std::time::Instant::now() < end => std::thread::sleep(std::time::Duration::from_millis(25)),
+                                _ => {
+                                    let _ = ch.kill();
+                                    let _ = ch.wait();
+                                    break false;
+                                }
+                            }
+                        };
+                        if ok {
+                            if let Some(s) = reader.and_then(|r| r.join().ok()) {
+                                // на multi-GPU берём первую строку
+                                if let Some(first) = s.lines().next() {
+                                    let mut it = first.trim().split(',').map(|x| x.trim().parse::<f32>().unwrap_or(0.0));
+                                    let t = it.next().unwrap_or(0.0);
+                                    let l = (it.next().unwrap_or(0.0) / 100.0).clamp(0.0, 1.0);
+                                    let _ = tx.send((t, l));
+                                }
+                            }
+                        }
+                    }
+                    GPU_BUSY.store(false, std::sync::atomic::Ordering::Release);
+                });
+            }
         }
         // батарея меняется медленно: раз в 5 с (и сразу, если её вставили/вынули — тоже за 5 с)
         if self.tick.is_multiple_of(5) {

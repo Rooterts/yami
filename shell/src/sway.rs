@@ -42,12 +42,14 @@ fn take(s: &mut UnixStream) -> Option<(u32, Value)> {
     }
     let mut b = vec![0u8; len];
     s.read_exact(&mut b).ok()?;
-    Some((kind, serde_json::from_slice(&b).ok()?))
+    let v = serde_json::from_slice(&b).or_else(|_| serde_json::from_str(&String::from_utf8_lossy(&b))).ok()?;
+    Some((kind, v))
 }
 
 pub fn request(kind: u32, body: &str) -> Option<Value> {
     let mut s = UnixStream::connect(socket()?).ok()?;
     let _ = s.set_read_timeout(Some(Duration::from_secs(2)));
+    let _ = s.set_write_timeout(Some(Duration::from_secs(2)));
     put(&mut s, kind, body).ok()?;
     take(&mut s).map(|(_, v)| v)
 }
@@ -72,8 +74,8 @@ pub fn quote(s: &str) -> String {
 pub fn focused_app() -> (String, bool) {
     let Some(t) = request(GET_TREE, "") else { return (String::new(), false) };
     let mut out = (String::new(), false);
-    walk(&t, &mut |n, _, _| {
-        if n["focused"].as_bool() == Some(true) && n["pid"].is_u64() {
+    walk(&t, &mut |n, _, _, _| {
+        if n["focused"].as_bool() == Some(true) && (n["pid"].is_u64() || n["window"].is_u64()) {
             out = (app_of(n), n["fullscreen_mode"].as_u64().unwrap_or(0) > 0);
         }
     });
@@ -84,26 +86,36 @@ fn app_of(n: &Value) -> String {
     n["app_id"].as_str().filter(|s| !s.is_empty()).or(n["window_properties"]["class"].as_str()).unwrap_or("").to_string()
 }
 
-/// обход дерева: узел, имя стола и floating ли он (среди floating_nodes)
-fn walk(n: &Value, f: &mut dyn FnMut(&Value, &str, bool)) {
-    fn go(n: &Value, ws: &str, fl: bool, f: &mut dyn FnMut(&Value, &str, bool)) {
+type WalkFn<'a> = &'a mut dyn FnMut(&Value, &str, bool, (f64, f64));
+
+/// обход дерева: узел, имя стола, floating ли он и смещение (ox, oy) родительского монитора
+fn walk(n: &Value, f: WalkFn<'_>) {
+    fn go(n: &Value, ws: &str, fl: bool, out_pos: (f64, f64), f: WalkFn<'_>) {
+        let out_pos = if n["type"] == "output" {
+            (n["rect"]["x"].as_f64().unwrap_or(0.0), n["rect"]["y"].as_f64().unwrap_or(0.0))
+        } else {
+            out_pos
+        };
         let ws = if n["type"] == "workspace" { n["name"].as_str().unwrap_or("") } else { ws };
-        f(n, ws, fl);
+        f(n, ws, fl, out_pos);
+        // вложенные узлы внутри floating_nodes сохраняют флаг fl
         for c in n["nodes"].as_array().into_iter().flatten() {
-            go(c, ws, false, f);
+            go(c, ws, fl, out_pos, f);
         }
         for c in n["floating_nodes"].as_array().into_iter().flatten() {
-            go(c, ws, true, f);
+            go(c, ws, true, out_pos, f);
         }
     }
-    go(n, "", false, f)
+    go(n, "", false, (0.0, 0.0), f)
 }
 
 /// нить: подписка на события; при обрыве — заново через секунду
 pub fn spawn_stream(send: impl Fn(Value) + Send + 'static) {
     let _ = std::thread::Builder::new().name("sway-events".into()).spawn(move || loop {
         if let Some(mut s) = socket().and_then(|p| UnixStream::connect(p).ok()) {
-            if put(&mut s, SUBSCRIBE, r#"["workspace","window","input","output"]"#).is_ok() && take(&mut s).is_some() {
+            let subscribed = put(&mut s, SUBSCRIBE, r#"["workspace","window","input","output"]"#).is_ok()
+                && take(&mut s).is_some_and(|(_, v)| v["success"].as_bool() == Some(true));
+            if subscribed {
                 let mut known: Option<HashSet<u64>> = None;
                 refresh(&send, &mut known);
                 keyboard(&send, false);
@@ -115,10 +127,13 @@ pub fn spawn_stream(send: impl Fn(Value) + Send + 'static) {
                         _ => state = true,
                     };
                     note(kind, &ev);
-                    // пачка событий за 30 мс — один запрос дерева
-                    while readable(fd, 30) {
+                    // пачка событий за 30 мс (но не дольше 120 мс / 64 событий) — один запрос дерева
+                    let batch_end = std::time::Instant::now() + Duration::from_millis(120);
+                    let mut n_ev = 1usize;
+                    while n_ev < 64 && std::time::Instant::now() < batch_end && readable(fd, 30) {
                         let Some((k, e)) = take(&mut s) else { break };
                         note(k, &e);
+                        n_ev += 1;
                     }
                     if state {
                         refresh(&send, &mut known);
@@ -181,15 +196,16 @@ fn model(tree: &Value, wss: &Value) -> (Vec<Value>, Vec<Value>) {
     // окна; порядок фокуса — по месту в focus-списках не узнать дёшево: фокус — самый свежий
     let mut wins = vec![];
     let mut order = 0.0;
-    walk(tree, &mut |n, wsname, floating| {
-        if !n["pid"].is_u64() || !(n["type"] == "con" || n["type"] == "floating_con") {
+    walk(tree, &mut |n, wsname, floating, (ox, oy)| {
+        // XWayland-окна иногда не имеют _NET_WM_PID, но имеют X11 window id
+        if !(n["pid"].is_u64() || n["window"].is_u64()) || !(n["type"] == "con" || n["type"] == "floating_con") {
             return;
         }
         let Some(id) = n["id"].as_u64() else { return };
         order += 1.0;
         let scratch = wsname == "__i3_scratch";
         let r = &n["rect"];
-        let (x, y, w, h) = (r["x"].as_f64().unwrap_or(0.0), r["y"].as_f64().unwrap_or(0.0), r["width"].as_f64().unwrap_or(0.0), r["height"].as_f64().unwrap_or(0.0));
+        let (x, y, w, h) = (r["x"].as_f64().unwrap_or(0.0) - ox, r["y"].as_f64().unwrap_or(0.0) - oy, r["width"].as_f64().unwrap_or(0.0), r["height"].as_f64().unwrap_or(0.0));
         let focused = n["focused"].as_bool().unwrap_or(false);
         let mut layout = json!({"tile_size": [w, h]});
         if floating {
@@ -209,7 +225,8 @@ fn model(tree: &Value, wss: &Value) -> (Vec<Value>, Vec<Value>) {
 
 fn keyboard(send: &dyn Fn(Value), switched: bool) {
     let Some(v) = request(GET_INPUTS, "") else { return };
-    let Some(k) = v.as_array().and_then(|a| a.iter().find(|i| i["type"] == "keyboard" && i["xkb_layout_names"].is_array())) else { return };
+    // пропускаем виртуальные клавиатуры без раскладок (например Power Button)
+    let Some(k) = v.as_array().and_then(|a| a.iter().find(|i| i["type"] == "keyboard" && i["xkb_layout_names"].as_array().is_some_and(|l| !l.is_empty()))) else { return };
     let names: Vec<String> = k["xkb_layout_names"].as_array().into_iter().flatten().filter_map(|s| s.as_str().map(String::from)).collect();
     let idx = k["xkb_active_layout_index"].as_u64().unwrap_or(0);
     send(json!({"KeyboardLayoutsChanged": {"keyboard_layouts": {"names": names, "current_idx": idx}}}));
@@ -240,10 +257,16 @@ pub fn translate(n: &crate::niri::Niri, a: &Value) -> Option<String> {
         "FocusWorkspaceDown" => "workspace next_on_output".into(),
         "FocusMonitor" => format!("focus output {}", quote(v["output"].as_str()?)),
         "MoveWindowToWorkspace" => {
-            let idx = v["reference"]["Index"].as_u64()? as u32;
-            let out = n.focused_output();
-            let name = n.ws.iter().find(|x| x.idx == idx && x.output == out).map(ws_name).unwrap_or_else(|| idx.to_string());
-            format!("{} move container to workspace {}", con()?, quote(&name))
+            if let Some(id) = v["reference"]["Id"].as_u64() {
+                let name = ws_name(n.ws.iter().find(|w| w.id == id)?);
+                format!("{} move container to workspace {}", con()?, quote(&name))
+            } else {
+                let idx = v["reference"]["Index"].as_u64()? as u32;
+                let win_out = v["window_id"].as_u64().or(v["id"].as_u64()).and_then(|wid| n.win(wid)).and_then(|w| w.ws).and_then(|wsid| n.ws.iter().find(|x| x.id == wsid)).map(|x| x.output.clone());
+                let out = win_out.unwrap_or_else(|| n.focused_output());
+                let name = n.ws.iter().find(|x| x.idx == idx && x.output == out).or_else(|| n.ws.iter().find(|x| x.idx == idx)).map(ws_name).unwrap_or_else(|| idx.to_string());
+                format!("{} move container to workspace {}", con()?, quote(&name))
+            }
         }
         "MoveWindowToMonitor" => format!("{} move container to output {}", con()?, quote(v["output"].as_str()?)),
         "SetWindowWidth" | "SetWindowHeight" => {

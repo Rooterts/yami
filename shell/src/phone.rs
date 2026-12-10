@@ -257,26 +257,36 @@ fn sock() -> PathBuf {
     crate::ipc::path().with_file_name("yami-connect.sock")
 }
 
-/// нить подписки: связь со службой; нет сокета — ждать его создания в XDG_RUNTIME_DIR (inotify)
+/// нить подписки: связь со службой; нет сокета — ждать его создания в XDG_RUNTIME_DIR (inotify);
+/// если остался «мёртвый» файл сокета после падения службы — экспоненциальный backoff до 30 с
 pub fn spawn(tx: calloop::channel::Sender<Msg>) {
-    let _ = std::thread::Builder::new().name("phone".into()).spawn(move || loop {
-        if let Ok(s) = UnixStream::connect(sock()) {
-            if let Ok(mut w) = s.try_clone() {
-                if writeln!(w, "{}", json!({"cmd": "watch"})).is_ok() {
-                    for line in BufReader::new(s).lines() {
-                        let Ok(line) = line else { break };
-                        let Ok(st) = serde_json::from_str::<PState>(&line) else { continue };
-                        if tx.send(Msg::Phone(Some(Box::new(st)))).is_err() {
-                            return;
+    let _ = std::thread::Builder::new().name("phone".into()).spawn(move || {
+        let mut backoff_ms = 150u64;
+        loop {
+            if let Ok(s) = UnixStream::connect(sock()) {
+                if let Ok(mut w) = s.try_clone() {
+                    if writeln!(w, "{}", json!({"cmd": "watch"})).is_ok() {
+                        for line in BufReader::new(s).lines() {
+                            let Ok(line) = line else { break };
+                            let Ok(st) = serde_json::from_str::<PState>(&line) else { continue };
+                            if tx.send(Msg::Phone(Some(Box::new(st)))).is_err() {
+                                return;
+                            }
                         }
                     }
                 }
+                if tx.send(Msg::Phone(None)).is_err() {
+                    return;
+                }
+            } else if sock().exists() {
+                // файл сокета есть, но никто не слушает (ECONNREFUSED) — не крутим inotify 7 раз/с
+                std::thread::sleep(Duration::from_millis(backoff_ms));
+                backoff_ms = (backoff_ms * 2).min(30_000);
+                continue;
             }
-            if tx.send(Msg::Phone(None)).is_err() {
-                return;
-            }
+            backoff_ms = 150;
+            wait_socket();
         }
-        wait_socket();
     });
 }
 
@@ -286,7 +296,7 @@ fn wait_socket() {
     let Ok(c) = std::ffi::CString::new(dir.as_os_str().as_encoded_bytes()) else { return };
     // SAFETY: inotify на свою папку; дескриптор закрывается здесь же
     unsafe {
-        let fd = libc::inotify_init1(libc::IN_CLOEXEC);
+        let fd = libc::inotify_init1(libc::IN_CLOEXEC | libc::IN_NONBLOCK);
         if fd < 0 {
             std::thread::sleep(Duration::from_secs(30));
             return;
@@ -298,8 +308,14 @@ fn wait_socket() {
             let mut buf = [0u8; 4096];
             let until = Instant::now() + Duration::from_secs(600);
             while Instant::now() < until && !sock().exists() {
-                if libc::poll(&mut p, 1, 60_000) > 0 {
-                    libc::read(fd, buf.as_mut_ptr().cast(), buf.len());
+                let r = libc::poll(&mut p, 1, 60_000);
+                if r > 0 {
+                    if (p.revents & (libc::POLLERR | libc::POLLNVAL | libc::POLLHUP)) != 0 {
+                        break;
+                    }
+                    if (p.revents & libc::POLLIN) != 0 {
+                        while libc::read(fd, buf.as_mut_ptr().cast(), buf.len()) > 0 {}
+                    }
                 }
             }
         }
@@ -459,7 +475,8 @@ impl App {
 
 /// выбрать файлы для отправки: yami-files (несколько), иначе zenity
 fn pick_files() -> Vec<String> {
-    let out = if crate::proc::have("yami-files") {
+    let nul_sep = crate::proc::have("yami-files");
+    let out = if nul_sep {
         std::process::Command::new("yami-files").args(["--pick", "open", "--multiple", "--null", "--title"]).arg(crate::i18n::tr("отправить на телефон")).output()
     } else if crate::proc::have("zenity") {
         std::process::Command::new("zenity").args(["--file-selection", "--multiple", "--separator=\n"]).output()
@@ -471,7 +488,8 @@ fn pick_files() -> Vec<String> {
         return vec![];
     }
     let text = String::from_utf8_lossy(&o.stdout).to_string();
-    text.split(['\0', '\n']).map(|s| s.trim()).filter(|s| !s.is_empty()).map(|s| crate::icons::uri_path(s).map(|p| p.display().to_string()).unwrap_or_else(|| s.to_string())).collect()
+    let sep = if nul_sep { '\0' } else { '\n' };
+    text.split(sep).filter(|s| !s.is_empty()).map(|s| crate::icons::uri_path(s).map(|p| p.display().to_string()).unwrap_or_else(|| s.to_string())).collect()
 }
 
 // ── рисование ───────────────────────────────────────────────────────────────
@@ -819,8 +837,8 @@ fn media(ui: &mut Ui, st: &State, m: &PMedia, r: R) {
     ui.cv.text_in(ui.f, PX, R::new(r.x + 30, r.y + 4, r.w - 150, 20), &title, t.text);
     ui.cv.text_in(ui.f, PX, R::new(r.x + 30, r.y + 24, r.w - 150, 20), &m.player, t.text_faint);
     if m.length > 0 {
-        let el = if m.playing { st.phone.at.map(|a| a.elapsed().as_millis() as i64).unwrap_or(0) } else { 0 };
-        let f = ((m.pos + el) as f32 / m.length as f32).clamp(0.0, 1.0);
+        let el = if m.playing { st.phone.at.map(|a| a.elapsed().as_millis().min(i64::MAX as u128) as i64).unwrap_or(0) } else { 0 };
+        let f = (m.pos.saturating_add(el) as f32 / m.length as f32).clamp(0.0, 1.0);
         let bar = R::new(r.x + 30, r.y + 46, r.w - 150, 3);
         ui.cv.fill(bar, t.border);
         ui.cv.fill(R::new(bar.x, bar.y, (bar.w as f32 * f) as i32, bar.h), t.red);
@@ -854,7 +872,7 @@ fn xfers(ui: &mut Ui, st: &State, r: R) {
         let right = match x.state.as_str() {
             "done" => crate::i18n::tr("готово").to_string(),
             "failed" => crate::i18n::tr("не вышло").to_string(),
-            _ if x.total > 0 => format!("{}%", x.done * 100 / x.total.max(1)),
+            _ if x.total > 0 => format!("{}%", ((x.done as u128).saturating_mul(100) / x.total.max(1) as u128).min(100)),
             _ => human(x.done),
         };
         let rw = ui.w(PX, &right) + 4;

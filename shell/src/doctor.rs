@@ -154,7 +154,7 @@ fn services(y: &Sty, problems: &mut u32) {
         ] {
             let label = crate::i18n::select(ru, en);
             match owner(&c, name) {
-                Some(who) if want.map(|w| w == who).unwrap_or(true) => line(y, &y.ok("✓"), label, &who),
+                Some(who) if want.map(|w| w == who || (w == "yami-shell" && who == "yami")).unwrap_or(true) => line(y, &y.ok("✓"), label, &who),
                 Some(who) => line(y, &y.warn("!"), label, &crate::tf!("держит {}, а не шелл", "owned by {}, not the shell", "controlado por {}, não pelo shell", who)),
                 None if want.is_none() && activatable(&c, name) => line(y, &y.ok("✓"), label, &crate::tf!("запустится по запросу", "starts on demand", "inicia sob demanda")),
                 None => {
@@ -255,7 +255,7 @@ pub fn run(y: &Sty) -> i32 {
             problems += 1;
             line(y, &y.warn("·"), "yami ↔ Hyprland", &crate::tf!("не подключён: yami hypr connect (клавиш шелла пока нет)", "not connected: yami hypr connect (the shell's keys are missing)", "não conectado: yami hypr connect (faltam os atalhos do shell)"));
         }
-    } else if which("niri") {
+    } else if other.is_none() && which("niri") {
         let cfg = crate::niricfg::config_path();
         let name = yami_px::paths::pretty(&cfg);
         let ok = std::process::Command::new("niri").arg("validate").arg("-c").arg(&cfg).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().map(|s| s.success()).unwrap_or(false);

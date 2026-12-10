@@ -100,16 +100,24 @@ pub fn game_focused() -> bool {
         Comp::Niri => {
             let Some(v) = crate::niri::request(&serde_json::json!("FocusedWindow")) else { return false };
             let w = &v["Ok"]["FocusedWindow"];
-            (w["app_id"].as_str().unwrap_or("").to_string(), w["is_fullscreen"].as_bool().unwrap_or(false))
+            // в IPC Window у niri нет поля is_fullscreen: сверяем tile_size с логическим размером FocusedOutput
+            let full = crate::niri::request(&serde_json::json!("FocusedOutput")).is_some_and(|ov| {
+                let o = &ov["Ok"]["FocusedOutput"];
+                let (Some(tw), Some(th)) = (w["layout"]["tile_size"][0].as_f64(), w["layout"]["tile_size"][1].as_f64()) else { return false };
+                let (Some(ow), Some(oh)) = (o["logical"]["width"].as_f64(), o["logical"]["height"].as_f64()) else { return false };
+                ow > 0.0 && oh > 0.0 && (tw - ow).abs() < 2.0 && (th - oh).abs() < 2.0
+            });
+            (w["app_id"].as_str().unwrap_or("").to_string(), full)
         }
         Comp::Hyprland => {
             let Some(w) = crate::hypr::json("activewindow") else { return false };
-            (w["class"].as_str().unwrap_or("").to_string(), w["fullscreen"].as_i64().unwrap_or(0) == 2)
+            // fullscreen == 2 (fullscreen) или 3 (fullscreen + maximized)
+            (w["class"].as_str().unwrap_or("").to_string(), (w["fullscreen"].as_i64().unwrap_or(0) & 2) != 0)
         }
         Comp::Sway => crate::sway::focused_app(),
         Comp::Other => return false,
     };
-    id.starts_with("steam_app_") || id == "gamescope" || id.ends_with(".exe") || full
+    id.starts_with("steam_app_") || id == "gamescope" || id == "org.vinegarhq.Sober" || id.ends_with(".exe") || full
 }
 
 #[cfg(test)]

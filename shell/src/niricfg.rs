@@ -275,13 +275,32 @@ pub fn connect(mode: Mode) -> Result<String, String> {
 pub fn disconnect() -> Result<String, String> {
     let cfg = real_config(&config_path())?;
     let Ok(text) = std::fs::read_to_string(&cfg) else { return Ok(crate::tf!("конфига niri нет", "no niri config", "sem configuração do niri")) };
-    if !connected(&text) {
+    let out = compcfg::uncomment_ours(&compcfg::drop_block(&text, is_our_include, BLOCK_HEAD), "//");
+    if !connected(&text) && out == text {
         return Ok(crate::tf!("yami и так не подключён", "yami is not connected", "o yami não está conectado"));
     }
-    compcfg::write_checked(&cfg, Some(&text), &compcfg::drop_block(&text, is_our_include, BLOCK_HEAD), validate)?;
+    // если это был стартовый конфиг yami без пользовательских строк — не оставлять пустой файл без биндов:
+    // вернуть последний .bak-yami-* или удалить файл, чтобы niri сгенерировал свой стартовый
+    let msg = if compcfg::is_empty_config(&out, "//") {
+        if let Some(bak) = compcfg::latest_backup(&cfg) {
+            if let Ok(orig) = std::fs::read_to_string(&bak) {
+                compcfg::write_checked(&cfg, Some(&text), &orig, validate)?;
+                crate::tf!("вернул прежний конфиг niri из {}", "restored previous niri config from {}", "configuração anterior do niri restaurada de {}", yami_px::paths::pretty(&bak))
+            } else {
+                let _ = std::fs::remove_file(&cfg);
+                crate::tf!("стартовый конфиг yami убран (niri создаст свой)", "yami's starting config removed (niri will create its own)", "configuração inicial do yami removida (o niri criará a própria)")
+            }
+        } else {
+            let _ = std::fs::remove_file(&cfg);
+            crate::tf!("стартовый конфиг yami убран (niri создаст свой)", "yami's starting config removed (niri will create its own)", "configuração inicial do yami removida (o niri criará a própria)")
+        }
+    } else {
+        compcfg::write_checked(&cfg, Some(&text), &out, validate)?;
+        crate::tf!("строки yami убраны из {}", "yami's lines are out of {}", "as linhas do yami saíram de {}", yami_px::paths::pretty(&cfg))
+    };
     let _ = std::fs::create_dir_all(crate::config::state_dir());
     let _ = std::fs::write(off_mark(), "");
-    Ok(crate::tf!("строки yami убраны из {}", "yami's lines are out of {}", "as linhas do yami saíram de {}", yami_px::paths::pretty(&cfg)))
+    Ok(msg)
 }
 
 /// конфиг до 3.0, который yami писал целиком: теперь стартовый, со строкой include; свой config.kdl,

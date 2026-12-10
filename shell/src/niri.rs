@@ -130,14 +130,17 @@ fn socket() -> Option<String> {
 }
 
 pub fn request(req: &Value) -> Option<Value> {
+    use std::io::Read;
     let mut s = UnixStream::connect(socket()?).ok()?;
+    let _ = s.set_read_timeout(Some(std::time::Duration::from_secs(2)));
+    let _ = s.set_write_timeout(Some(std::time::Duration::from_secs(2)));
     let mut line = req.to_string();
     line.push('\n');
     s.write_all(line.as_bytes()).ok()?;
-    let mut r = BufReader::new(s);
-    let mut out = String::new();
-    r.read_line(&mut out).ok()?;
-    serde_json::from_str(&out).ok()
+    let mut r = BufReader::new(s.take(16 << 20));
+    let mut raw = Vec::new();
+    r.read_until(b'\n', &mut raw).ok()?;
+    serde_json::from_slice(&raw).or_else(|_| serde_json::from_str(&String::from_utf8_lossy(&raw))).ok()
 }
 
 /// в фокусе игра или окно на весь экран (любой композитор)
@@ -333,12 +336,12 @@ impl Niri {
     pub fn has_windows(&self, ws: u64) -> bool {
         self.wins.iter().any(|w| w.ws == Some(ws) && !self.is_min(w))
     }
-    /// окна стола в порядке колонок, плавающие — после
+    /// окна стола в порядке колонок, плавающие — после (кортежный ключ: большие координаты sway не ломают порядок)
     pub fn windows_on(&self, ws: u64) -> Vec<Win> {
         let mut v: Vec<Win> = self.wins.iter().filter(|w| w.ws == Some(ws) && !self.is_min(w)).cloned().collect();
         v.sort_by_key(|w| match w.layout.col {
-            Some((c, t)) => c as u64 * 1000 + t as u64,
-            None => 1_000_000 + w.id,
+            Some((c, t)) => (0u8, c, t, w.id),
+            None => (1u8, u32::MAX, u32::MAX, w.id),
         });
         v
     }
@@ -375,11 +378,15 @@ impl Niri {
             self.act(json!({"YamiMinimize": {"id": id, "floating": w.floating}}));
             return;
         }
-        // на последний стол этого монитора, он у niri всегда пустой
+        // на последний стол именно этого монитора (по Id, чтобы работало на нефокусированном мониторе)
         let out = w.ws.and_then(|i| self.ws.iter().find(|x| x.id == i)).map(|x| x.output.clone()).unwrap_or_else(|| self.focused_output());
-        let last = self.ws.iter().filter(|x| x.output == out).map(|x| x.idx).max().unwrap_or(1);
+        let last = self.ws.iter().filter(|x| x.output == out).max_by_key(|x| x.idx);
         self.hidden.push(id);
-        self.act(json!({"MoveWindowToWorkspace": {"window_id": id, "reference": {"Index": last}, "focus": false}}));
+        let reference = match last {
+            Some(ws) => json!({"Id": ws.id}),
+            None => json!({"Index": 1}),
+        };
+        self.act(json!({"MoveWindowToWorkspace": {"window_id": id, "reference": reference, "focus": false}}));
     }
     pub fn restore(&mut self, id: u64) {
         if self.comp != crate::comp::Comp::Niri {
@@ -527,6 +534,7 @@ impl Niri {
                 self.hidden.retain(|x| *x != id);
                 self.floated_by_us.retain(|x| *x != id);
                 self.min_order.retain(|x| *x != id);
+                self.min_float.retain(|x| *x != id);
             }
             "WindowFocusChanged" => {
                 let id = d["id"].as_u64();

@@ -57,7 +57,7 @@ impl App {
             .map(|t| {
                 let out = t.outputs.iter().find_map(|o| self.outputs.info(o).and_then(|i| i.name)).unwrap_or_else(|| focus_out.clone());
                 let ws = outs.iter().position(|o| *o == out).map(|i| i as u64 + 1);
-                json!({"id": t.id, "title": t.title, "app_id": t.app_id, "workspace_id": ws, "is_floating": false, "is_focused": t.active, "is_urgent": false, "focus_timestamp": {"secs": t.ts as f64, "nanos": 0}, "layout": {"tile_size": [0, 0]}, "is_minimized": t.min})
+                json!({"id": t.id, "title": t.title, "app_id": t.app_id, "workspace_id": ws, "is_floating": false, "is_focused": t.active, "is_urgent": false, "is_fullscreen": t.full, "focus_timestamp": {"secs": t.ts as f64, "nanos": 0}, "layout": {"tile_size": [0, 0]}, "is_minimized": t.min})
             })
             .collect();
         let _ = self.tx.send(Msg::Niri(json!({"WorkspacesChanged": {"workspaces": ws}})));
@@ -88,7 +88,7 @@ impl App {
             let Value::Object(m) = &a else { continue };
             let Some((k, v)) = m.iter().next() else { continue };
             let id = v["id"].as_u64().or(v["window_id"].as_u64()).unwrap_or(0);
-            let Some(t) = self.wlr.tops.iter().find(|t| t.id == id) else { continue };
+            let Some(t) = self.wlr.tops.iter().find(|t| if id > 0 { t.id == id } else { t.active }) else { continue };
             let Some(h) = &t.h else { continue };
             match k.as_str() {
                 "FocusWindow" | "YamiRestore" => {

@@ -55,7 +55,8 @@ pub fn write_portals(s: &Settings) {
         // сюда каждое изменение настроек, каждый шаг ползунка); без наших бэкендов свой файл не заводим
         let mine = match std::fs::read_to_string(&p) {
             Ok(t) => t.starts_with("# yami:") && t != text,
-            Err(_) => crate::proc::have("yami-files") || crate::proc::have("yami-agents"),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => crate::proc::have("yami-files") || crate::proc::have("yami-agents"),
+            Err(_) => false,
         };
         if mine {
             let _ = std::fs::create_dir_all(&dir);
@@ -125,6 +126,24 @@ impl AgentsCfg {
         std::fs::read_to_string(Self::path()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
     }
 
+    /// кэшированная по mtime версия для отрисовки вкладки настроек (без чтения диска каждый кадр)
+    pub fn load_cached() -> AgentsCfg {
+        type Cache = (Option<std::time::SystemTime>, AgentsCfg);
+        static CACHE: std::sync::Mutex<Option<Cache>> = std::sync::Mutex::new(None);
+        let mtime = std::fs::metadata(Self::path()).and_then(|m| m.modified()).ok();
+        if let Ok(mut g) = CACHE.lock() {
+            if let Some((prev_m, cfg)) = g.as_ref() {
+                if *prev_m == mtime {
+                    return cfg.clone();
+                }
+            }
+            let cfg = Self::load();
+            *g = Some((mtime, cfg.clone()));
+            return cfg;
+        }
+        Self::load()
+    }
+
     /// переключить часть; служба перечитает настройки, когда освободится
     pub fn flip(k: &str) {
         let mut c = AgentsCfg::load();
@@ -174,7 +193,7 @@ pub fn keys_forget(app: &str) {
 
 pub fn tab(ui: &mut Ui, st: &State, b: R) {
     let s = &st.set;
-    let ag = AgentsCfg::load();
+    let ag = AgentsCfg::load_cached();
     let t = ui.t;
     let half = (b.w - 20) / 2;
     let x2 = b.x + half + 20;

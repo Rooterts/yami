@@ -36,9 +36,10 @@ pub fn request(cmd: &str) -> Option<String> {
     let _ = s.set_read_timeout(Some(Duration::from_secs(2)));
     let _ = s.set_write_timeout(Some(Duration::from_secs(2)));
     s.write_all(cmd.as_bytes()).ok()?;
-    let mut out = String::new();
-    s.read_to_string(&mut out).ok()?;
-    Some(out)
+    // читаем байтами с потолком 16 МБ: не-UTF-8 заголовки XWayland/Wine не рвут запрос
+    let mut out = Vec::new();
+    s.take(16 << 20).read_to_end(&mut out).ok()?;
+    Some(String::from_utf8_lossy(&out).into_owned())
 }
 
 pub fn json(what: &str) -> Option<Value> {
@@ -59,7 +60,7 @@ pub fn dialect() -> Dialect {
     *D.get_or_init(|| match request("dispatch hl.dsp.no_op()") {
         Some(r) if r.trim() == "ok" => Dialect::Lua,
         Some(_) => Dialect::Legacy,
-        None => crate::hyprcfg::dialect(),
+        None => crate::hyprcfg::file_dialect(),
     })
 }
 
@@ -192,7 +193,7 @@ pub fn spawn_stream(send: impl Fn(Value) + Send + 'static) {
                 keyboard(&send, false);
                 let fd = std::os::fd::AsRawFd::as_raw_fd(&s);
                 let mut r = BufReader::new(s);
-                let mut line = String::new();
+                let mut raw = Vec::new();
                 let mut casts = Casts::default();
                 loop {
                     // новый показ экрана ждёт, не кончится ли он сам (снимок экрана); не кончился — виден
@@ -204,20 +205,26 @@ pub fn spawn_stream(send: impl Fn(Value) + Send + 'static) {
                             continue;
                         }
                     }
-                    line.clear();
-                    match r.read_line(&mut line) {
+                    raw.clear();
+                    match r.read_until(b'\n', &mut raw) {
                         Ok(0) | Err(_) => break,
                         Ok(_) => {}
                     }
                     let mut due = Due::default();
+                    let line = String::from_utf8_lossy(&raw);
                     classify(line.trim_end(), &mut due, &mut urgent);
-                    // пачка: что пришло следом за 30 мс — одним запросом (открытие окна — пять строк)
-                    while !r.buffer().is_empty() || readable(fd, 30) {
-                        line.clear();
-                        if !matches!(r.read_line(&mut line), Ok(n) if n > 0) {
+                    // пачка: что пришло следом за 30 мс — одним запросом, но не дольше 120 мс / 64 строк
+                    // (иначе частые события замораживают refresh())
+                    let batch_end = std::time::Instant::now() + Duration::from_millis(120);
+                    let mut n_ev = 1usize;
+                    while n_ev < 64 && std::time::Instant::now() < batch_end && (!r.buffer().is_empty() || readable(fd, 30)) {
+                        raw.clear();
+                        if !matches!(r.read_until(b'\n', &mut raw), Ok(n) if n > 0) {
                             break;
                         }
-                        classify(line.trim_end(), &mut due, &mut urgent);
+                        let l = String::from_utf8_lossy(&raw);
+                        classify(l.trim_end(), &mut due, &mut urgent);
+                        n_ev += 1;
                     }
                     if due.state {
                         refresh(&send, &mut known, &urgent, &mut last);

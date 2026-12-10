@@ -47,11 +47,12 @@ impl Out {
     fn cur(&self) -> Mode {
         self.modes.get(self.mode).cloned().unwrap_or_default()
     }
-    /// логический размер: режим с поворотом, делённый на масштаб
+    /// логический размер: режим с поворотом, делённый на масштаб (scale == 0 не роняет в NaN/Inf)
     pub fn size(&self) -> (i32, i32) {
         let m = self.cur();
         let (w, h) = if matches!(self.transform.as_str(), "90" | "270" | "flipped-90" | "flipped-270") { (m.h, m.w) } else { (m.w, m.h) };
-        ((w as f64 / self.scale).round() as i32, (h as f64 / self.scale).round() as i32)
+        let sc = if self.scale.is_finite() && self.scale > 0.0 { self.scale } else { 1.0 };
+        ((w as f64 / sc).round() as i32, (h as f64 / sc).round() as i32)
     }
 }
 
@@ -219,8 +220,11 @@ pub fn kdl(outs: &[Out]) -> String {
             continue;
         }
         let m = o.cur();
-        s += &format!("    mode \"{}x{}@{:.3}\"\n", m.w, m.h, m.mhz as f64 / 1000.0);
-        s += &format!("    scale {}\n", o.scale);
+        if m.w > 0 && m.h > 0 {
+            s += &format!("    mode \"{}x{}@{:.3}\"\n", m.w, m.h, m.mhz as f64 / 1000.0);
+        }
+        let sc = if o.scale.is_finite() && o.scale > 0.0 { o.scale } else { 1.0 };
+        s += &format!("    scale {sc}\n");
         s += &format!("    transform \"{}\"\n", o.transform);
         s += &format!("    position x={} y={}\n", o.x - mx, o.y - my);
         match o.vrr {
@@ -250,12 +254,14 @@ fn fit(d: &Disp, b: R) -> (f64, f64, f64) {
     }
     let x0 = on.iter().map(|o| o.x).min().unwrap() as f64;
     let y0 = on.iter().map(|o| o.y).min().unwrap() as f64;
-    let x1 = on.iter().map(|o| o.x + o.size().0).max().unwrap() as f64;
-    let y1 = on.iter().map(|o| o.y + o.size().1).max().unwrap() as f64;
+    let x1 = on.iter().map(|o| o.x + o.size().0.max(1)).max().unwrap() as f64;
+    let y1 = on.iter().map(|o| o.y + o.size().1.max(1)).max().unwrap() as f64;
+    let dx = (x1 - x0).max(1.0);
+    let dy = (y1 - y0).max(1.0);
     // запас по краям — чтобы было куда тащить
-    let k = ((b.w as f64 - 40.0) / (x1 - x0)).min((b.h as f64 - 24.0) / (y1 - y0)) * 0.7;
-    let ox = x0 - ((b.w as f64 / k) - (x1 - x0)) / 2.0;
-    let oy = y0 - ((b.h as f64 / k) - (y1 - y0)) / 2.0;
+    let k = (((b.w as f64 - 40.0).max(1.0) / dx).min((b.h as f64 - 24.0).max(1.0) / dy) * 0.7).max(0.01);
+    let ox = x0 - ((b.w as f64 / k) - dx) / 2.0;
+    let oy = y0 - ((b.h as f64 / k) - dy) / 2.0;
     (k, ox, oy)
 }
 
@@ -400,23 +406,27 @@ impl App {
                         "res" => {
                             let mut rs: Vec<(i32, i32)> = vec![];
                             for x in &o.modes {
-                                if !rs.contains(&(x.w, x.h)) {
+                                if x.w > 0 && x.h > 0 && !rs.contains(&(x.w, x.h)) {
                                     rs.push((x.w, x.h));
                                 }
                             }
-                            rs.sort_by_key(|r| -(r.0 * r.1));
-                            let j = rs.iter().position(|r| *r == (m.w, m.h)).map(|j| (j + 1) % rs.len()).unwrap_or(0);
-                            let (w, h) = rs[j];
-                            // та же частота, если есть, иначе самая высокая
-                            let same = o.modes.iter().position(|x| x.w == w && x.h == h && (x.mhz - m.mhz).abs() < 500);
-                            let best = o.modes.iter().enumerate().filter(|(_, x)| x.w == w && x.h == h).max_by_key(|(_, x)| x.mhz).map(|(j, _)| j);
-                            o.mode = same.or(best).unwrap_or(o.mode);
+                            if !rs.is_empty() {
+                                rs.sort_by_key(|r| -(r.0 * r.1));
+                                let j = rs.iter().position(|r| *r == (m.w, m.h)).map(|j| (j + 1) % rs.len()).unwrap_or(0);
+                                let (w, h) = rs[j];
+                                // та же частота, если есть, иначе самая высокая
+                                let same = o.modes.iter().position(|x| x.w == w && x.h == h && (x.mhz - m.mhz).abs() < 500);
+                                let best = o.modes.iter().enumerate().filter(|(_, x)| x.w == w && x.h == h).max_by_key(|(_, x)| x.mhz).map(|(j, _)| j);
+                                o.mode = same.or(best).unwrap_or(o.mode);
+                            }
                         }
                         "hz" => {
                             let mut hs: Vec<(usize, i32)> = o.modes.iter().enumerate().filter(|(_, x)| x.w == m.w && x.h == m.h).map(|(j, x)| (j, x.mhz)).collect();
-                            hs.sort_by_key(|h| -h.1);
-                            let j = hs.iter().position(|h| h.0 == o.mode).map(|j| (j + 1) % hs.len()).unwrap_or(0);
-                            o.mode = hs.get(j).map(|h| h.0).unwrap_or(o.mode);
+                            if !hs.is_empty() {
+                                hs.sort_by_key(|h| -h.1);
+                                let j = hs.iter().position(|h| h.0 == o.mode).map(|j| (j + 1) % hs.len()).unwrap_or(0);
+                                o.mode = hs.get(j).map(|h| h.0).unwrap_or(o.mode);
+                            }
                         }
                         "scale" => {
                             let j = SCALES.iter().position(|s| (s - o.scale).abs() < 0.01).map(|j| (j + 1) % SCALES.len()).unwrap_or(0);

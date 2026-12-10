@@ -140,8 +140,31 @@ pub fn popup(ui: &mut Ui, st: &State, b: R) {
 
 /// кто читает поток PipeWire `node`: узел на том конце связи → его программа (или её клиент)
 fn pw_who(node: u32) -> Option<String> {
-    let o = std::process::Command::new("pw-dump").stderr(std::process::Stdio::null()).output().ok()?;
-    let all: Value = serde_json::from_slice(&o.stdout).ok()?;
+    use std::io::Read;
+    let mut cmd = std::process::Command::new("pw-dump");
+    cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null());
+    let mut ch = crate::proc::owned(&mut cmd).spawn().ok()?;
+    let mut stdout = ch.stdout.take()?;
+    let reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = stdout.by_ref().take(8 << 20).read_to_end(&mut buf);
+        buf
+    });
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    loop {
+        match ch.try_wait() {
+            Ok(Some(st)) if st.success() => break,
+            Ok(Some(_)) => return None,
+            Ok(None) if std::time::Instant::now() < end => std::thread::sleep(std::time::Duration::from_millis(20)),
+            _ => {
+                let _ = ch.kill();
+                let _ = ch.wait();
+                return None;
+            }
+        }
+    }
+    let out = reader.join().ok()?;
+    let all: Value = serde_json::from_slice(&out).ok()?;
     let objs = all.as_array()?;
     let by_id = |id: u64| objs.iter().find(|x| x["id"].as_u64() == Some(id));
     let props = |x: &Value, k: &str| x["info"]["props"][k].as_str().map(str::to_string);

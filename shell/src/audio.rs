@@ -275,10 +275,15 @@ pub fn spawn(tx: Sender<Msg>) {
     let (stx, srx) = mpsc::channel::<Vec<String>>();
     let _ = SET.set(stx);
     std::thread::spawn(move || {
+        // склеивать можно только абсолютные команды ползунка (без +/- и не toggle),
+        // иначе пропадают шаги громкости или инвертируется mute
+        let coalescable = |cmd: &[String]| {
+            matches!(cmd.first().map(String::as_str), Some("set-sink-volume" | "set-source-volume" | "set-sink-input-volume"))
+                && cmd.get(2).is_some_and(|v| !v.starts_with('+') && !v.starts_with('-'))
+        };
         while let Ok(mut a) = srx.recv() {
-            // ползунок: берём только последнюю из накопившихся похожих
             while let Ok(b) = srx.try_recv() {
-                if b.first() != a.first() || b.get(1) != a.get(1) {
+                if !(coalescable(&a) && coalescable(&b) && b.first() == a.first() && b.get(1) == a.get(1)) {
                     let _ = Command::new("pactl").args(&a).status();
                 }
                 a = b;
@@ -413,11 +418,14 @@ fn viz_thread(tx: Sender<Msg>) {
             const CHUNK: usize = 512;
             let (mut ring, mut re, mut im) = (vec![0f32; N], vec![0f32; N], vec![0f32; N]);
             let mut buf = vec![0u8; CHUNK * 2];
+            let mut fail_wait = 1u64;
             loop {
                 if !VIZ_ON.load(Ordering::SeqCst) {
+                    fail_wait = 1;
                     std::thread::park();
                     continue;
                 }
+                let started = std::time::Instant::now();
                 let Ok(mut c) = crate::proc::owned(
                     Command::new("parec")
                         .args(["--raw", "--format=s16le", "--rate=44100", "--channels=1", "--latency-msec=20", "-d", "@DEFAULT_MONITOR@"])
@@ -431,6 +439,8 @@ fn viz_thread(tx: Sender<Msg>) {
                 let Some(mut out) = c.stdout.take() else {
                     let _ = c.kill();
                     let _ = c.wait();
+                    std::thread::sleep(std::time::Duration::from_secs(fail_wait));
+                    fail_wait = (fail_wait * 2).min(10);
                     continue;
                 };
                 ring.fill(0.0);
@@ -478,6 +488,16 @@ fn viz_thread(tx: Sender<Msg>) {
                 let _ = c.kill();
                 let _ = c.wait();
                 let _ = tx.send(Msg::Viz(vec![]));
+                // если parec сразу умер при активном эквалайзере (рестарт PipeWire / нет монитора) —
+                // делаем backoff вместо 100% CPU цикла
+                if VIZ_ON.load(Ordering::SeqCst) {
+                    if started.elapsed().as_secs() < 2 {
+                        std::thread::sleep(std::time::Duration::from_secs(fail_wait));
+                        fail_wait = (fail_wait * 2).min(10);
+                    } else {
+                        fail_wait = 1;
+                    }
+                }
             }
         })
         .ok();

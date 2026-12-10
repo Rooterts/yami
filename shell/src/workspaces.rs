@@ -178,7 +178,7 @@ pub fn slots(st: &State, out: &str, c: &WsCfg) -> Vec<Slot> {
 }
 
 fn roman(n: u32) -> String {
-    const R: [&str; 21] = ["", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII", "XIII", "XIV", "XV", "XVI", "XVII", "XVIII", "XIX", "XX"];
+    const R: [&str; 21] = ["0", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII", "XIII", "XIV", "XV", "XVI", "XVII", "XVIII", "XIX", "XX"];
     R.get(n as usize).map(|s| s.to_string()).unwrap_or_else(|| n.to_string())
 }
 

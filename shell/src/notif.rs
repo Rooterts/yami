@@ -257,7 +257,14 @@ impl App {
     pub fn on_notif(&mut self, n: Incoming) {
         let tm = local_now();
         let critical = n.urgency >= 2;
-        let life = if n.timeout > 0 { n.timeout as f32 / 1000.0 } else { self.st.set.notif_timeout as f32 };
+        // по спецификации freedesktop: 0 = не истекает само, <0 = таймаут сервера по умолчанию
+        let life = if n.timeout == 0 {
+            f32::INFINITY
+        } else if n.timeout > 0 {
+            (n.timeout as f32 / 1000.0).max(1.0)
+        } else {
+            self.st.set.notif_timeout as f32
+        };
         let note = Note {
             id: n.id,
             app: n.app,
@@ -283,6 +290,9 @@ impl App {
         } else {
             ns.history.insert(0, note);
             ns.history.truncate(self.st.set.notif_history.clamp(10, 500) as usize);
+            // убираем из popups/leaving карточки, вытесненные из history (иначе критическая застрянет)
+            ns.popups.retain(|pid| ns.history.iter().any(|h| h.id == *pid));
+            ns.leaving.retain(|(pid, _)| ns.history.iter().any(|h| h.id == *pid));
         }
         if (!quiet || critical) && !self.st.locked {
             ns.popups.retain(|x| *x != id);
@@ -321,13 +331,15 @@ impl App {
                     continue;
                 }
                 if let Some(n) = ns.history.iter_mut().find(|n| n.id == id) {
-                    if n.critical {
+                    if n.critical || !n.life.is_finite() {
                         continue;
                     }
                     n.left -= dt;
                     if n.left <= 0.0 {
                         gone.push(id);
                     }
+                } else {
+                    gone.push(id);
                 }
             }
         }

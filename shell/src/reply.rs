@@ -39,17 +39,27 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
 }
 
 impl App {
-    /// «ответить» на карточке: окно ответа на это уведомление
+    /// «ответить» на карточке: окно ответа на это уведомление (если уже открыто — переключаем цель)
     pub fn reply_open(&mut self, id: u32) {
         let (app, summary) = self.st.notifs.get(id).map(|n| (n.app.clone(), n.summary.clone())).unwrap_or_default();
+        self.st.reply.field.wipe();
         self.st.reply = Reply { id, app, summary, field: Field::default(), phone: None };
-        self.toggle_modal(Modal::Reply, false);
+        if self.st.modal == Some(Modal::Reply) {
+            self.dirty(&SKind::Modal);
+        } else {
+            self.toggle_modal(Modal::Reply, false);
+        }
     }
 
     /// «ответить» на уведомление телефона из всплывашки: то же окно, ответ уходит службе телефона
     pub fn reply_phone(&mut self, dev: String, key: String, app: String, summary: String) {
+        self.st.reply.field.wipe();
         self.st.reply = Reply { id: 0, app, summary, field: Field::default(), phone: Some((dev, key)) };
-        self.toggle_modal(Modal::Reply, false);
+        if self.st.modal == Some(Modal::Reply) {
+            self.dirty(&SKind::Modal);
+        } else {
+            self.toggle_modal(Modal::Reply, false);
+        }
     }
 
     pub fn reply_send(&mut self) {

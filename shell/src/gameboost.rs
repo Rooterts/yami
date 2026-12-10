@@ -53,15 +53,17 @@ pub struct Boost {
 /// сменился фокус игры: зарегистрировать / снять в GameMode. Вызовы D-Bus — в нити: поток
 /// Wayland никогда не ждёт демонов
 pub fn focus(set: &crate::config::Settings, b: &mut Boost, pid: Option<u32>) {
-    let old = std::mem::replace(&mut b.pid, pid);
-    if old == pid || !set.game_gamemode {
+    // при выключении настройки во время игры нужно всё равно снять регистрацию прошлой игры
+    let want = if set.game_gamemode { pid } else { None };
+    let old = std::mem::replace(&mut b.pid, want);
+    if old == want {
         return;
     }
     let mut ops = vec![];
     if let Some(p) = old {
         ops.push(("UnregisterGame", p));
     }
-    if let Some(p) = pid {
+    if let Some(p) = want {
         ops.push(("RegisterGame", p));
     }
     send(ops);

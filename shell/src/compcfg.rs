@@ -105,10 +105,34 @@ pub fn comment_out(o: &Other) -> Result<String, String> {
 
 // ── строка yami ──────────────────────────────────────────────────────────────
 
-/// свой конфиг: шапка yami и его строка — после первых комментариев, всё остальное ниже и главнее
+/// свой конфиг: шапка yami и его строка — после первых комментариев (включая блочные Lua `--[[ ... ]]`),
+/// всё остальное ниже и главнее
 pub fn insert_block(text: &str, comment: &str, head: &str, line: &str) -> String {
     let lines: Vec<&str> = text.lines().collect();
-    let at = lines.iter().position(|l| !(l.trim().is_empty() || l.trim_start().starts_with(comment))).unwrap_or(lines.len());
+    let mut at = 0;
+    let mut in_lua_block = false;
+    while at < lines.len() {
+        let t = lines[at].trim();
+        if in_lua_block {
+            if t.contains("]]") {
+                in_lua_block = false;
+            }
+            at += 1;
+            continue;
+        }
+        if comment == "--" && t.starts_with("--[[") {
+            if !t[4..].contains("]]") {
+                in_lua_block = true;
+            }
+            at += 1;
+            continue;
+        }
+        if t.is_empty() || t.starts_with(comment) {
+            at += 1;
+            continue;
+        }
+        break;
+    }
     let mut out = lines[..at].join("\n");
     if !out.is_empty() && !out.ends_with("\n\n") {
         out.push_str(if out.ends_with('\n') { "\n" } else { "\n\n" });
@@ -143,6 +167,53 @@ pub fn drop_block(text: &str, ours: impl Fn(&str) -> bool, head: &str) -> String
     }
     let out: Vec<&str> = lines.iter().zip(&drop).filter(|(_, d)| !**d).map(|(l, _)| *l).collect();
     out.join("\n") + "\n"
+}
+
+/// вернуть строки автозапуска, которые yami закомментировал через comment_out_in (`// yami: …`, `-- yami: …`, `# yami: …`)
+pub fn uncomment_ours(text: &str, comment: &str) -> String {
+    let pref = format!("{comment} yami: ");
+    let mut changed = false;
+    let out: Vec<&str> = text
+        .lines()
+        .map(|l| {
+            if let Some(rest) = l.strip_prefix(&pref) {
+                // не трогаем служебные комментарии самого yami (шапки и подсказки), возвращаем только строки автозапуска
+                let t = rest.trim_start();
+                if t.starts_with("spawn") || t.starts_with("exec") || t.contains("exec_cmd(") {
+                    changed = true;
+                    return rest;
+                }
+            }
+            l
+        })
+        .collect();
+    if changed {
+        out.join("\n") + "\n"
+    } else {
+        text.to_string()
+    }
+}
+
+/// последний бэкап, созданный compcfg::backup рядом с cfg (`<имя>.bak-yami-*`)
+pub fn latest_backup(cfg: &Path) -> Option<PathBuf> {
+    let dir = cfg.parent()?;
+    let pref = format!("{}.bak-yami-", cfg.file_name()?.to_str()?);
+    let mut best: Option<(String, PathBuf)> = None;
+    for e in std::fs::read_dir(dir).ok()?.flatten() {
+        let name = e.file_name().to_string_lossy().to_string();
+        if name.starts_with(&pref) && e.path().is_file() && best.as_ref().is_none_or(|(b, _)| name > *b) {
+            best = Some((name, e.path()));
+        }
+    }
+    best.map(|(_, p)| p)
+}
+
+/// в тексте конфига нет ни одной значимой строки (только пустые и комментарии)
+pub fn is_empty_config(text: &str, comment: &str) -> bool {
+    text.lines().all(|l| {
+        let t = l.trim();
+        t.is_empty() || t.starts_with(comment)
+    })
 }
 
 /// записать конфиг и дать композитору его проверить; не принял — прежний текст обратно (или файла снова нет)

@@ -71,11 +71,18 @@ fn send(m: Msg) {
     }
 }
 
-/// ddcutil с таймаутом: зависшая шина не держит нить вечно
+/// ddcutil с таймаутом: stdout читается параллельно (большой вывод не дедлочит пайп)
 fn run(args: &[String], limit: Duration) -> Option<String> {
+    use std::io::Read;
     let mut c = Command::new("ddcutil");
     c.args(args).env("LC_ALL", "C").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
     let mut ch = crate::proc::owned(&mut c).spawn().ok()?;
+    let mut stdout = ch.stdout.take()?;
+    let reader = std::thread::spawn(move || {
+        let mut out = String::new();
+        let _ = stdout.by_ref().take(1 << 20).read_to_string(&mut out);
+        out
+    });
     let end = Instant::now() + limit;
     loop {
         match ch.try_wait() {
@@ -88,33 +95,35 @@ fn run(args: &[String], limit: Duration) -> Option<String> {
             }
         }
     }
-    let mut out = String::new();
-    use std::io::Read;
-    ch.stdout.take()?.read_to_string(&mut out).ok()?;
-    Some(out)
+    reader.join().ok()
 }
 
 /// `ddcutil detect`: разделы «Display N» (у «Invalid display» DDC не отвечает). Шина из «I2C bus»,
 /// выход из «DRM connector» (у ddcutil 2 — «DRM_connector») без «cardN-», модель из «Monitor:»
 /// (мфг:модель:серийный, вывод --brief) или «Model:» (полный вывод)
 pub fn parse_detect(t: &str) -> Vec<Mon> {
-    let mut v: Vec<Mon> = vec![];
-    let mut cur: Option<Mon> = None;
+    let mut v: Vec<(Mon, bool)> = vec![];
+    let mut cur: Option<(Mon, bool)> = None;
     for l in t.lines() {
         if !l.starts_with(' ') && !l.starts_with('\t') {
             if let Some(m) = cur.take() {
                 v.push(m);
             }
             if l.trim_start().starts_with("Display ") {
-                cur = Some(Mon::default());
+                cur = Some((Mon::default(), false));
             }
             continue;
         }
-        let Some(m) = cur.as_mut() else { continue };
+        let Some((m, has_bus)) = cur.as_mut() else { continue };
         let Some((k, val)) = l.trim().split_once(':') else { continue };
         let val = val.trim();
         match k.trim() {
-            "I2C bus" => m.bus = val.rsplit('-').next().and_then(|n| n.parse().ok()).unwrap_or(0),
+            "I2C bus" => {
+                if let Some(b) = val.rsplit('-').next().and_then(|n| n.parse().ok()) {
+                    m.bus = b;
+                    *has_bus = true;
+                }
+            }
             "DRM connector" | "DRM_connector" => m.out = val.split_once('-').map(|(_, o)| o).unwrap_or(val).to_string(),
             "Monitor" if m.name.is_empty() => m.name = val.split(':').nth(1).unwrap_or("").trim().to_string(),
             "Model" if m.name.is_empty() => m.name = val.to_string(),
@@ -124,8 +133,9 @@ pub fn parse_detect(t: &str) -> Vec<Mon> {
     if let Some(m) = cur {
         v.push(m);
     }
+    // принимаем и /dev/i2c-0 (bus == 0 валиден, отсекаем только записи без строки I2C bus)
+    let mut v: Vec<Mon> = v.into_iter().filter(|(_, has_bus)| *has_bus).map(|(m, _)| m).collect();
     // имя — только печатное и короткое: оно рисуется в панели
-    v.retain(|m| m.bus > 0);
     for m in &mut v {
         m.name = m.name.chars().filter(|c| !c.is_control()).take(40).collect();
         m.out = m.out.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(24).collect();
@@ -136,20 +146,29 @@ pub fn parse_detect(t: &str) -> Vec<Mon> {
     v
 }
 
-/// `ddcutil getvcp 10 --brief`: «VCP 10 C 50 100» → 0.5
-pub fn parse_vcp(t: &str) -> Option<f32> {
+/// `ddcutil getvcp 10 --brief`: «VCP 10 C 50 100» → (0.5, 100)
+fn parse_vcp_max(t: &str) -> Option<(f32, u32)> {
     let w: Vec<&str> = t.lines().find(|l| l.starts_with("VCP 10 "))?.split_whitespace().collect();
-    let (cur, max) = (w.get(3)?.parse::<f32>().ok()?, w.get(4)?.parse::<f32>().ok()?);
-    (max > 0.0).then(|| (cur / max).clamp(0.0, 1.0))
+    let (cur, max) = (w.get(3)?.parse::<f32>().ok()?, w.get(4)?.parse::<u32>().ok()?);
+    (max > 0).then(|| ((cur / max as f32).clamp(0.0, 1.0), max))
+}
+
+/// `ddcutil getvcp 10 --brief`: «VCP 10 C 50 100» → 0.5
+#[cfg(test)]
+pub fn parse_vcp(t: &str) -> Option<f32> {
+    parse_vcp_max(t).map(|(v, _)| v)
 }
 
 fn bus_arg(bus: u32) -> String {
     format!("--bus={bus}")
 }
 
-fn read(bus: u32) -> Option<f32> {
-    parse_vcp(&run(&[bus_arg(bus), "--brief".into(), "getvcp".into(), "10".into()], Duration::from_secs(5))?)
+fn read_with_max(bus: u32) -> Option<(f32, u32)> {
+    parse_vcp_max(&run(&[bus_arg(bus), "--brief".into(), "getvcp".into(), "10".into()], Duration::from_secs(5))?)
 }
+
+/// шины i2c и реальный максимум VCP 10 каждого найденного монитора (переживают сон воркера)
+static KNOWN: Mutex<Vec<(u32, u32)>> = Mutex::new(Vec::new());
 
 /// шины i2c есть и открываются ли (ddcutil молча не найдёт ничего — скажем почему)
 fn i2c() -> Why {
@@ -174,14 +193,19 @@ fn detect_now() -> Ddc {
         return Ddc { why, ..Default::default() };
     }
     let mut mons = run(&["--brief".into(), "detect".into()], Duration::from_secs(30)).map(|t| parse_detect(&t)).unwrap_or_default();
+    let mut known_next: Vec<(u32, u32)> = vec![];
     // монитор, который не отдал яркость, двигать нечем
-    mons.retain_mut(|m| match read(m.bus) {
-        Some(v) => {
+    mons.retain_mut(|m| match read_with_max(m.bus) {
+        Some((v, max)) => {
             m.val = v;
+            known_next.push((m.bus, max));
             true
         }
         None => false,
     });
+    if let Ok(mut k) = KNOWN.lock() {
+        *k = known_next;
+    }
     Ddc { why: if mons.is_empty() { Why::Silent } else { Why::Ok }, mons, ..Default::default() }
 }
 
@@ -189,33 +213,36 @@ fn kick() {
     if BUSY.swap(true, Ordering::SeqCst) {
         return;
     }
-    let _ = std::thread::Builder::new().name("ddc".into()).spawn(|| {
-        let mut known: Vec<u32> = vec![];
-        loop {
-            let w = WORK.lock().map(|mut w| std::mem::take(&mut *w)).unwrap_or_default();
-            if !w.detect && !w.read && w.set.is_empty() {
-                BUSY.store(false, Ordering::SeqCst);
-                // пока гасли, пришла новая работа — взять её самим, если никто не взял
-                let more = WORK.lock().is_ok_and(|w| w.detect || w.read || !w.set.is_empty());
-                if more && !BUSY.swap(true, Ordering::SeqCst) {
-                    continue;
-                }
-                return;
+    let _ = std::thread::Builder::new().name("ddc".into()).spawn(|| loop {
+        let w = WORK.lock().map(|mut w| std::mem::take(&mut *w)).unwrap_or_default();
+        if !w.detect && !w.read && w.set.is_empty() {
+            BUSY.store(false, Ordering::SeqCst);
+            // пока гасли, пришла новая работа — взять её самим, если никто не взял
+            let more = WORK.lock().is_ok_and(|w| w.detect || w.read || !w.set.is_empty());
+            if more && !BUSY.swap(true, Ordering::SeqCst) {
+                continue;
             }
-            // сначала то, что тянут: ползунок не ждёт перечитывания
-            for (bus, v) in w.set {
-                let val = (v.clamp(0.0, 1.0) * 100.0).round() as u32;
-                let _ = run(&[bus_arg(bus), "--noverify".into(), "setvcp".into(), "10".into(), val.to_string()], Duration::from_secs(5));
-            }
-            if w.detect {
-                let d = detect_now();
-                known = d.mons.iter().map(|m| m.bus).collect();
-                send(Msg::Ddc(d));
-            } else if w.read {
-                for bus in &known {
-                    if let Some(v) = read(*bus) {
-                        send(Msg::DdcVal(*bus, v));
+            return;
+        }
+        // сначала то, что тянут: ползунок не ждёт перечитывания; масштабируем от реального VCP max монитора
+        for (bus, v) in w.set {
+            let max = KNOWN.lock().ok().and_then(|k| k.iter().find(|(b, _)| *b == bus).map(|(_, m)| *m)).unwrap_or(100);
+            let val = (v.clamp(0.0, 1.0) * max as f32).round() as u32;
+            let _ = run(&[bus_arg(bus), "--noverify".into(), "setvcp".into(), "10".into(), val.to_string()], Duration::from_secs(5));
+        }
+        if w.detect {
+            let d = detect_now();
+            send(Msg::Ddc(d));
+        } else if w.read {
+            let buses: Vec<u32> = KNOWN.lock().ok().map(|k| k.iter().map(|(b, _)| *b).collect()).unwrap_or_default();
+            for bus in buses {
+                if let Some((v, max)) = read_with_max(bus) {
+                    if let Ok(mut k) = KNOWN.lock() {
+                        if let Some(entry) = k.iter_mut().find(|(b, _)| *b == bus) {
+                            entry.1 = max;
+                        }
                     }
+                    send(Msg::DdcVal(bus, v));
                 }
             }
         }

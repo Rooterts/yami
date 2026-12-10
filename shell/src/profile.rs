@@ -18,6 +18,7 @@ const BUS: &[(&str, &str, &str)] = &[
 pub const KINDS: &[(&str, &str, &str)] = &[("power-saver", "leaf", "экономия"), ("balanced", "gauge", "баланс"), ("performance", "bolt", "производительность")];
 
 static BUSY: AtomicBool = AtomicBool::new(false);
+static PENDING: std::sync::Mutex<Option<(Option<String>, Sender<Msg>)>> = std::sync::Mutex::new(None);
 
 #[derive(Default, Clone, PartialEq)]
 pub struct Prof {
@@ -60,19 +61,36 @@ fn query() -> Prof {
     Prof { present: true, active: p.get_property("ActiveProfile").unwrap_or_default(), list, degraded: p.get_property("PerformanceDegraded").unwrap_or_default() }
 }
 
-/// перечитать (и, если задан, сначала включить профиль); один запрос за раз
+/// перечитать (и, если задан, сначала включить профиль); клик смены не теряется, если уже идёт опрос
 pub fn refresh(set: Option<String>, tx: Sender<Msg>) {
+    if let Ok(mut p) = PENDING.lock() {
+        // сохраняем запрошенную смену профиля поверх простого опроса
+        let next_set = match (&*p, set) {
+            (_, Some(v)) => Some(v),
+            (Some((Some(prev), _)), None) => Some(prev.clone()),
+            _ => None,
+        };
+        *p = Some((next_set, tx));
+    }
     if BUSY.swap(true, Ordering::SeqCst) {
         return;
     }
-    std::thread::spawn(move || {
+    std::thread::spawn(move || loop {
+        let task = PENDING.lock().ok().and_then(|mut p| p.take());
+        let Some((set, tx)) = task else {
+            BUSY.store(false, Ordering::SeqCst);
+            let more = PENDING.lock().is_ok_and(|p| p.is_some());
+            if more && !BUSY.swap(true, Ordering::SeqCst) {
+                continue;
+            }
+            return;
+        };
         if let (Some(v), Some(c)) = (set, crate::net::system()) {
             if let Some(p) = proxy(&c) {
                 let _ = p.set_property("ActiveProfile", v);
             }
         }
         let _ = tx.send(Msg::Prof(query()));
-        BUSY.store(false, Ordering::SeqCst);
     });
 }
 
