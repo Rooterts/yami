@@ -344,6 +344,12 @@ step() { # index
   local crates
   # shellcheck disable=SC2086 # the function and its arguments
   crates="$(crates_of ${STEPS_F[$i]})"
+  # non-root build/fetch steps never see SUDO_ASKPASS (crate build.rs / rustup must not invoke askpass)
+  local cmd0=${STEPS_F[$i]%% *}
+  local run_cmd="${STEPS_F[$i]}"
+  case $cmd0 in
+    do_build_* | do_prebuilt_bins | do_fetch_modules) run_cmd="unset SUDO_ASKPASS; $run_cmd" ;;
+  esac
   if [[ ! -t 1 || $SU == sudo || $SU == doas || $SU == "sudo -A" ]]; then
     # no terminal, or root without the shared root shell (its prompts must be seen): run in the
     # foreground; [percent/100]: the first-run setup and the shell's updates tab draw their progress from it
@@ -352,7 +358,7 @@ step() { # index
     # service the step starts would inherit it and everyone downstream would wait for that service
     local from reader pidf="$CACHE/step-tail.pid"
     from=$(($(wc -c <"$LOG") + 1))
-    (eval "${STEPS_F[$i]}") >>"$LOG" 2>&1 <&0 &
+    (eval "$run_cmd") >>"$LOG" 2>&1 <&0 &
     local pid=$!
     { tail -c +"$from" -f "$LOG" 2>/dev/null & echo $! >"$pidf"; wait; } | step_pipe "$i" "$crates" &
     reader=$!
@@ -366,7 +372,7 @@ step() { # index
   else
     # root commands go to the root shell authorised before the steps (root_start): nothing here
     # asks for a password, so every step can run behind the spinner
-    (eval "${STEPS_F[$i]}") >>"$LOG" 2>&1 </dev/null &
+    (eval "$run_cmd") >>"$LOG" 2>&1 </dev/null &
     local pid=$! width share=0 doing="" c0 c n p tm
     width="$(cols)"
     c0="$(grep -c 'Compiling ' "$LOG" 2>/dev/null)"
@@ -427,10 +433,11 @@ run_steps() {
   for ((i = 0; i < ${#STEPS_T[@]}; i++)); do
     nf=${#FAILED[@]}
     cmd=${STEPS_F[$i]%% *}
-    # every root step comes before the build: the root shell is closed here, so no build script of
-    # a crate (minutes of code from crates.io) runs while its pipes are open (see root_start). A step
-    # after this point that still asked for root would fail (asroot: «the root shell is gone»)
-    [[ $cmd == do_build_* || $cmd == do_prebuilt_bins ]] && root_stop
+    # every root step comes before any build: close the shared root shell before compiling anything
+    # (crate build scripts and rustup must never run while ROOTSH pipes are open)
+    case $cmd in
+      do_build_* | do_prebuilt_bins | do_niri_source | do_xwls_source) root_end ;;
+    esac
     step "$i"
     W_DONE=$((W_DONE + ${STEPS_W[$i]}))
     ((${#FAILED[@]} > nf)) || continue

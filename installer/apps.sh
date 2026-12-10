@@ -96,9 +96,10 @@ portal_sync() {
   return 0
 }
 
-# substitute @BIN@ safely without sed metacharacter hazards (| or & in $HOME)
+# substitute @BIN@ safely without sed or bash 5.2+ patsub_replacement (&) hazards
 put_service() { # src dst bin_path
   local content
+  shopt -u patsub_replacement 2>/dev/null || true
   content="$(<"$1")"
   mkdir -p "${2%/*}"
   printf '%s\n' "${content//@BIN@/$3}" >"$2.new" && mv -f -- "$2.new" "$2"
@@ -147,7 +148,7 @@ do_files() {
 # yami-files unchecked: the backend stops, the portal and D-Bus files go (dialogs fall back to GTK)
 drop_files() {
   local data="${XDG_DATA_HOME:-$HOME/.local/share}"
-  pkill -f "^$BIN/yami-files --portal" 2>/dev/null
+  pkill -u "$(id -u)" -f "^$BIN/yami-files --portal" 2>/dev/null
   drop_app yami-files
   rm -f -- "$data/xdg-desktop-portal/portals/yami.portal" "$data/dbus-1/services/org.freedesktop.impl.portal.desktop.yami.service" \
     "$data/dbus-1/services/org.freedesktop.FileManager1.service"

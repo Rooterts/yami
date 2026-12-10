@@ -125,6 +125,12 @@ do_dotfiles() {
     grep -qx 'include yami.conf' "$CFG/kitty/kitty.conf" ||
       printf '\n# YAMI: settings → color → apps → kitty off takes this line out\ninclude yami.conf\n' >>"$CFG/kitty/kitty.conf"
   fi
+  # capture original Qt/GTK configs and gsettings BEFORE the first recolor touches them
+  local _keep
+  for _keep in "$CFG/kdeglobals" "$CFG/qt6ct/qt6ct.conf" "$CFG/gtk-3.0/settings.ini" "$CFG/gtk-4.0/settings.ini"; do
+    [[ -e $_keep && ! -e "$_keep.bak-yami" ]] && cp -a -- "$_keep" "$_keep.bak-yami" 2>/dev/null || true
+  done
+  "$BIN/yami-shell" recolor --save-gsettings >/dev/null 2>&1 || true
   # wallpaper, niri borders and what is chosen to restyle (kitty, fastfetch, GTK, Qt, the cursor…)
   local lt=()
   ((theme == 1)) && lt=(--light)
@@ -208,10 +214,10 @@ wm_name() {
 }
 # a game or any fullscreen window in focus: the restart would flash panels over it
 game_focused() {
-  local f
+  local f out_j tw th ow oh
   if ((RUNNING_HYPR)); then
     f="$(hyprctl -j activewindow 2>/dev/null)" || return 1
-    grep -qiE '"class": *"(steam_app_[0-9]+|gamescope|org\.vinegarhq\.Sober|[^"]*\.exe)"' <<<"$f" || grep -q '"fullscreen": *2' <<<"$f"
+    grep -qiE '"class": *"(steam_app_[0-9]+|gamescope|org\.vinegarhq\.Sober|[^"]*\.exe)"' <<<"$f" || grep -qE '"fullscreen": *[23]\b' <<<"$f"
     return
   fi
   if ((RUNNING_SWAY)); then
@@ -220,7 +226,16 @@ game_focused() {
     return
   fi
   f="$(niri msg --json focused-window 2>/dev/null)" || return 1
-  grep -qiE '"app_id":"(steam_app_[0-9]+|gamescope|org\.vinegarhq\.Sober|[^"]*\.exe)"' <<<"$f" || grep -q '"is_fullscreen":true' <<<"$f"
+  if grep -qiE '"app_id":"(steam_app_[0-9]+|gamescope|org\.vinegarhq\.Sober|[^"]*\.exe)"' <<<"$f" || grep -q '"is_fullscreen":true' <<<"$f"; then
+    return 0
+  fi
+  if [[ $f == *'"tile_size":['* ]]; then
+    out_j="$(niri msg --json focused-output 2>/dev/null || true)"
+    IFS=' ' read -r tw th < <(sed -nE 's/.*"tile_size":\[([0-9]+)(\.[0-9]+)?,([0-9]+)(\.[0-9]+)?\].*/\1 \3/p' <<<"$f")
+    IFS=' ' read -r ow oh < <(sed -nE 's/.*"logical":\{[^}]*"width":([0-9]+)[^}]*"height":([0-9]+).*/\1 \2/p' <<<"$out_j")
+    [[ -n ${tw:-} && -n ${ow:-} && $tw -ge $ow && $th -ge $oh && $ow -gt 0 && $oh -gt 0 ]] && return 0
+  fi
+  return 1
 }
 # run a command line by the compositor (not as the installer's child); Hyprland ≥ 0.55 takes a Lua
 # expression, older ones `exec`
@@ -248,10 +263,12 @@ do_restart_shell() {
     echo "the screen is locked: the shell restarts at the next login (or: yami restart)"
     return 99
   fi
-  pkill -x qs 2>/dev/null
+  local me_uid
+  me_uid="$(id -u)"
+  pkill -u "$me_uid" -x qs 2>/dev/null
   # the shell is the polkit agent now: a running Qt/GTK agent would keep the session's slot
-  pkill -x polkit-kde-auth 2>/dev/null
-  pkill -x polkit-gnome-au 2>/dev/null
+  pkill -u "$me_uid" -x polkit-kde-auth 2>/dev/null
+  pkill -u "$me_uid" -x polkit-gnome-au 2>/dev/null
   # alive = answers on its socket. Not pgrep: `yami update apply` runs as a process named
   # yami-shell too, and the shell would look alive while it is already gone
   if "$BIN/yami-shell" msg ping >/dev/null 2>&1; then

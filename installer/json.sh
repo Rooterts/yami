@@ -56,11 +56,15 @@ json_field() { # file key
       i++
       while (i <= n) {
         skip_ws(); c = substr(s, i, 1)
-        if (c == "]") return
+        if (c == "]" || c == "}" || c == "") return
         if (c == ",") { i++; continue }
         if (c == "\"") print str()
         else if (c == "{" || c == "[") skip()
-        else print tok()
+        else {
+          v = tok()
+          if (v == "") return
+          print v
+        }
       }
     }
     BEGIN { RS = "\001"; rc = 1 }

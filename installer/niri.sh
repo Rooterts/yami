@@ -18,10 +18,14 @@ do_xwls_source() {
   command -v xwayland-satellite >/dev/null && return 99
   pkg-config --exists xcb-cursor 2>/dev/null || { echo "xwayland-satellite: the xcb-cursor library to build it is missing"; return 99; }
   [[ -n $SU || $EUID == 0 ]] || return 1
-  need_rust || return 1
   local src="$CACHE/xwayland-satellite-$XWLS_TAG"
-  [[ -d $src/.git ]] || git clone --depth 1 --branch "$XWLS_TAG" https://github.com/Supreeeme/xwayland-satellite.git "$src" || return 1
-  cargo build --release --locked --manifest-path "$src/Cargo.toml" --target-dir "$CACHE/target-xwls" || return 1
+  # compilation runs without SUDO_ASKPASS or an open root shell
+  (
+    unset SUDO_ASKPASS
+    need_rust || exit 1
+    [[ -d $src/.git ]] || git clone --depth 1 --branch "$XWLS_TAG" https://github.com/Supreeeme/xwayland-satellite.git "$src" || exit 1
+    cargo build --release --locked --manifest-path "$src/Cargo.toml" --target-dir "$CACHE/target-xwls"
+  ) || return 1
   $SU install -Dm755 "$CACHE/target-xwls/release/xwayland-satellite" /usr/local/bin/xwayland-satellite || return 1
   rm -rf -- "$CACHE/target-xwls" "$src"
 }
@@ -77,11 +81,15 @@ niri_will_do() {
 do_niri_source() {
   niri_ok && return 99
   [[ -n $SU || $EUID == 0 ]] || return 1
-  need_rust || return 1
   local src="$CACHE/niri-$NIRI_TAG"
-  [[ -d $src/.git ]] || git clone --depth 1 --branch "$NIRI_TAG" https://github.com/YaLTeR/niri.git "$src" || return 1
-  cargo build --release --locked --manifest-path "$src/Cargo.toml" --target-dir "$CACHE/target-niri" || return 1
-  $SU install -Dm755 "$CACHE/target-niri/release/niri" /usr/local/bin/niri
+  # compilation runs without SUDO_ASKPASS or an open root shell
+  (
+    unset SUDO_ASKPASS
+    need_rust || exit 1
+    [[ -d $src/.git ]] || git clone --depth 1 --branch "$NIRI_TAG" https://github.com/YaLTeR/niri.git "$src" || exit 1
+    cargo build --release --locked --manifest-path "$src/Cargo.toml" --target-dir "$CACHE/target-niri"
+  ) || return 1
+  $SU install -Dm755 "$CACHE/target-niri/release/niri" /usr/local/bin/niri || return 1
   $SU install -Dm755 "$src/resources/niri-session" /usr/local/bin/niri-session
   $SU install -Dm644 "$src/resources/niri.desktop" /usr/share/wayland-sessions/niri.desktop
   $SU install -Dm644 "$src/resources/niri-portals.conf" /usr/local/share/xdg-desktop-portal/niri-portals.conf

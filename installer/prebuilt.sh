@@ -62,7 +62,7 @@ prebuilt_init() {
   PREBUILT_DIR="$CACHE/prebuilt/${PREBUILT_ASSET%.tar.gz}"
 }
 # the compiler is still wanted for yami-niri, or for niri itself when the packaged one is too old
-needs_compiler() { ((!PREBUILT)) || on fork || { ((!APPLY)) && on core && ! niri_will_do && ((!DRY)); }; }
+needs_compiler() { ((!PREBUILT)) || on fork || { [[ ${WM:-niri} == niri ]] && ((!APPLY)) && on core && ! niri_will_do && ((!DRY)); }; }
 
 # the checksum file signed by a release key, then the archive against it. Fail closed: no keys or no signature, no install
 prebuilt_verify() { # folder
@@ -120,7 +120,10 @@ do_prebuilt_bins() {
     on "$id" || continue
     repo="$(m_repo "$id")" && prebuilt_take "$repo" || return 1
   done
-  if wants login; then install -Dm755 "$PREBUILT_DIR/bin/yami-greet" "$CACHE/target/release/yami-greet" || return 1; fi
+  if wants login; then
+    install -Dm755 "$PREBUILT_DIR/bin/yami-greet" "$CACHE/target/release/yami-greet" || return 1
+    printf 'prebuilt-%s\n' "$(cat "$ROOT/VERSION")" >"$CACHE/built-yami-greet"
+  fi
   rm -rf -- "$CACHE/prebuilt"
   return 0
 }

@@ -29,6 +29,7 @@
 # flake (docs/PACKAGING.md). Anything replaced is kept next to itself as *.bak-DATE.
 # Log: ~/.cache/yami/install.log. Each module in installer/*.sh holds one job.
 set -uo pipefail
+shopt -u patsub_replacement 2>/dev/null || true
 # the whole script is one block and the modules are read whole when sourced: bash parses all of it
 # before running, so an update of these files mid-run (git pull, an editor) cannot shift lines
 {
@@ -103,7 +104,7 @@ MONOCRAFT_SHA256="67f88ff9e7c6560f6cf60fb062fd353a72f62dc2654462950c65b63ed53d97
 
 # ── flags ───────────────────────────────────────────────────────────────────
 need_arg() { (($2 >= 2)) || { echo "$1: missing value (see --help)" >&2; exit 2; }; }
-FROM_SOURCE=0 PREBUILT_FROM="" YES=0 SUDO=1 SHELL_ONLY=0 FULL=0 APPLY=0 REPAIR=0 APPLY_LIST="" RESTYLE="" COMP_FLAGS=() PALETTE="" LOOK_OPT="" THEME_OPT="" LANG_OPT="" FONT_OPT="" FETCH_OPT="" ANIM=1 DRY=0 UNINSTALL=0 UPDATE=0 COUNT=1 KEEP_BUILD=0 MONO="" PRINT_PKGS=0
+FROM_SOURCE=0 PREBUILT_FROM="" YES=0 SUDO=1 SHELL_ONLY=0 FULL=0 APPLY=0 REPAIR=0 APPLY_LIST="" RESTYLE="" COMP_FLAGS=() PALETTE="" LOOK_OPT="" THEME_OPT="" LANG_OPT="" FONT_OPT="" FETCH_OPT="" ANIM=1 DRY=0 UNINSTALL=0 UPDATE=0 COUNT=1 KEEP_BUILD=0 MONO="" PRINT_PKGS=0 FORCE=0
 while (($#)); do
   case "$1" in
     -y | --yes) YES=1 ;;
@@ -129,6 +130,7 @@ while (($#)); do
     --no-monocraft) MONO=0 ;;
     --monocraft) MONO=1 ;;
     --uninstall) UNINSTALL=1 ;;
+    --force) FORCE=1 ;;
     --update) UPDATE=1 YES=1 ANIM=0 SUDO=0 ;;
     -h | --help) sed -n '2,/^set -uo/p' "${BASH_SOURCE[0]:-$0}" | sed -e '$d' -e 's/^# \{0,1\}//'; exit 0 ;;
     # a component: --no-files, --games… (components.sh knows the names and refuses others)
@@ -168,9 +170,24 @@ if ((EUID == 0)) && [[ -z ${YAMI_AS_ROOT:-} && -z ${CI:-} ]]; then
   echo "      ./install.sh   (a root shell on purpose, e.g. a container: YAMI_AS_ROOT=1)" >&2
   exit 1
 fi
-mkdir -p "$CACHE"
-: >"$LOG"
-: >"$MISSING_F"
+# refuse to silently shadow a package-managed or NixOS installation unless --force is given
+if ((!UNINSTALL && !DRY && !FORCE && !UPDATE)); then
+  _sys_sh="$(command -v yami-shell 2>/dev/null || true)"
+  if [[ -n $_sys_sh && $_sys_sh != "$BIN/yami-shell" ]]; then
+    _sys_pfx="${_sys_sh%/bin/yami-shell}"
+    if [[ -e "$_sys_pfx/share/yami/package-managed" || $_sys_sh == /nix/store/* ]]; then
+      echo "yami: package-managed installation detected at $_sys_sh" >&2
+      echo "      manage updates through your package manager (or pass --force to install into ~/.local/bin anyway)" >&2
+      exit 1
+    fi
+  fi
+  unset _sys_sh _sys_pfx
+fi
+if ((!UNINSTALL)); then
+  mkdir -p "$CACHE"
+  : >"$LOG"
+  : >"$MISSING_F"
+fi
 
 # ── language: the flag, then what the shell is set to (update), then the system ──
 L=""
@@ -203,7 +220,10 @@ components_limit
 prebuilt_init
 
 # ── go: each module adds its own steps (plan_*), run_steps runs them in this order ──
-((UNINSTALL)) && uninstall
+if ((UNINSTALL)); then
+  uninstall
+  exit $?
+fi
 
 if ((UPDATE)); then
   # rebuild from this tree with the choices of the first install; no packages, no sudo
@@ -246,12 +266,12 @@ banner $((YES))
 root_begin      # root.sh: the password once
 plan_snapshot   # backup.sh: only over an installed yami
 
-# root steps first: the root shell closes before the build (run_steps, root.sh)
+# root steps first: the root shell closes before any build or source compilation (run_steps, root.sh)
 plan_packages   # packages.sh (git and ssh-keygen too: the next step needs them)
 plan_fetch      # modules.sh: the source of each chosen module
-[[ $WM == niri ]] && plan_niri  # niri.sh: upstream niri when the packaged one is too old
 plan_services   # desktop.sh
-plan_login      # login.sh: greetd (the last root step)
+plan_login      # login.sh: greetd (the last root step before root_end)
+[[ $WM == niri ]] && plan_niri  # niri.sh: upstream niri compiled unprivileged after root_end
 plan_build
 plan_apps
 plan_desktop

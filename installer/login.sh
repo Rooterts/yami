@@ -125,13 +125,28 @@ uninstall_login() {
   local ours=0
   grep -qs '^# yami:' /etc/greetd/config.toml && ours=1
   ((${#files[@]} || ours)) || [[ -n $dm ]] || return 0
-  local cmd="rm -rf ${files[*]}"
+  local cmd="" gsc_q
+  ((${#files[@]})) && cmd="rm -rf -- ${files[*]}"
   # OpenRC, runit: greetd off and the managers it replaced back on (install-system.sh wrote them down)
-  ((SYSTEMD)) || cmd="$(greet_script) --uninit; $cmd"
-  ((ours)) && [[ -f /etc/greetd/config.toml.yami-orig ]] && cmd+="; mv -f /etc/greetd/config.toml.yami-orig /etc/greetd/config.toml"
-  [[ -n $dm ]] && cmd+="; systemctl enable -f $dm.service"
+  if ((!SYSTEMD)); then
+    printf -v gsc_q '%q' "$(greet_script)"
+    cmd="${gsc_q} --uninit${cmd:+; $cmd}"
+  fi
+  if ((ours)); then
+    if [[ -f /etc/greetd/config.toml.yami-orig ]]; then
+      cmd="${cmd:+$cmd; }mv -f /etc/greetd/config.toml.yami-orig /etc/greetd/config.toml"
+    else
+      local guser_f
+      guser_f="$(awk -F'"' '/^user/ { print $2; exit }' /etc/greetd/config.toml 2>/dev/null)"
+      [[ $guser_f =~ ^[a-z_][a-z0-9_-]*$ ]] || guser_f=greeter
+      cmd="${cmd:+$cmd; }printf '%s\n' '[terminal]' 'vt = 1' '' '[default_session]' 'command = \"agreety --cmd /bin/sh\"' 'user = \"${guser_f}\"' >/etc/greetd/config.toml"
+    fi
+  fi
+  [[ -n $dm ]] && cmd="${cmd:+$cmd; }systemctl enable -f $dm.service"
   if ((EUID != 0)) && { ((!SUDO)) || [[ -z $SU ]] || ! root_start; }; then
-    warn "$(t "экран входа не убран, нужен root:" "the login screen is not removed, root is needed:" "a tela de login não foi removida; root é necessário:") sudo sh -c '$cmd'"
+    local cmd_q
+    printf -v cmd_q '%q' "$cmd"
+    warn "$(t "экран входа не убран, нужен root:" "the login screen is not removed, root is needed:" "a tela de login não foi removida; root é necessário:") sudo sh -c $cmd_q"
     return 0
   fi
   if ((!SYSTEMD)) && [[ -e /var/lib/yami-greet ]]; then
@@ -165,5 +180,5 @@ uninstall_login() {
     done
     ((${#others[@]})) && note "$(t "greetd остаётся менеджером входа (текстовый вход); вернуть прежний:" "greetd stays the login manager (text login); to switch back:" "o greetd continua sendo o gerenciador de login (login em texto); para voltar:") sudo systemctl enable -f ${others[0]}.service$( ((${#others[@]} > 1)) && printf ' (%s)' "${others[*]}")"
   fi
-  root_stop
+  root_end
 }

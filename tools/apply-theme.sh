@@ -28,10 +28,9 @@ if grep -qs '"mode": "light"' "$PALETTE"; then
   GTK_THEME=adw-gtk3 PREFER_DARK=false SCHEME=prefer-light
 fi
 
-# ── colors: back up the old files, then run the generator ──────────────────
+# ── colors: back up the old files (never gtk.css or fastfetch/config.jsonc: yami manages them non-destructively) ──
 want qt && keep "$CFG/kdeglobals"
-if want gtk; then for v in 3.0 4.0; do keep "$CFG/gtk-$v/gtk.css"; done; fi
-want fastfetch && [[ -f "$CFG/fastfetch/config.jsonc" ]] && ! grep -q YAMI "$CFG/fastfetch/config.jsonc" && keep "$CFG/fastfetch/config.jsonc"
+"$YAMI" recolor --save-gsettings >/dev/null 2>&1 || true
 "$YAMI" recolor "$PALETTE"
 
 # ── Qt: qt6ct with Fusion, palette, QSS, font ──────────────────────────────
@@ -78,7 +77,13 @@ want gtk && for v in 3.0 4.0; do
   for kv in "gtk-font-name=$UI_FONT $UI_PT" "gtk-theme-name=$GTK_THEME" \
     "gtk-application-prefer-dark-theme=$PREFER_DARK" "gtk-icon-theme-name=$ICONS"; do
     k="${kv%%=*}"
-    if grep -q "^$k=" "$ini"; then sed -i "s|^$k=.*|$kv|" "$ini"; else printf '%s\n' "$kv" >>"$ini"; fi
+    if grep -q "^$k=" "$ini"; then
+      tmp="$(mktemp "${ini%/*}/.yami-ini.XXXXXX")"
+      awk -v k="$k" -v kv="$kv" 'index($0, k "=") == 1 { print kv; next } { print }' "$ini" >"$tmp"
+      if [[ -L $ini ]]; then cat "$tmp" >"$ini" && rm -f -- "$tmp"; else mv -f -- "$tmp" "$ini"; fi
+    else
+      printf '%s\n' "$kv" >>"$ini"
+    fi
   done
 done
 
