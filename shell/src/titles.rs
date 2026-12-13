@@ -344,7 +344,7 @@ impl App {
 
     /// новое плавающее окно под самым баром — сдвинуть, чтобы заголовок поместился
     pub fn fit_title(&mut self, id: u64) {
-        if !(self.st.niri.stacking && self.st.set.titlebars) {
+        if !(self.st.niri.stacking && self.st.set.titlebars && crate::comp::niri()) {
             return;
         }
         if let Some(w) = self.st.niri.win(id) {

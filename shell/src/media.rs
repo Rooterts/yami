@@ -173,19 +173,15 @@ fn is_public_ip(ip: std::net::IpAddr) -> bool {
                 return is_public_ip(std::net::IpAddr::V4(v4));
             }
             let s = v.segments();
-            !(v.is_loopback()
-                || v.is_unspecified()
-                || v.is_multicast()
-                || (s[0] & 0xfe00) == 0xfc00 // ULA fc00::/7
-                || (s[0] & 0xffc0) == 0xfe80 // link-local fe80::/10
-                || (s[0] == 0x2001 && s[1] == 0x0db8)) // documentation
+            (0x2000..=0x3fff).contains(&s[0])
+                && !(s[0] == 0x2001 && (s[1] < 0x0200 || s[1] == 0x0db8))
+                && s[0] != 0x2002 // 6to4
+                && !(s[0] == 0x3fff && s[1] < 0x1000) // documentation
         }
     }
 }
 
-/// разбор https:// URL и резолвинг публичного IP (защита от SSRF и DNS rebinding через --resolve)
-fn resolve_public_https(url: &str) -> Option<(String, u16, std::net::IpAddr)> {
-    use std::net::ToSocketAddrs;
+fn https_host(url: &str) -> Option<(&str, u16)> {
     let rest = url.strip_prefix("https://")?;
     let authority = rest.split(['/', '?', '#']).next()?;
     if authority.is_empty() || authority.contains('@') || authority.chars().any(char::is_control) {
@@ -204,14 +200,45 @@ fn resolve_public_https(url: &str) -> Option<(String, u16, std::net::IpAddr)> {
     } else {
         (authority, 443)
     };
-    if host.is_empty() || host.eq_ignore_ascii_case("localhost") || host.ends_with(".local") || host.ends_with(".internal") {
+    let dns = host.trim_end_matches('.').to_ascii_lowercase();
+    if port == 0 || dns.is_empty() || dns == "localhost" || dns.ends_with(".local") || dns.ends_with(".internal")
+        || (host.parse::<std::net::IpAddr>().is_err() && !host.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.')))
+    {
         return None;
     }
+    Some((host, port))
+}
+
+/// Подключение напрямую к проверенному адресу, с TLS для исходного имени.
+fn download_cover(url: &str) -> Option<Vec<u8>> {
+    use std::io::Read;
+    use std::net::ToSocketAddrs;
+    let (host, port) = https_host(url)?;
     let addrs: Vec<std::net::IpAddr> = (host, port).to_socket_addrs().ok()?.map(|a| a.ip()).collect();
     if addrs.is_empty() || !addrs.iter().all(|&ip| is_public_ip(ip)) {
         return None;
     }
-    Some((host.to_string(), port, addrs[0]))
+    let ip = match addrs[0] {
+        std::net::IpAddr::V6(v) => format!("[{v}]"),
+        std::net::IpAddr::V4(v) => v.to_string(),
+    };
+    let connect = format!("::{ip}:{port}");
+    let max = crate::icons::MAX_FILE;
+    let mut cmd = Command::new("curl");
+    cmd.args(["-q", "-sf", "--globoff", "--max-time", "8", "--proto", "=https", "--noproxy", "*", "--connect-to", &connect, "--max-filesize", &max.to_string(), "--", url])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .stdout(Stdio::piped());
+    let mut child = crate::proc::owned(&mut cmd).spawn().ok()?;
+    // Старый curl соблюдает --max-filesize только при известном размере ответа.
+    let mut data = Vec::new();
+    let read = child.stdout.take().and_then(|out| out.take(max + 1).read_to_end(&mut data).ok());
+    let complete = read.is_some_and(|n| n != 0 && n as u64 <= max);
+    if !complete {
+        let _ = child.kill();
+    }
+    let status = child.wait().ok()?;
+    (complete && status.success()).then_some(data)
 }
 
 type ArtQueue = std::sync::Arc<(std::sync::Mutex<std::collections::VecDeque<(String, bool, Sender<Msg>)>>, std::sync::Condvar)>;
@@ -236,25 +263,7 @@ fn art_queue() -> &'static ArtQueue {
                 // путь даёт плеер: только обычный файл и не больше потолка (не /dev/zero)
                 crate::icons::uri_path(&url).or_else(|| Some(p.into())).and_then(|p| yami_px::paths::read_capped(&p, crate::icons::MAX_FILE))
             } else if net && url.starts_with("https://") {
-                // только https на публичный IP с --resolve и без редиректов (защита от SSRF/rebinding)
-                resolve_public_https(&url).and_then(|(host, port, ip)| {
-                    let ip_s = match ip {
-                        std::net::IpAddr::V6(v) => format!("[{v}]"),
-                        std::net::IpAddr::V4(v) => v.to_string(),
-                    };
-                    let resolve = format!("{host}:{port}:{ip_s}");
-                    let max = crate::icons::MAX_FILE.to_string();
-                    let mut cmd = Command::new("curl");
-                    cmd.args(["-q", "-sf", "--max-time", "8", "--max-redirs", "0", "--proto", "=https", "--resolve", &resolve, "--max-filesize", &max, "--", &url])
-                        .stdin(Stdio::null())
-                        .stderr(Stdio::null());
-                    crate::proc::owned(&mut cmd)
-                        .output()
-                        .ok()
-                        .filter(|o| o.status.success())
-                        .map(|o| o.stdout)
-                        .filter(|d| !d.is_empty() && d.len() as u64 <= crate::icons::MAX_FILE)
-                })
+                download_cover(&url)
             } else {
                 None
             };
@@ -408,6 +417,14 @@ impl App {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn cover_origin_preserves_https_port_and_ipv6() {
+        assert_eq!(https_host("https://cdn.example.org/album.png"), Some(("cdn.example.org", 443)));
+        assert_eq!(https_host("https://cdn.example.org:8443?cover=1"), Some(("cdn.example.org", 8443)));
+        assert_eq!(https_host("https://[2001:4860::1]/cover.png"), Some(("2001:4860::1", 443)));
+        assert_eq!(https_host("http://cdn.example.org/album.png"), None);
+    }
 
     fn pl(inst: &str, status: &str) -> MediaState {
         MediaState { inst: inst.into(), status: status.into(), ..Default::default() }

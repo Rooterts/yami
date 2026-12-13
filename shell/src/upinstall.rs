@@ -148,6 +148,9 @@ pub(crate) fn build_install(i: &Info) -> Result<(), String> {
     if older(&i.latest, &from) {
         snapshot_settings(&from);
     }
+    if older(&i.latest, "3.0.0") {
+        crate::dirs::back_to_old();
+    }
     progress(&crate::tf!("сборка и установка (несколько минут)", "build and install (a few minutes)", "compilar e instalar (alguns minutos)"));
     let mut ch = Command::new("bash")
         .arg(dir.join("install.sh"))
@@ -373,9 +376,22 @@ fn reload_after_rollback() {
         }
     };
     let bins = bin_dir();
-    quiet(&bins.join("yami-agents"), &["--reload"]);
+    if bins.join("yami-agents").is_file() {
+        quiet(&bins.join("yami-agents"), &["--reload"]);
+    } else if let Some(rd) = yami_px::paths::runtime_dir() {
+        // откат на версию без yami-agents (2.7): завершаем прежний процесс по pid из его lock-файла
+        if let Ok(s) = std::fs::read_to_string(rd.join("yami-agents.lock")) {
+            if let Ok(pid) = s.trim().parse::<i32>() {
+                if pid > 1 {
+                    unsafe { libc::kill(pid, libc::SIGTERM) };
+                }
+            }
+        }
+    }
     quiet(&bins.join("yami-files"), &["--portal-reload"]);
+    quiet(&bins.join("yami-connect"), &["quit"]);
     let _ = Command::new("busctl").args(["--user", "call", "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "ReloadConfig"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
+    let _ = Command::new("systemctl").args(["--user", "try-restart", "xdg-desktop-portal.service"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
     if crate::comp::running() == crate::comp::Comp::Hyprland {
         crate::hyprcfg::reload();
     }

@@ -367,14 +367,18 @@ fn ui_font(cx: &Cx) -> (String, i64) {
     (if fam == "sans" { "Sans".to_string() } else { fam }, pt)
 }
 
+fn terminal_font(cx: &Cx, pt: i64) -> (String, i64) {
+    let own = cx.s("fontMono").trim();
+    let mono = if own.is_empty() { mono_font(cx) } else { own.to_owned() };
+    let size = if mono == "Monocraft" || mono == "Terminess Nerd Font Mono" { cx.font_px() * 3 / 4 } else { pt.max(11) };
+    (mono, size)
+}
+
 /// GTK 3/4, gsettings, qt6ct, kitty: шрифты из настроек шелла. Пиксельные — ровно по своей сетке
 /// (96 dpi: 16 px = 12 pt), иначе они мылятся
 pub fn fonts(cx: &Cx, _p: &P) -> Res {
     let (fam, pt) = ui_font(cx);
-    let px = cx.font_px();
-    let own = cx.s("fontMono").trim().to_string();
-    let mono = if own.is_empty() { mono_font(cx) } else { own };
-    let mono_pt = if mono == "Monocraft" || mono == "Terminess Nerd Font Mono" { px * 3 / 4 } else { pt.max(11) };
+    let (mono, mono_pt) = terminal_font(cx, pt);
     if cx.on("gtk") {
         for v in gtk_dirs() {
             ini_set(&cx.cfg.join(format!("gtk-{v}/settings.ini")), "gtk-font-name", &format!("{fam} {pt}"), "[Settings]")?;
@@ -393,10 +397,15 @@ pub fn fonts(cx: &Cx, _p: &P) -> Res {
         gs_set("document-font-name", &format!("{fam} {pt}"));
         gs_set("monospace-font-name", &format!("{mono} {mono_pt}"));
     }
-    if cx.on("kitty") {
-        write(&cx.cfg.join("kitty/yami-font.conf"), &format!("# YAMI: written by {WHO} (settings → fonts)\nfont_family {mono}\nfont_size {mono_pt}.0\n"))?;
+    if cx.on("kitty") && kitty_pixel(cx) {
+        kitty_font(cx, &mono, mono_pt)?;
     }
     Ok(())
+}
+
+fn kitty_font(cx: &Cx, mono: &str, size: i64) -> Res {
+    let marker = kitty_font_marker();
+    kitty_write(&cx.cfg.join("kitty/yami-font.conf"), &marker, &format!("{marker}\nfont_family {mono}\nfont_size {size}.0\n"))
 }
 
 // ── терминалы ───────────────────────────────────────────────────────────────
@@ -437,28 +446,109 @@ fn a_get<'a>(a: &'a [(String, String)], k: &str) -> &'a str {
     a.iter().find(|(x, _)| x == k).map_or("#000000", |(_, v)| v.as_str())
 }
 
-/// kitty больше не красим: из kitty.conf уходят наши строки, остальное в нём — человека
-fn kitty_detach(cx: &Cx) -> Res {
+const KITTY_MARK: &str = "# YAMI: settings → color → apps → kitty off takes this line out";
+const KITTY_INCLUDE: &str = "include yami.conf";
+const KITTY_HEADER: &str = "# YAMI // kitty";
+const MAX_APP_CONFIG: u64 = 1024 * 1024;
+
+fn kitty_font_marker() -> String {
+    format!("# YAMI: written by {WHO} (settings → fonts)")
+}
+
+fn kitty_color_marker() -> String {
+    format!("# YAMI: пишет {WHO} по палитре шелла") // i18n-ok
+}
+
+fn kitty_managed(path: &Path, marker: &str) -> bool {
+    let legacy = marker.replace(WHO, "tools/theme.py");
+    yami_px::paths::read_capped_nofollow(path, MAX_APP_CONFIG).is_some_and(|b| {
+        let line = b.split(|&c| c == b'\n').next().unwrap_or_default();
+        let first = line.strip_suffix(b"\r").unwrap_or(line);
+        first == marker.as_bytes() || first == legacy.as_bytes()
+    })
+}
+
+fn kitty_write(path: &Path, marker: &str, body: &str) -> Res {
+    if !missing(path) && !kitty_managed(path, marker) {
+        return Err(std::io::Error::other(format!("{} belongs to the user", path.display())));
+    }
+    crate::config::write_atomic(path, body)
+}
+
+fn kitty_pixel(cx: &Cx) -> bool {
+    cx.st.get("kittyPixel").and_then(serde_json::Value::as_bool).unwrap_or(true)
+}
+
+fn kitty_profile(pixel: bool) -> &'static str {
+    if pixel {
+        include_str!("../../config/kitty/yami.conf")
+    } else {
+        "# YAMI // kitty\ninclude yami-colors.conf\n"
+    }
+}
+
+/// Строка include в kitty.conf; при stow правим обычный файл за ссылкой атомарно.
+fn kitty_include(cx: &Cx, attach: bool, owned_profile: bool) -> std::io::Result<bool> {
     let conf = cx.cfg.join("kitty/kitty.conf");
-    let Ok(t) = std::fs::read_to_string(&conf) else { return Ok(()) };
-    let lines = lines_of(&t);
-    let keep: Vec<&str> = lines.iter().copied().filter(|l| l.trim() != "include yami.conf" && !l.starts_with("# YAMI")).collect();
-    if keep != lines {
-        let text = keep.join("\n").trim_end_matches('\n').to_string() + "\n";
-        // ссылка (stow, Home Manager) остаётся ссылкой: пишем сквозь неё
-        if std::fs::symlink_metadata(&conf).is_ok_and(|m| m.file_type().is_symlink()) {
-            std::fs::write(&conf, text)?;
-        } else {
-            write(&conf, &text)?;
+    let (path, original) = match std::fs::symlink_metadata(&conf) {
+        Ok(m) => {
+            let path = if m.is_symlink() { conf.canonicalize()? } else { conf };
+            let bytes = yami_px::paths::read_capped_nofollow(&path, MAX_APP_CONFIG).ok_or_else(|| std::io::Error::other("cannot read kitty.conf"))?;
+            let text = String::from_utf8(bytes).map_err(std::io::Error::other)?;
+            (path, text)
         }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (conf, String::new()),
+        Err(e) => return Err(e),
+    };
+    let has_include = original.lines().any(|l| l.trim() == KITTY_INCLUDE);
+    let text = if attach && !has_include {
+        let sep = if original.is_empty() || original.ends_with('\n') { "" } else { "\n" };
+        format!("{original}{sep}{KITTY_MARK}\n{KITTY_INCLUDE}\n")
+    } else if !attach && has_include {
+        let mut lines = original.split_inclusive('\n').peekable();
+        let mut cleaned = String::new();
+        while let Some(line) = lines.next() {
+            if line.trim() == KITTY_MARK && lines.peek().is_some_and(|l| l.trim() == KITTY_INCLUDE) {
+                lines.next();
+            } else if !owned_profile || line.trim() != KITTY_INCLUDE {
+                cleaned.push_str(line);
+            }
+        }
+        cleaned
+    } else {
+        return Ok(false);
+    };
+    if original == text {
+        return Ok(false);
+    }
+    crate::config::write_atomic(&path, &text)?;
+    Ok(true)
+}
+
+fn kitty_detach(cx: &Cx) -> Res {
+    if kitty_include(cx, false, kitty_managed(&cx.cfg.join("kitty/yami.conf"), KITTY_HEADER))? {
         signal("USR1", "kitty");
     }
     Ok(())
 }
 
 pub fn kitty(cx: &Cx, p: &P) -> Res {
+    kitty_theme(cx, p, false)
+}
+
+pub fn kitty_theme(cx: &Cx, p: &P, attach: bool) -> Res {
     if !cx.on("kitty") {
         return kitty_detach(cx);
+    }
+    let profile = cx.cfg.join("kitty/yami.conf");
+    let owned = kitty_managed(&profile, KITTY_HEADER);
+    if attach && !owned && !missing(&profile) {
+        return Err(std::io::Error::other("kitty/yami.conf belongs to the user"));
+    }
+    let pixel = kitty_pixel(cx);
+    if attach && pixel {
+        let (mono, size) = terminal_font(cx, ui_font(cx).1);
+        kitty_font(cx, &mono, size)?;
     }
     let a = ansi(p);
     let acc = p.g("accent");
@@ -469,7 +559,14 @@ pub fn kitty(cx: &Cx, p: &P) -> Res {
         cols.push((k, v));
     }
     let body: String = cols.iter().map(|(k, v)| format!("{k:<24}{v}\n")).collect();
-    write(&cx.cfg.join("kitty/yami-colors.conf"), &format!("# YAMI: пишет {WHO} по палитре шелла\n{body}"))?; // i18n-ok
+    let marker = kitty_color_marker();
+    kitty_write(&cx.cfg.join("kitty/yami-colors.conf"), &marker, &format!("{marker}\n{body}"))?;
+    if attach || owned {
+        crate::config::write_atomic(&profile, kitty_profile(pixel))?;
+    }
+    if attach {
+        kitty_include(cx, true, true)?;
+    }
     signal("USR1", "kitty");
     Ok(())
 }
@@ -833,18 +930,76 @@ fn jdump(j: &J, depth: usize, out: &mut String) {
     }
 }
 
+fn missing(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+}
+
+fn fastfetch_header() -> String {
+    format!("// YAMI: пишет {WHO} по палитре шелла") // i18n-ok
+}
+
+fn fastfetch_owned(data: &[u8]) -> bool {
+    let line = data.split(|&b| b == b'\n').next().unwrap_or_default();
+    let first = line.strip_suffix(b"\r").unwrap_or(line);
+    first == fastfetch_header().as_bytes() || first == "// YAMI: пишет tools/theme.py по палитре шелла".as_bytes() // i18n-ok
+}
+
+fn fastfetch_managed(path: &Path) -> bool {
+    yami_px::paths::read_capped_nofollow(path, MAX_APP_CONFIG).is_some_and(|data| fastfetch_owned(&data))
+}
+
 pub fn fastfetch(cx: &Cx, p: &P) -> Res {
+    let dir = cx.cfg.join("fastfetch");
+    let main = dir.join("config.jsonc");
+    let managed = fastfetch_managed(&main);
     if !cx.on("fastfetch") {
-        return Ok(());
+        if managed {
+            std::fs::remove_file(&main)?;
+        }
+        return cx.status("fastfetch", None);
     }
+    let target = dir.join("yami.jsonc");
+    if !missing(&target) && !fastfetch_managed(&target) {
+        return Err(std::io::Error::other("fastfetch/yami.jsonc belongs to the user"));
+    }
+    let logo = dir.join("yami-logo.txt");
+    let body = fastfetch_config(p, &logo, truthy(cx.st.get("fetchFull")));
+    crate::config::write_atomic(&logo, &crate::recolor_art::kanji_logo(p))?;
+    crate::config::write_atomic(&target, &body)?;
+    let own = !managed && !missing(&main);
+    if !own {
+        crate::config::write_atomic(&main, &body)?;
+    }
+    cx.status("fastfetch", own.then(|| serde_json::json!({ "file": cx.tilde(&target) })))
+}
+
+pub fn fastfetch_preview(cx: &Cx, p: &P) -> Res {
+    if !cx.on("fastfetch") {
+        return Err(std::io::Error::other("the Yami Fastfetch profile is disabled"));
+    }
+    let dir = yami_px::paths::private_tmp("fastfetch")?;
+    let result = (|| {
+        let logo = dir.join("yami-logo.txt");
+        let profile = dir.join("yami.jsonc");
+        crate::config::write_atomic(&logo, &crate::recolor_art::kanji_logo(p))?;
+        crate::config::write_atomic(&profile, &fastfetch_config(p, &logo, truthy(cx.st.get("fetchFull"))))?;
+        if std::process::Command::new("fastfetch").arg("--config").arg(profile).status()?.success() {
+            Ok(())
+        } else {
+            Err(std::io::Error::other("Fastfetch exited unsuccessfully"))
+        }
+    })();
+    let _ = std::fs::remove_dir_all(dir);
+    result
+}
+
+fn fastfetch_config(p: &P, logo_path: &Path, full: bool) -> String {
     let e = |h: &str| {
         let (r, g, b) = rgb(h);
         format!("38;2;{r};{g};{b}")
     };
     let esc = |h: &str| format!("\u{1b}[{}m", e(h));
     let (a, d, f, t) = (p.g("accent"), p.g("border"), p.g("textFaint"), p.g("text"));
-    let logo_path = cx.cfg.join("fastfetch/yami-logo.txt");
-    write(&logo_path, &crate::recolor_art::kanji_logo(p))?;
     let swatch: String = [p.g("bg"), p.g("panel"), p.g("border"), p.g("deep"), a, p.g("bright"), p.g("textDim"), t]
         .iter()
         .map(|c| {
@@ -853,7 +1008,6 @@ pub fn fastfetch(cx: &Cx, p: &P) -> Res {
         })
         .collect();
     // мини (по умолчанию): кто, система и окружение — без железа; расширенный (fetchFull): всё
-    let full = truthy(cx.st.get("fetchFull"));
     let line = format!("{}{}", esc(d), "─".repeat(if full { 44 } else { 30 }));
     let module = |typ: &'static str, key: &'static str, extra: Vec<(&'static str, J)>| {
         let mut o = vec![("type", s(typ)), ("key", s(key))];
@@ -862,7 +1016,8 @@ pub fn fastfetch(cx: &Cx, p: &P) -> Res {
     };
     let fmt = |v: &str| vec![("format", s(v))];
     let custom = |v: String| J::O(vec![("type", s("custom")), ("format", J::S(v))]);
-    let mut mods = vec![custom(format!("{}YAMI {}// {}niri", esc(a), esc(f), esc(p.g("textDim")))), custom(line.clone())];
+    let compositor = crate::comp::name(crate::comp::running());
+    let mut mods = vec![custom(format!("{}YAMI {}// {}{compositor}", esc(a), esc(f), esc(p.g("textDim")))), custom(line.clone())];
     mods.push(module("title", "host", fmt("{user-name}@{host-name}")));
     mods.push(module("os", "os", fmt(if full { "{pretty-name} {arch}" } else { "{pretty-name}" })));
     if full {
@@ -900,16 +1055,32 @@ pub fn fastfetch(cx: &Cx, p: &P) -> Res {
         ),
         ("modules", J::A(mods)),
     ]);
-    // config.jsonc — наш, пока его первая строка наша (или его нет); свой не перезаписываем: наш вид
-    // ложится рядом, в yami.jsonc (fastfetch -c ~/.config/fastfetch/yami.jsonc)
-    let main = cx.cfg.join("fastfetch/config.jsonc");
-    let own = read_lossy(&main).ok().is_some_and(|t| !t.trim_start().split('\n').next().unwrap_or("").starts_with("// YAMI"));
-    let target = if own { cx.cfg.join("fastfetch/yami.jsonc") } else { main };
-    let mut body = format!("// YAMI: пишет {WHO} по палитре шелла\n"); // i18n-ok
+    let mut body = format!("{}\n", fastfetch_header());
     jdump(&conf, 0, &mut body);
     body.push('\n');
-    write(&target, &body)?;
-    cx.status("fastfetch", own.then(|| serde_json::json!({ "file": cx.tilde(&target) })))
+    body
+}
+
+#[cfg(test)]
+mod terminal_tests {
+    use super::*;
+
+    #[test]
+    fn kitty_palette_keeps_the_users_typography_and_layout() {
+        let profile = kitty_profile(false);
+        assert!(profile.lines().any(|l| l == "include yami-colors.conf"));
+        assert!(!profile.contains("font_family"));
+        assert!(!profile.contains("background_opacity"));
+        assert!(kitty_profile(true).lines().any(|l| l == "include yami-font.conf"));
+    }
+
+    #[test]
+    fn fastfetch_owns_only_its_generated_header() {
+        let generated = format!("{}\n{{}}\n", fastfetch_header());
+        assert!(fastfetch_owned(generated.as_bytes()));
+        assert!(!fastfetch_owned(b"// YAMI colors, my own settings\n{}\n"));
+        assert!(!fastfetch_owned(b"{}\n"));
+    }
 }
 
 // ── niri ────────────────────────────────────────────────────────────────────
@@ -1222,9 +1393,12 @@ pub fn revert(cx: &Cx) -> Res {
     }
     // kitty
     let _ = kitty_detach(cx);
-    let _ = std::fs::remove_file(cx.cfg.join("kitty/yami.conf"));
-    let _ = std::fs::remove_file(cx.cfg.join("kitty/yami-colors.conf"));
-    let _ = std::fs::remove_file(cx.cfg.join("kitty/yami-font.conf"));
+    for (name, marker) in [("yami.conf", KITTY_HEADER.to_owned()), ("yami-colors.conf", kitty_color_marker()), ("yami-font.conf", kitty_font_marker())] {
+        let file = cx.cfg.join("kitty").join(name);
+        if kitty_managed(&file, &marker) {
+            let _ = std::fs::remove_file(file);
+        }
+    }
     // foot
     let foot_ini = cx.cfg.join("foot/foot.ini");
     if let Ok(t) = read_lossy(&foot_ini) {
@@ -1236,10 +1410,11 @@ pub fn revert(cx: &Cx) -> Res {
     let _ = std::fs::remove_file(cx.cfg.join("foot/yami-colors.ini"));
     // fastfetch
     let _ = std::fs::remove_file(cx.cfg.join("fastfetch/yami-logo.txt"));
-    let _ = std::fs::remove_file(cx.cfg.join("fastfetch/yami.jsonc"));
-    let ff = cx.cfg.join("fastfetch/config.jsonc");
-    if read_lossy(&ff).ok().is_some_and(|t| t.trim_start().starts_with("// YAMI")) {
-        let _ = std::fs::remove_file(&ff);
+    for name in ["config.jsonc", "yami.jsonc"] {
+        let path = cx.cfg.join("fastfetch").join(name);
+        if fastfetch_managed(&path) {
+            let _ = std::fs::remove_file(&path);
+        }
     }
     // btop
     let _ = std::fs::remove_file(cx.cfg.join("btop/themes/yami.theme"));

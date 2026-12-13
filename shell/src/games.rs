@@ -109,7 +109,7 @@ impl App {
             Some(w) => {
                 let out = w.ws.and_then(|i| self.st.niri.ws.iter().find(|x| x.id == i)).map(|x| x.output.clone()).unwrap_or_default();
                 let (ow, oh) = self.output_size(&out);
-                let full = w.layout.size.0 >= ow as f64 && w.layout.size.1 >= oh as f64;
+                let full = w.fullscreen || (ow > 0 && oh > 0 && w.layout.size.0 >= ow as f64 && w.layout.size.1 >= oh as f64);
                 let game = is_game(&self.st.set, &w.app_id);
                 (game, full, if game { w.pid } else { None })
             }

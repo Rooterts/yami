@@ -93,6 +93,7 @@ pub fn serve(tx: Sender<Msg>) {
                 }
                 let line = String::from_utf8_lossy(&raw);
                 let _ = s.set_read_timeout(None);
+                let _ = s.set_write_timeout(Some(std::time::Duration::from_secs(2)));
                 let line = line.trim();
                 if !line.is_empty() {
                     let _ = tx.send(Msg::Ipc(line.to_string()));

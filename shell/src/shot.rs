@@ -128,6 +128,7 @@ const TARGETS: &[&str] = &[
     "settings:keys",
     "settings:games",
     "settings:fonts",
+    "settings:terminal",
     "settings:keys-rec",
     "settings:keys-custom",
     "settings:keys-layout",
@@ -456,7 +457,7 @@ fn shoot(st: &mut State, res: &mut Res, target: &str, path: &Path) {
                 st.stab = "bar";
                 st.bar_ed.drag = Some(crate::settings::BDrag { from: None, name: "clock".into(), x: 430, y: 196, off: (20, 12), target: Some((2, 3)), at: Instant::now() - std::time::Duration::from_secs(1) });
             }
-            if arg == "screens" {
+            if arg == "screens" && (crate::comp::niri() || crate::comp::hyprland()) {
                 st.disp.outs = crate::displays::mock();
             }
             if arg == "widgets" {
@@ -867,6 +868,7 @@ fn save_png(buf: &[u32], w: i32, h: i32, path: &Path) {
 
 fn mock_niri() -> Niri {
     let mut n = Niri::default();
+    n.comp = crate::comp::running();
     for i in 1..=3u64 {
         n.ws.push(Ws { id: i, idx: i as u32, output: String::new(), active: i == 1, focused: i == 1, ..Default::default() });
     }

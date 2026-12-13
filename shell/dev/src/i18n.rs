@@ -325,7 +325,7 @@ pub fn add(args: &[String]) -> i32 {
         eprintln!("i18n-add: cannot write {}", path.display());
         return 1;
     }
-    println!("i18n-add: {} added to {}, {bad} refused, {} left", rows.len(), path.display(), list.len() - rows.len());
+    println!("i18n-add: {} added to {}, {bad} refused, {} left", rows.len(), path.display(), list.len().saturating_sub(rows.len()));
     i32::from(bad > 0)
 }
 
@@ -463,7 +463,7 @@ fn installer_add(code: &str, file: &str) -> i32 {
         eprintln!("i18n-add: cannot write {}", path.display());
         return 1;
     }
-    println!("i18n-add: {} added to {}, {bad} refused, {} left", rows.len(), path.display(), list.len() - rows.len());
+    println!("i18n-add: {} added to {}, {bad} refused, {} left", rows.len(), path.display(), list.len().saturating_sub(rows.len()));
     i32::from(bad > 0)
 }
 

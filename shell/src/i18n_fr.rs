@@ -835,6 +835,8 @@ const FR: &[(&str, &str)] = &[
     ("Hyprland did not answer", "Hyprland n'a pas répondu"),
     ("compositor", "compositeur"),
     ("this compositor's screens are set in its own config", "les écrans de ce compositeur se règlent dans sa propre config"),
+    ("this compositor's shortcuts and layout are set in its own config", "les raccourcis et la disposition de ce compositeur se règlent dans sa propre config"),
+    ("this compositor's windows are set in its own config", "les fenêtres de ce compositeur se règlent dans sa propre config"),
     ("Hyprland rejected the config, nothing changed:\n{}", "Hyprland a refusé la config, rien n'a changé :\n{}"),
     ("no Hyprland config", "pas de config Hyprland"),
     ("missing: `yami hypr connect` writes a starting one", "absent : `yami hypr connect` en écrit une de départ"),

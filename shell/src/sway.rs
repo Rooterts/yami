@@ -113,8 +113,11 @@ fn walk(n: &Value, f: WalkFn<'_>) {
 pub fn spawn_stream(send: impl Fn(Value) + Send + 'static) {
     let _ = std::thread::Builder::new().name("sway-events".into()).spawn(move || loop {
         if let Some(mut s) = socket().and_then(|p| UnixStream::connect(p).ok()) {
+            let _ = s.set_read_timeout(Some(Duration::from_secs(2)));
+            let _ = s.set_write_timeout(Some(Duration::from_secs(2)));
             let subscribed = put(&mut s, SUBSCRIBE, r#"["workspace","window","input","output"]"#).is_ok()
                 && take(&mut s).is_some_and(|(_, v)| v["success"].as_bool() == Some(true));
+            let _ = s.set_read_timeout(None);
             if subscribed {
                 let mut known: Option<HashSet<u64>> = None;
                 refresh(&send, &mut known);
@@ -216,7 +219,8 @@ fn model(tree: &Value, wss: &Value) -> (Vec<Value>, Vec<Value>) {
         wins.push(json!({
             "id": id, "title": n["name"].as_str().unwrap_or(""), "app_id": app_of(n),
             "workspace_id": if scratch { Value::Null } else { ids.iter().find(|(name, _)| name == wsname).map(|(_, i)| json!(i)).unwrap_or(Value::Null) },
-            "is_floating": floating, "is_focused": focused, "is_urgent": n["urgent"].as_bool().unwrap_or(false), "pid": n["pid"].as_u64(),
+            "is_floating": floating, "is_focused": focused, "is_urgent": n["urgent"].as_bool().unwrap_or(false),
+            "is_fullscreen": n["fullscreen_mode"].as_u64().unwrap_or(0) > 0, "pid": n["pid"].as_u64(),
             "focus_timestamp": {"secs": if focused { 1e9 } else { order }, "nanos": 0}, "layout": layout, "is_minimized": scratch,
         }));
     });
@@ -275,9 +279,19 @@ pub fn translate(n: &crate::niri::Niri, a: &Value) -> Option<String> {
             format!("{} resize {} {dim} {} px", con()?, if by < 0.0 { "shrink" } else { "grow" }, by.abs().round())
         }
         "MoveFloatingWindow" => {
-            let (x, y) = (v["x"]["AdjustFixed"].as_f64().unwrap_or(0.0), v["y"]["AdjustFixed"].as_f64().unwrap_or(0.0));
+            let (x, y) = (v["x"]["AdjustFixed"].as_f64().unwrap_or(0.0).round(), v["y"]["AdjustFixed"].as_f64().unwrap_or(0.0).round());
             let c = con()?;
-            format!("{c} move {} {} px, {c} move {} {} px", if x < 0.0 { "left" } else { "right" }, x.abs().round(), if y < 0.0 { "up" } else { "down" }, y.abs().round())
+            let mut parts = vec![];
+            if x != 0.0 {
+                parts.push(format!("{c} move {} {} px", if x < 0.0 { "left" } else { "right" }, x.abs()));
+            }
+            if y != 0.0 {
+                parts.push(format!("{c} move {} {} px", if y < 0.0 { "up" } else { "down" }, y.abs()));
+            }
+            if parts.is_empty() {
+                return None;
+            }
+            parts.join(", ")
         }
         "SwitchLayout" => format!("input type:keyboard xkb_switch_layout {}", if v["layout"] == "Prev" { "prev" } else { "next" }),
         "Quit" => "exit".into(),
@@ -318,5 +332,75 @@ mod tests {
         assert_eq!(wins[0]["workspace_id"], 4);
         assert_eq!(wins[1]["app_id"], "Steam");
         assert_eq!(wins[1]["is_minimized"], true);
+        assert_eq!(translate(&n, &json!({"MoveFloatingWindow": {"id": 9, "x": {"AdjustFixed": 0.0}, "y": {"AdjustFixed": 15.0}}})).as_deref(), Some("[con_id=9] move down 15 px"));
+        assert_eq!(translate(&n, &json!({"MoveFloatingWindow": {"id": 9, "x": {"AdjustFixed": 0.0}, "y": {"AdjustFixed": 0.0}}})), None);
+        assert_eq!(quote("a; \"b\"\nc"), "\"a; \\\"b\\\"c\"");
+    }
+
+    /// реальный обмен по i3-ipc через UnixListener: бинарный заголовок, GET_TREE, GET_INPUTS, RUN_COMMAND и SUBSCRIBE
+    #[test]
+    fn mock_sway_ipc_roundtrip() {
+        use std::os::unix::net::UnixListener;
+        let dir = yami_px::paths::private_tmp("yami-sway-ipc").unwrap();
+        let sock = dir.join("sway.sock");
+        let listener = UnixListener::bind(&sock).unwrap();
+        let srv = std::thread::spawn(move || {
+            let read_raw = |s: &mut UnixStream| -> Option<(u32, String)> {
+                let mut h = [0u8; 14];
+                s.read_exact(&mut h).ok()?;
+                assert_eq!(&h[..6], b"i3-ipc");
+                let len = u32::from_ne_bytes([h[6], h[7], h[8], h[9]]) as usize;
+                let kind = u32::from_ne_bytes([h[10], h[11], h[12], h[13]]);
+                let mut b = vec![0u8; len];
+                s.read_exact(&mut b).ok()?;
+                Some((kind, String::from_utf8(b).ok()?))
+            };
+            for _ in 0..5 {
+                let Ok((mut s, _)) = listener.accept() else { break };
+                let Some((kind, body)) = read_raw(&mut s) else { break };
+                let reply = match kind {
+                    GET_TREE => json!({"type": "root", "nodes": [{"type": "output", "rect": {"x": 0, "y": 0}, "nodes": [
+                        {"type": "workspace", "name": "1", "nodes": [
+                            {"type": "con", "id": 42, "pid": 777, "app_id": "kitty", "name": "term", "focused": true, "fullscreen_mode": 1, "rect": {"x": 0, "y": 0, "width": 1920, "height": 1080}}
+                        ], "floating_nodes": []}
+                    ]}]}),
+                    GET_WORKSPACES => json!([{"id": 10, "num": 1, "name": "1", "output": "DP-1", "visible": true, "focused": true, "urgent": false}]),
+                    GET_INPUTS => json!([{"type": "keyboard", "xkb_layout_names": ["English (US)", "Russian"], "xkb_active_layout_index": 1}]),
+                    RUN_COMMAND => json!([{"success": body == "[con_id=42] focus"}]),
+                    SUBSCRIBE => json!({"success": body.contains("workspace") && body.contains("window")}),
+                    _ => json!({"success": true}),
+                };
+                let _ = put(&mut s, kind, &reply.to_string());
+                if kind == SUBSCRIBE {
+                    let _ = put(&mut s, 0x8000_0003, &json!({"change": "focus"}).to_string());
+                }
+            }
+        });
+        let req_at = |kind: u32, body: &str| {
+            let mut s = UnixStream::connect(&sock).unwrap();
+            put(&mut s, kind, body).unwrap();
+            take(&mut s).unwrap().1
+        };
+        let tree = req_at(GET_TREE, "");
+        let wss = req_at(GET_WORKSPACES, "");
+        let (ws, wins) = model(&tree, &wss);
+        assert_eq!(ws.len(), 1);
+        assert_eq!(wins[0]["app_id"], "kitty");
+        assert_eq!(wins[0]["is_fullscreen"], true);
+        let inputs = req_at(GET_INPUTS, "");
+        assert_eq!(inputs[0]["xkb_active_layout_index"], 1);
+        assert_eq!(inputs[0]["xkb_layout_names"][1], "Russian");
+        let r = req_at(RUN_COMMAND, "[con_id=42] focus");
+        assert_eq!(r[0]["success"], true);
+        let mut sub = UnixStream::connect(&sock).unwrap();
+        put(&mut sub, SUBSCRIBE, r#"["workspace","window","input"]"#).unwrap();
+        let (k1, v1) = take(&mut sub).unwrap();
+        assert_eq!(k1, SUBSCRIBE);
+        assert_eq!(v1["success"], true);
+        let (k2, v2) = take(&mut sub).unwrap();
+        assert_eq!(k2, 0x8000_0003);
+        assert_eq!(v2["change"], "focus");
+        let _ = srv.join();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

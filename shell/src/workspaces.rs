@@ -485,10 +485,10 @@ impl App {
         let idx = ws.as_ref().map_or(idx, |w| w.idx);
         if button == crate::click::RMB && c.rmb_move {
             if let Some(w) = n.focused_win() {
-                // у niri — сам стол; переводчикам понятнее номер (у Hyprland и sway он общий)
+                // известный стол — по Id (работает и для именованных на niri, Hyprland и sway), пустое место — по номеру
                 let r = match &ws {
-                    Some(x) if n.comp == Comp::Niri => json!({"Id": x.id}),
-                    _ => json!({"Index": idx}),
+                    Some(x) => json!({"Id": x.id}),
+                    None => json!({"Index": idx}),
                 };
                 n.act(json!({"MoveWindowToWorkspace": {"window_id": w.id, "reference": r, "focus": false}}));
             }

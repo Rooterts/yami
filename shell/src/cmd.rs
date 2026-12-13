@@ -552,6 +552,10 @@ fn uninstall(y: &Sty, args: &[&str]) -> i32 {
             return 0;
         }
     }
+    let Some(_lock) = crate::upinstall::lock() else {
+        eprintln!("{}", crate::tf!("другая установка или обновление уже выполняется", "another install or update is in progress", "há outra instalação ou atualização em andamento"));
+        return 1;
+    };
     let _ = crate::niricfg::disconnect();
     let _ = crate::hyprcfg::disconnect();
     let _ = crate::recolor_apps::revert(&crate::recolor::Cx::new());
@@ -577,10 +581,19 @@ fn uninstall(y: &Sty, args: &[&str]) -> i32 {
         let _ = std::fs::remove_dir_all(data.join("yami/modules"));
         let _ = std::fs::remove_dir_all(data.join("yami/src"));
         let _ = std::fs::remove_dir_all(data.join("fonts/yami"));
-        let _ = std::fs::remove_dir_all(&cache);
+        if let Ok(rd) = std::fs::read_dir(&cache) {
+            for e in rd.flatten().filter(|e| !matches!(e.file_name().to_str(), Some("update.lock" | "niri-src"))) {
+                let p = e.path();
+                let _ = if p.is_dir() { std::fs::remove_dir_all(p) } else { std::fs::remove_file(p) };
+            }
+        }
         if let Ok(rd) = std::fs::read_dir(&state) {
             for e in rd.flatten() {
-                if e.file_name() != "counted" {
+                let name = e.file_name();
+                let keep = name == "counted"
+                    || name == "login-dm"
+                    || name.to_str().is_some_and(|n| n.starts_with("before-import-") && n.ends_with(".json"));
+                if !keep {
                     let p = e.path();
                     let _ = if p.is_dir() { std::fs::remove_dir_all(p) } else { std::fs::remove_file(p) };
                 }
@@ -625,7 +638,9 @@ pub fn run(args: &[String], me: &str) -> i32 {
         Some("autostart") => {
             let started = match crate::comp::running() {
                 crate::comp::Comp::Hyprland => crate::hyprcfg::status().connected,
-                _ => crate::niricfg::status().connected,
+                crate::comp::Comp::Niri => crate::niricfg::status().connected,
+                // sway и прочие wlroots не подключаются одной строкой — автозапуск пакета должен запускать шелл
+                crate::comp::Comp::Sway | crate::comp::Comp::Other => false,
             };
             if !started {
                 crate::app::run();

@@ -23,8 +23,9 @@ const FORMAT: &str = "yami-bundle";
 /// ключи вида (camelCase, как в yami-shell.json)
 fn is_look(k: &str) -> bool {
     const EXACT: &[&str] = &[
-        "accent", "palette", "tint", "light", "glass", "lift", "inner", "dim", "blurShell", "blurTerm", "animations", "animSpeed", "animClose", "reveal", "revealGrain", "scanlines", "iconTheme", "iconPixel", "cursor", "cursorSize",
-        "curtainStyle", "curtainCell", "cpuStyle", "tempStyle", "trayMode", "clockDate", "clockSeconds", "taskWidth", "widgets", "widgetContrast", "titlebars", "fetchFull", "winGap", "winLeft", "winRight", "winTop", "winBottom",
+        "accent", "palette", "tint", "light", "glass", "lift", "inner", "dim", "blurShell", "blurTerm", "animations", "animSpeed", "animClose", "reveal", "revealGrain", "scanlines", "iconTheme", "iconPixel", "iconTint", "cursor", "cursorSize",
+        "preset", "corners", "radius", "shadow", "colors", "anims", "themeGtk4", "kittyPixel",
+        "curtainStyle", "curtainCell", "cpuStyle", "tempStyle", "trayMode", "clockDate", "clockSeconds", "taskWidth", "widgets", "widgetContrast", "titlebars", "fetchFull", "winGap", "winLeft", "winRight", "winTop", "winBottom", "winBorder", "winRadius",
         "mediaViz", "mediaView", "workspaces",
     ];
     // barOutputs, dockPins, wallDir, wallSkwd — имена экранов, программы, папки и демон этой машины
@@ -472,8 +473,9 @@ pub fn cards() -> Vec<Card> {
         .filter(|p| p.extension().is_some_and(|e| e == "json"))
         .filter_map(|p| {
             let name = p.file_stem()?.to_str()?.to_string();
-            let f = std::fs::File::open(&p).ok().filter(|f| f.metadata().is_ok_and(|m| m.is_file() && m.len() <= MAX_FILE))?;
-            let b: Head = serde_json::from_reader(std::io::BufReader::new(f)).ok()?;
+            let f = yami_px::paths::open_regular(&p, MAX_FILE)?;
+            use std::io::Read;
+            let b: Head = serde_json::from_reader(std::io::BufReader::new(f.take(MAX_FILE))).ok()?;
             (b.format == FORMAT && b.kind == "theme").then_some(())?;
             let s = &b.settings;
             Some(Card { name, accent: accent_of(s), light: s["light"].as_bool().unwrap_or(false), wall: b.wallpaper.is_some() })
@@ -503,7 +505,10 @@ fn put(name: &str, b: &mut Value, overwrite: bool) -> Result<String, String> {
     let n = if overwrite {
         base
     } else {
-        (1..200).map(|n| if n == 1 { base.clone() } else { format!("{base}-{n}") }).find(|n| theme_path(n).is_some_and(|p| !p.exists() || same(&p, b))).unwrap_or(base)
+        (1..200)
+            .map(|n| if n == 1 { base.clone() } else { format!("{base}-{n}") })
+            .find(|n| theme_path(n).is_some_and(|p| std::fs::symlink_metadata(&p).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) || same(&p, b)))
+            .ok_or_else(|| crate::tf!("все варианты имени заняты: {}", "all variants of this name are in use: {}", "todas as variantes deste nome estão em uso: {}", base))?
     };
     b["name"] = Value::String(n.clone());
     let text = serde_json::to_string_pretty(&*b).unwrap_or_default() + "\n";
@@ -579,6 +584,9 @@ fn theme_import(y: &Sty, src: &str, dry: bool) -> i32 {
         b["kind"] = Value::String("theme".into());
         if let Some(s) = b["settings"].as_object_mut() {
             s.retain(|k, _| is_look(k));
+            for (k, v) in s.iter_mut() {
+                *v = scrub_scripts(k, v);
+            }
         }
         if let Some(o) = b.as_object_mut() {
             o.retain(|k, _| matches!(k.as_str(), "format" | "version" | "kind" | "yami" | "settings" | "wallpaper" | "name"));

@@ -350,7 +350,8 @@ pub fn cursor(cfg: &Path, theme: Option<(&str, i32)>) {
         return;
     };
     let _ = put(&d.join("cursor.lua"), &format!("{}hl.env(\"XCURSOR_THEME\", {})\nhl.env(\"XCURSOR_SIZE\", \"{size}\")\nhl.env(\"HYPRCURSOR_SIZE\", \"{size}\")\n", head(Dialect::Lua, "the cursor"), lua_str(name)));
-    let _ = put(&d.join("cursor.conf"), &format!("{}env = XCURSOR_THEME,{name}\nenv = XCURSOR_SIZE,{size}\nenv = HYPRCURSOR_SIZE,{size}\n", head(Dialect::Legacy, "the cursor")));
+    let conf_name = name.replace(['\n', '\r'], "").replace('#', "##");
+    let _ = put(&d.join("cursor.conf"), &format!("{}env = XCURSOR_THEME,{conf_name}\nenv = XCURSOR_SIZE,{size}\nenv = HYPRCURSOR_SIZE,{size}\n", head(Dialect::Legacy, "the cursor")));
     if !had_conf && d.join("cursor.conf").exists() {
         let _ = put(&d.join("yami.conf"), &entry(&Settings::load(), Dialect::Legacy));
     }
@@ -815,7 +816,17 @@ pub fn cli(y: &crate::cmd::Sty, args: &[&str]) -> i32 {
         }
         "disconnect" => compcfg::report(y, disconnect()),
         "write" => {
-            write(&Settings::load(), false);
+            crate::dirs::migrate();
+            if write_parts(&Settings::load(), false) {
+                reload();
+            }
+            let cfg = config_path();
+            if status().connected {
+                if let Err(e) = validate(&cfg) {
+                    eprintln!("{} {}\n{e}", y.bad("✗"), crate::tf!("Hyprland не принимает часть yami", "Hyprland rejects yami's part", "o Hyprland recusa a parte do yami"));
+                    return 1;
+                }
+            }
             0
         }
         _ => {

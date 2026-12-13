@@ -134,6 +134,9 @@ pub fn run(args: &[String]) -> i32 {
             ["crop", src, w, h, dst] => {
                 let im = open(src)?;
                 let (w, h): (i64, i64) = (w.parse().map_err(|_| "w")?, h.parse().map_err(|_| "h")?);
+                if w <= 0 || h <= 0 {
+                    return Err("w and h must be positive".into());
+                }
                 let m = 28;
                 let (x, y) = ((im.width() as i64 - w) / 2 - m, (im.height() as i64 - h) / 2 - m);
                 crate::art::save_best(&im.crop_imm(x.max(0) as u32, y.max(0) as u32, (w + 2 * m) as u32, (h + 2 * m) as u32), std::path::Path::new(dst))?;

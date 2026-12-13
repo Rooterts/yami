@@ -835,6 +835,8 @@ const UK: &[(&str, &str)] = &[
     ("Hyprland did not answer", "Hyprland не відповів"),
     ("compositor", "композитор"),
     ("this compositor's screens are set in its own config", "екрани цього композитора налаштовуються в його власному конфігу"),
+    ("this compositor's shortcuts and layout are set in its own config", "клавіші й розкладка цього композитора налаштовуються в його власному конфігу"),
+    ("this compositor's windows are set in its own config", "вікна цього композитора налаштовуються в його власному конфігу"),
     ("Hyprland rejected the config, nothing changed:\n{}", "Hyprland відхилив конфіг, нічого не змінено:\n{}"),
     ("no Hyprland config", "немає конфігу Hyprland"),
     ("missing: `yami hypr connect` writes a starting one", "немає: `yami hypr connect` пише початковий"),

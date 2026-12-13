@@ -517,6 +517,11 @@ pub(crate) fn tab_dock(ui: &mut Ui, st: &State, b: R) {
 }
 
 pub(crate) fn tab_windows(ui: &mut Ui, st: &State, b: R) {
+    if !crate::comp::niri() && !crate::comp::hyprland() {
+        let y = title(ui, b.x, b.y, b.w, "окна");
+        ui.wrap(PX, R::new(b.x, y, b.w, 60), "окна этого композитора настраиваются в его конфиге", ui.t.text_faint, 3);
+        return;
+    }
     let s = &st.set;
     let half = (b.w - 20) / 2;
     // отступы, углы и рамка окон: niri gaps/struts и правила в rules.kdl (применяются сразу)
@@ -568,7 +573,9 @@ pub(crate) fn tab_windows(ui: &mut Ui, st: &State, b: R) {
     y += 28;
     y = title(ui, b.x, y, b.w, "режим «стол»");
     ui.toggle(R::new(b.x, y, half, 40), "окна плавают, как в DE", "Mod+Shift+Space — назад к ленте", s.stacking, Act::SBool("stacking"));
-    ui.toggle(R::new(b.x + half + 20, y, half, 40), "заголовки окон", "полоса с кнопками над окном", s.titlebars, Act::SBool("titlebars"));
+    if crate::comp::niri() {
+        ui.toggle(R::new(b.x + half + 20, y, half, 40), "заголовки окон", "полоса с кнопками над окном", s.titlebars, Act::SBool("titlebars"));
+    }
 }
 
 pub(crate) fn tab_shots(ui: &mut Ui, st: &State, b: R) {

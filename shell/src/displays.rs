@@ -162,6 +162,9 @@ pub fn load() -> Vec<Out> {
     if hypr() {
         return load_hypr();
     }
+    if !crate::comp::niri() {
+        return vec![];
+    }
     let od = on_demand();
     let Some(r) = crate::niri::request(&Value::String("Outputs".into())) else { return vec![] };
     let Some(m) = r.pointer("/Ok/Outputs").and_then(|v| v.as_object()) else { return vec![] };

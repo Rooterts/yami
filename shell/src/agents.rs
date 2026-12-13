@@ -123,7 +123,28 @@ impl AgentsCfg {
     }
 
     pub fn load() -> AgentsCfg {
-        std::fs::read_to_string(Self::path()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+        if let Some(cfg) = std::fs::read_to_string(Self::path()).ok().and_then(|t| serde_json::from_str(&t).ok()) {
+            return cfg;
+        }
+        // до первого запуска yami-agents (обновление 2.7 → 3.x без WM): читаем прежние флаги из shell.json
+        let mut c = AgentsCfg::default();
+        if let Ok(t) = std::fs::read_to_string(crate::config::settings_path()) {
+            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&t) {
+                if let Some(b) = v.get("agentPolkit").and_then(|x| x.as_bool()) {
+                    c.polkit = b;
+                }
+                if let Some(b) = v.get("portalCast").and_then(|x| x.as_bool()) {
+                    c.screencast = b;
+                }
+                if let Some(b) = v.get("automount").and_then(|x| x.as_bool()) {
+                    c.automount = b;
+                }
+                if let Some(b) = v.get("automountOpen").and_then(|x| x.as_bool()) {
+                    c.automount_open = b;
+                }
+            }
+        }
+        c
     }
 
     /// кэшированная по mtime версия для отрисовки вкладки настроек (без чтения диска каждый кадр)

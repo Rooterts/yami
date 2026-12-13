@@ -29,6 +29,7 @@ pub struct Win {
     pub floating: bool,
     pub focused: bool,
     pub urgent: bool,
+    pub fullscreen: bool,
     pub ts: f64,
     pub layout: Layout,
     pub pid: Option<u32>,
@@ -162,11 +163,19 @@ pub fn spawn_stream(send: impl Fn(Value) + Send + 'static) {
         .spawn(move || loop {
             if let Some(path) = socket() {
                 if let Ok(mut s) = UnixStream::connect(path) {
+                    let _ = s.set_write_timeout(Some(std::time::Duration::from_secs(2)));
                     if s.write_all(b"\"EventStream\"\n").is_ok() {
-                        let r = BufReader::new(s);
-                        for line in r.lines() {
-                            let Ok(line) = line else { break };
-                            if let Ok(v) = serde_json::from_str::<Value>(&line) {
+                        let _ = s.set_write_timeout(None);
+                        let mut r = BufReader::new(s);
+                        let mut raw = Vec::new();
+                        loop {
+                            raw.clear();
+                            match r.read_until(b'\n', &mut raw) {
+                                Ok(0) | Err(_) => break,
+                                Ok(_) => {}
+                            }
+                            let parsed = serde_json::from_slice::<Value>(&raw).or_else(|_| serde_json::from_str::<Value>(&String::from_utf8_lossy(&raw)));
+                            if let Ok(v) = parsed {
                                 if v.get("Ok").is_none() {
                                     send(v);
                                 }
@@ -191,6 +200,7 @@ fn parse_win(v: &Value) -> Win {
         floating: v["is_floating"].as_bool().unwrap_or(false),
         focused: v["is_focused"].as_bool().unwrap_or(false),
         urgent: v["is_urgent"].as_bool().unwrap_or(false),
+        fullscreen: v["is_fullscreen"].as_bool().unwrap_or(false),
         ts: ts_of(&v["focus_timestamp"]),
         pid: v["pid"].as_u64().map(|p| p as u32),
         layout: Layout {
@@ -269,7 +279,7 @@ impl Niri {
             .ok();
         let mut n = Niri { tx: Some(tx), comp, ..Default::default() };
         n.stacking = std::fs::read_to_string(crate::config::state_dir().join("stacking")).map(|s| s.trim() == "1").unwrap_or(false);
-        let lvl = fork_level();
+        let lvl = if comp == crate::comp::Comp::Niri { fork_level() } else { 0 };
         n.yami = lvl > 0;
         n.cast_only = lvl >= 4;
         n.level = lvl;
@@ -500,10 +510,12 @@ impl Niri {
                 for w in &list {
                     self.note_minimized(w);
                 }
-                // окна, которых больше нет, — и из списков свёрнутых
+                // окна, которых больше нет, — и из списков свёрнутых и плавающих
                 let live: Vec<u64> = self.wins.iter().map(|w| w.id).collect();
                 self.hidden.retain(|x| live.contains(x));
                 self.min_order.retain(|x| live.contains(x));
+                self.min_float.retain(|x| live.contains(x));
+                self.floated_by_us.retain(|x| live.contains(x));
             }
             "WindowOpenedOrChanged" => {
                 self.note_minimized(&d["window"]);

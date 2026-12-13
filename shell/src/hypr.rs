@@ -91,7 +91,7 @@ pub fn lua_str(s: &str) -> String {
 pub fn exec(cmd: &str) -> bool {
     let d = match dialect() {
         Dialect::Lua => format!("dispatch hl.dsp.exec_cmd({})", lua_str(cmd)),
-        Dialect::Legacy => format!("dispatch exec {cmd}"),
+        Dialect::Legacy => format!("dispatch exec {}", cmd.replace(['\n', '\r'], "; ")),
     };
     request(&d).is_some_and(|r| r.trim() == "ok")
 }
@@ -339,6 +339,7 @@ fn model(clients: &Value, wss: &Value, mons: &Value, active: u64, urgent: &HashS
             "id": id, "title": c["title"].as_str().unwrap_or(""), "app_id": class,
             "workspace_id": if special || wsid == 0 { Value::Null } else { json!(wsid as u64) },
             "is_floating": floating, "is_focused": id == active, "is_urgent": urgent.contains(&id),
+            "is_fullscreen": (c["fullscreen"].as_i64().unwrap_or(0) & 2) != 0,
             "pid": c["pid"].as_u64(), "focus_timestamp": {"secs": order, "nanos": 0}, "layout": layout,
             "is_minimized": wsname == MIN_WS,
         }));
@@ -511,14 +512,21 @@ pub fn translate(n: &crate::niri::Niri, a: &Value, d: Dialect) -> Vec<String> {
         }
         "FocusMonitor" => {
             let out = v["output"].as_str().unwrap_or("");
+            if out.is_empty() {
+                return vec![];
+            }
             one(format!("hl.dsp.focus({{ monitor = {} }})", lua_str(out)), format!("focusmonitor {out}"))
         }
         "MoveWindowToWorkspace" => {
             let Some(w) = win() else { return vec![] };
-            // номер стола у niri — на мониторе с фокусом; здесь стол с таким номером там же, иначе по номеру
-            let idx = v["reference"]["Index"].as_u64().unwrap_or(1) as u32;
-            let out = n.focused_output();
-            let sel = n.ws.iter().find(|x| x.idx == idx && x.output == out).or_else(|| n.ws.iter().find(|x| x.idx == idx)).map(ws_sel).unwrap_or_else(|| idx.to_string());
+            let sel = if let Some(id) = v["reference"]["Id"].as_u64() {
+                n.ws.iter().find(|x| x.id == id).map(ws_sel).unwrap_or_else(|| (id as i64).to_string())
+            } else {
+                // номер стола у niri — на мониторе с фокусом; здесь стол с таким номером там же, иначе по номеру
+                let idx = v["reference"]["Index"].as_u64().unwrap_or(1) as u32;
+                let out = n.focused_output();
+                n.ws.iter().find(|x| x.idx == idx && x.output == out).or_else(|| n.ws.iter().find(|x| x.idx == idx)).map(ws_sel).unwrap_or_else(|| idx.to_string())
+            };
             move_to(&w, &sel, lua)
         }
         "MoveWindowToMonitor" => {
@@ -602,6 +610,8 @@ mod tests {
         assert_eq!(translate(&n, &json!({"YamiMinimize": {"id": 16}}), Dialect::Legacy), vec!["dispatch movetoworkspacesilent special:yami,address:0x10"]);
         assert_eq!(translate(&n, &json!({"MoveFloatingWindow": {"id": 16, "x": {"AdjustFixed": -3.0}, "y": {"AdjustFixed": 4.0}}}), Dialect::Legacy), vec!["dispatch movewindowpixel -3 4,address:0x10"]);
         assert_eq!(translate(&n, &json!({"SwitchLayout": {"layout": "Next"}}), Dialect::Lua), vec!["switchxkblayout all next"]);
+        assert_eq!(translate(&n, &json!({"MoveWindowToWorkspace": {"window_id": 16, "reference": {"Id": 7}}}), Dialect::Lua), vec!["dispatch hl.dsp.window.move({ window = \"address:0x10\", workspace = \"name:web \\\"x\\\"\", follow = false })"]);
+        assert!(translate(&n, &json!({"FocusMonitor": {"output": ""}}), Dialect::Legacy).is_empty());
         assert!(translate(&n, &json!({"StopCast": {"session_id": 1}}), Dialect::Lua).is_empty());
     }
 

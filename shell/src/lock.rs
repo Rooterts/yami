@@ -73,11 +73,13 @@ pub fn flag(on: bool) {
 /// шелл перезапустился (обновление, msg restart) или упал, пока экран был заперт: niri держит сеанс
 /// запертым, но поверхностей замка больше нет, и отпереть нечем. Метка того же niri — запереть снова
 pub fn was_locked() -> bool {
-    let Some(d) = std::env::var_os("XDG_RUNTIME_DIR") else { return false };
-    let Ok(s) = std::fs::read_to_string(std::path::PathBuf::from(d).join("yami-locked")) else { return false };
+    let Some(d) = yami_px::paths::runtime_dir() else { return false };
+    let Ok(s) = std::fs::read_to_string(d.join("yami-locked")) else { return false };
+    let s = s.trim();
     let key = crate::comp::session_key();
     if key.is_empty() {
-        return false;
+        // композитор без IPC-ключа (wlroots): после msg restart PID остаётся тем же
+        return s == format!("pid:{}", std::process::id());
     }
     // пустая — от шелла до 3.0: тогда верим ей (обновление под замком тоже должно запереть снова)
     s.is_empty() || s == key

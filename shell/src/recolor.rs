@@ -7,7 +7,7 @@
 //   recolor [palette.json]              палитра от шелла (~/.local/state/yami/palette.json)
 //   recolor --accent '#c4161c' [--light]   без шелла: вывести оттенки из акцента
 //   recolor --cursor-to DIR [--accent …]   курсор экрана входа в DIR
-//   recolor --cursor | --icons | --fonts | --fetch | --profiles | --templates [--force NAME]
+//   recolor --cursor | --icons | --fonts | --kitty | --fetch | --profiles | --templates [--force NAME]
 //
 // Что вышло у программ и шаблонов — в ~/.local/state/yami/restyle.json (restyle.rs это показывает).
 
@@ -370,6 +370,17 @@ pub fn run(args: &[String]) -> i32 {
             eprintln!("recolor: {what}: {e}");
         }
     };
+    let terminal = match first {
+        Some("--kitty") => Some(("kitty", a::kitty_theme(&cx, &cx.palette(&[]), true))),
+        Some("--fetch") => Some(("fastfetch", a::fastfetch(&cx, &cx.palette(&[])))),
+        Some("--fetch-preview") => Some(("fastfetch", a::fastfetch_preview(&cx, &cx.palette(&[])))),
+        _ => None,
+    };
+    if let Some((name, result)) = terminal {
+        let status = i32::from(result.is_err());
+        report(name, result);
+        return status;
+    }
     match first {
         Some("--cursor") => report("cursor", art::cursor(&cx, &cx.palette(&[]))),
         Some("--icons") => {
@@ -393,7 +404,6 @@ pub fn run(args: &[String]) -> i32 {
             let force = if args.get(1).map(String::as_str) == Some("--force") { args.get(2).map(String::as_str) } else { None };
             report("templates", tpl::templates(&cx, &cx.palette(&[]), force));
         }
-        Some("--fetch") => report("fastfetch", a::fastfetch(&cx, &cx.palette(&[]))),
         Some("--save-gsettings") => report("gsettings", a::save_gsettings(&cx)),
         Some("--revert") => report("revert", a::revert(&cx)),
         _ => {

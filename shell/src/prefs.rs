@@ -74,14 +74,17 @@ impl App {
         self.setup_idle();
     }
 
-    fn write_settings_file(&mut self) {
+    fn write_settings_file(&mut self) -> bool {
         let j = self.st.set.to_json();
-        self.set_seen = self.st.set.clone();
         if j != self.set_saved {
-            let _ = config::write_atomic(&config::settings_path(), &j);
+            if config::write_atomic(&config::settings_path(), &j).is_err() {
+                return false;
+            }
             self.set_saved = j;
             self.set_mtime = std::fs::metadata(config::settings_path()).and_then(|m| m.modified()).ok();
         }
+        self.set_seen = self.st.set.clone();
+        true
     }
 
     /// записать настройки сейчас (перед перезапуском), даже посреди перетаскивания
@@ -113,6 +116,9 @@ impl App {
                 // recolor перекрашивает сам только со сменой палитры — их входы сверяем отдельно
                 let fonts = |s: &Settings| (s.font_ui.clone(), s.font_mono.clone(), s.font_pt, s.font_size, s.browser_font, s.browser_menus);
                 let cursor = |s: &Settings| (s.cursor.clone(), s.cursor_size);
+                let kitty = |s: &Settings| (s.theme_enabled("kitty"), s.kitty_pixel);
+                let fetch = |s: &Settings| (s.theme_enabled("fastfetch"), s.fetch_full);
+                let (kitty0, fetch0) = (kitty(&self.st.set), fetch(&self.st.set));
                 let (f0, c0, pal0) = (fonts(&self.st.set), cursor(&self.st.set), self.palette_written.clone());
                 self.st.set = s;
                 self.set_saved = self.st.set.to_json();
@@ -126,6 +132,12 @@ impl App {
                     if cursor(&self.st.set) != c0 {
                         self.apply_cursor();
                     }
+                }
+                if kitty(&self.st.set) != kitty0 {
+                    self.terminal_recolor("kitty");
+                }
+                if fetch(&self.st.set) != fetch0 {
+                    self.terminal_recolor("fastfetch");
                 }
             }
         }
@@ -233,6 +245,42 @@ impl App {
         });
     }
 
+    pub fn terminal_recolor(&mut self, app: &str) {
+        if !self.write_settings_file() {
+            return;
+        }
+        let tx = self.tx.clone();
+        let step = if app == "kitty" { "--kitty" } else { "--fetch" };
+        std::thread::spawn(move || {
+            crate::proc::recolor_run(&[step.as_ref()]);
+            let _ = tx.send(Msg::Restyled);
+        });
+    }
+
+    pub fn fastfetch_preview(&mut self) {
+        if !self.st.set.theme_enabled("fastfetch") || !crate::proc::have("fastfetch") {
+            return;
+        }
+        let exe = yami_px::paths::self_exe();
+        let Some(exe) = exe.to_str() else { return };
+        if !self.write_settings_file() {
+            return;
+        }
+        self.close_modal();
+        let mut command = vec![exe.into(), "recolor".into(), "--fetch-preview".into()];
+        let args = if crate::proc::terminal() == "kitty" {
+            let mut args = vec!["kitty".into(), "--hold".into(), "--".into()];
+            args.append(&mut command);
+            args
+        } else {
+            // read держит окно открытым. Аргументы передаются отдельно от команды оболочки.
+            let mut args = vec!["sh".into(), "-c".into(), "\"$@\"; IFS= read -r _".into(), "sh".into()];
+            args.append(&mut command);
+            crate::proc::in_term(args)
+        };
+        Self::spawn(&args);
+    }
+
     /// процессы при шелле: ночной свет, модули-скрипты — по настройкам
     pub fn side_sync(&mut self) {
         self.night_sync();
@@ -306,21 +354,5 @@ pub fn settings_get_f32(s: &Settings, key: &str) -> f32 {
         "greet_off" => s.greet_off as f32,
         "curtain_cell" => s.curtain_cell as f32,
         _ => 0.0,
-    }
-}
-
-/// kitty снова в цветах палитры: наш yami.conf рядом и одна строка include в конце kitty.conf (как у
-/// установщика); остальной kitty.conf — человека
-pub fn kitty_attach() {
-    let dir = config::config_dir().join("kitty");
-    let _ = std::fs::create_dir_all(&dir);
-    let _ = config::write_atomic(&dir.join("yami.conf"), include_str!("../../config/kitty/yami.conf"));
-    let conf = dir.join("kitty.conf");
-    let t = std::fs::read_to_string(&conf).unwrap_or_default();
-    if !t.lines().any(|l| l.trim() == "include yami.conf") {
-        let sep = if t.is_empty() || t.ends_with('\n') { "" } else { "\n" };
-        let text = format!("{t}{sep}\n# YAMI: settings → color → apps → kitty off takes this line out\ninclude yami.conf\n");
-        // ссылка (stow, Home Manager) остаётся ссылкой: пишем сквозь неё, а не подменяем файлом
-        let _ = if conf.is_symlink() { std::fs::write(&conf, text) } else { config::write_atomic(&conf, &text) };
     }
 }

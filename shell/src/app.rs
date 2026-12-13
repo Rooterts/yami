@@ -616,14 +616,14 @@ pub fn icon_set(theme: &str) -> String {
 
 pub fn run() {
     crate::proc::note_inherited();
+    // файлы старых версий — в ~/.config/yami (dirs.rs) до проверки first-run, чтобы обновившиеся с 2.x не получили мастер
+    crate::dirs::migrate();
     // настроек ещё нет совсем (шелл поставлен пакетом, установщик не запускался): первый вход —
     // с первой настройкой, как после install.sh
     if !yami_px::paths::shell_settings().exists() && !crate::config::state_dir().join("install.json").exists() {
         let _ = std::fs::create_dir_all(crate::config::state_dir());
         let _ = std::fs::write(crate::config::state_dir().join("first-run"), "");
     }
-    // файлы старых версий — в ~/.config/yami (dirs.rs); команды читают и старые, пока шелл их не перенёс
-    crate::dirs::migrate();
     // из TTY или по ssh: понятная строка вместо паники
     let Ok(conn) = Connection::connect_to_env() else {
         eprintln!("yami-shell: no Wayland display (start it inside niri, Hyprland, sway or another Wayland compositor, or set WAYLAND_DISPLAY)");
@@ -644,7 +644,10 @@ pub fn run() {
         .expect("message channel");
 
     let compositor = CompositorState::bind(&globals, &qh).expect("wl_compositor");
-    let layer_shell = LayerShell::bind(&globals, &qh).expect("layer-shell");
+    let Ok(layer_shell) = LayerShell::bind(&globals, &qh) else {
+        eprintln!("yami-shell: compositor does not support zwlr_layer_shell_v1 (required for panels)");
+        std::process::exit(1);
+    };
     let shm = Shm::bind(&globals, &qh).expect("wl_shm");
     let cursor_mgr = CursorShapeManager::bind(&globals, &qh).ok();
     let viewporter: Option<wp_viewporter::WpViewporter> = globals.bind(&qh, 1..=1, ()).ok();

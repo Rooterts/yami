@@ -615,6 +615,11 @@ pub(crate) fn layout_rows(ui: &mut Ui, st: &State, list: R, mut ry: i32) -> i32 
 
 pub fn tab(ui: &mut Ui, st: &State, b: R) {
     let t = ui.t;
+    if !crate::comp::niri() && !crate::comp::hyprland() {
+        let y = crate::settings::title(ui, b.x, b.y, b.w, "клавиши");
+        ui.wrap(PX, R::new(b.x, y, b.w, 60), "клавиши и раскладка этого композитора настраиваются в его конфиге", t.text_faint, 3);
+        return;
+    }
     let k = &st.keys;
     let cat = if k.cat.is_empty() { "shell" } else { k.cat };
     // категории: две строки кнопок

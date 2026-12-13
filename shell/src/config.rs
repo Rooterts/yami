@@ -351,6 +351,8 @@ pub struct Settings {
     pub font_ui: String,
     /// терминал: "" — Monocraft / Terminess, иначе семейство
     pub font_mono: String,
+    /// kitty: с палитрой также применяем пиксельный профиль и шрифт
+    pub kitty_pixel: bool,
     /// кегль для не пиксельных шрифтов программ, pt: 0 — 11
     pub font_pt: i32,
     /// браузеры Firefox-семейства: меню ПКМ, списки и подсказки в палитре
@@ -677,6 +679,7 @@ impl Default for Settings {
             font_view: String::new(),
             font_ui: String::new(),
             font_mono: String::new(),
+            kitty_pixel: true,
             font_pt: 0,
             browser_menus: true,
             browser_font: false,
@@ -732,6 +735,18 @@ impl Default for Settings {
 }
 
 impl Settings {
+    pub fn theme_enabled(&self, app: &str) -> bool {
+        self.theme_apps.iter().any(|a| a == app)
+    }
+
+    pub fn set_theme_app(&mut self, app: &str, enabled: bool) {
+        if enabled && !self.theme_enabled(app) {
+            self.theme_apps.push(app.to_owned());
+        } else if !enabled {
+            self.theme_apps.retain(|a| a != app);
+        }
+    }
+
     /// прочитать настройки с диска; None — файл отсутствует, не читается или в нём сломан JSON
     /// (для перечитывания на лету: синтаксическая ошибка в редакторе не сбрасывает настройки на дефолты)
     pub fn try_load() -> Option<Settings> {

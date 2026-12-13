@@ -13,6 +13,8 @@ use wayland_protocols_wlr::foreign_toplevel::v1::client::{zwlr_foreign_toplevel_
 #[derive(Default)]
 pub struct Top {
     h: Option<top::ZwlrForeignToplevelHandleV1>,
+    /// Wayland protocol_id (переиспользуется после destroy) и уникальный монотонный id для Niri
+    proto_id: u32,
     id: u64,
     title: String,
     app_id: String,
@@ -33,6 +35,7 @@ pub struct Wlr {
     tops: Vec<Top>,
     known: Option<HashSet<u64>>,
     clock: u64,
+    next_id: u64,
 }
 
 impl App {
@@ -45,7 +48,7 @@ impl App {
     }
 
     /// окна и «столы» (по монитору) словами niri — шелл разберёт их как события niri
-    fn wlr_sync(&mut self) {
+    pub(crate) fn wlr_sync(&mut self) {
         let outs: Vec<String> = self.output_names();
         let focus_out = self.wlr.tops.iter().filter(|t| t.active).flat_map(|t| t.outputs.iter()).find_map(|o| self.outputs.info(o).and_then(|i| i.name)).or_else(|| outs.first().cloned()).unwrap_or_default();
         let ws: Vec<Value> = outs.iter().enumerate().map(|(i, o)| json!({"id": i as u64 + 1, "idx": 1, "name": null, "output": o, "is_active": true, "is_focused": *o == focus_out, "is_urgent": false})).collect();
@@ -125,10 +128,16 @@ impl Dispatch<mgr::ZwlrForeignToplevelManagerV1, ()> for App {
     fn event(app: &mut Self, _: &mgr::ZwlrForeignToplevelManagerV1, e: mgr::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
         match e {
             mgr::Event::Toplevel { toplevel } => {
-                let id = toplevel.id().protocol_id() as u64;
-                app.wlr.tops.push(Top { h: Some(toplevel), id, ..Default::default() });
+                let proto_id = toplevel.id().protocol_id();
+                app.wlr.next_id += 1;
+                let id = app.wlr.next_id;
+                app.wlr.tops.push(Top { h: Some(toplevel), proto_id, id, ..Default::default() });
             }
-            mgr::Event::Finished => app.wlr.mgr = None,
+            mgr::Event::Finished => {
+                app.wlr.mgr = None;
+                app.wlr.tops.clear();
+                app.wlr_sync();
+            }
             _ => {}
         }
     }
@@ -140,29 +149,29 @@ impl Dispatch<mgr::ZwlrForeignToplevelManagerV1, ()> for App {
 
 impl Dispatch<top::ZwlrForeignToplevelHandleV1, ()> for App {
     fn event(app: &mut Self, h: &top::ZwlrForeignToplevelHandleV1, e: top::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
-        let id = h.id().protocol_id() as u64;
+        let proto_id = h.id().protocol_id();
         if let top::Event::Closed = e {
-            app.wlr.tops.retain(|t| t.id != id);
+            app.wlr.tops.retain(|t| t.proto_id != proto_id);
             h.destroy();
             app.wlr_sync();
             return;
         }
         app.wlr.clock += 1;
         let clock = app.wlr.clock;
-        let Some(t) = app.wlr.tops.iter_mut().find(|t| t.id == id) else { return };
+        let Some(t) = app.wlr.tops.iter_mut().find(|t| t.proto_id == proto_id) else { return };
         match e {
             top::Event::Title { title } => t.title = title,
             top::Event::AppId { app_id } => t.app_id = app_id,
-            top::Event::OutputEnter { output } => t.outputs.push(output),
+            top::Event::OutputEnter { output } => {
+                if !t.outputs.contains(&output) {
+                    t.outputs.push(output);
+                }
+            }
             top::Event::OutputLeave { output } => t.outputs.retain(|o| *o != output),
             top::Event::State { state } => {
-                // массив u32 в порядке байт машины: 0 maximized, 1 minimized, 2 activated, 3 fullscreen
-                let st: Vec<u32> = state.as_chunks::<4>().0.iter().map(|c| u32::from_ne_bytes([c[0], c[1], c[2], c[3]])).collect();
+                let (max, min, active, full) = parse_state(&state);
                 let was = t.active;
-                t.max = st.contains(&0);
-                t.min = st.contains(&1);
-                t.active = st.contains(&2);
-                t.full = st.contains(&3);
+                (t.max, t.min, t.active, t.full) = (max, min, active, full);
                 if t.active && !was {
                     t.ts = clock;
                 }
@@ -173,5 +182,26 @@ impl Dispatch<top::ZwlrForeignToplevelHandleV1, ()> for App {
             }
             _ => {}
         }
+    }
+}
+
+/// массив u32 в порядке байт машины: 0 maximized, 1 minimized, 2 activated, 3 fullscreen
+fn parse_state(state: &[u8]) -> (bool, bool, bool, bool) {
+    let st: Vec<u32> = state.as_chunks::<4>().0.iter().map(|c| u32::from_ne_bytes(*c)).collect();
+    (st.contains(&0), st.contains(&1), st.contains(&2), st.contains(&3))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_state;
+
+    #[test]
+    fn parses_wlr_toplevel_state_flags() {
+        let mut raw = Vec::new();
+        for f in [1u32, 3u32] {
+            raw.extend_from_slice(&f.to_ne_bytes());
+        }
+        assert_eq!(parse_state(&raw), (false, true, false, true));
+        assert_eq!(parse_state(&[1, 2, 3]), (false, false, false, false));
     }
 }

@@ -63,12 +63,18 @@ impl OutputHandler for App {
     }
     fn new_output(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_output::WlOutput) {
         self.ensure_output_surfaces();
+        if self.wlr.mgr.is_some() {
+            self.wlr_sync();
+        }
     }
     fn update_output(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_output::WlOutput) {
         self.ensure_output_surfaces();
     }
     fn output_destroyed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_output::WlOutput) {
         self.ensure_output_surfaces();
+        if self.wlr.mgr.is_some() {
+            self.wlr_sync();
+        }
     }
 }
 

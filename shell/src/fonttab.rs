@@ -127,12 +127,9 @@ pub fn tab(ui: &mut Ui, st: &State, b: R) {
         format!("{} pt", s.font_pt)
     };
     opt_btn(ui, R::new(b.x, y, b.w, 26), "размер", &size, Act::SCycle(if pixel_ui { "font_size" } else { "font_pt" }));
-    y += 40;
-    y = title(ui, b.x, y, b.w, "терминал");
-    opt_btn(ui, R::new(b.x, y, b.w, 26), "шрифт", &shown("font_mono", &s.font_mono), Act::SCycle("font_mono"));
     y += 32;
-    ui.toggle(R::new(b.x, y, b.w, 40), "расширенный fastfetch", "ещё ядро, пакеты, процессор, видеокарта, память, диск, экран", s.fetch_full, Act::SBool("fetch_full"));
-    y += 48;
+    opt_btn(ui, R::new(b.x, y, b.w, 26), "моноширинный шрифт", &shown("font_mono", &s.font_mono), Act::SCycle("font_mono"));
+    y += 40;
     y = title(ui, b.x, y, b.w, "браузер (Firefox, LibreWolf, Floorp, Zen)");
     ui.toggle(R::new(b.x, y, half, 40), "меню ПКМ в палитре", "тема браузера — твоя, не трогаем", s.browser_menus, Act::SBool("browser_menus"));
     ui.toggle(R::new(b.x + half + 20, y, half, 40), "пиксельный шрифт", "в меню, не на сайтах", s.browser_font, Act::SBool("browser_font"));
@@ -148,6 +145,35 @@ pub fn tab(ui: &mut Ui, st: &State, b: R) {
     }
     y += 34;
     ui.wrap(crate::font::PX, R::new(b.x, y, b.w, 40), "браузер подхватит при следующем запуске", t.text_faint, 2);
+}
+
+pub fn terminal_tab(ui: &mut Ui, st: &State, b: R) {
+    let s = &st.set;
+    let kitty = s.theme_enabled("kitty");
+    let fetch = s.theme_enabled("fastfetch");
+    let mut y = title(ui, b.x, b.y, b.w, "kitty");
+    let width = (b.w - 16) / 3;
+    let modes = |ui: &mut Ui, y, options: [(&str, &'static str, bool); 3]| {
+        for (i, (label, key, active)) in options.into_iter().enumerate() {
+            ui.button(R::new(b.x + i as i32 * (width + 8), y, width, 28), label, "", Tone::Plain, active, true, Act::SCycle(key));
+        }
+    };
+    modes(ui, y, [("свой конфиг", "kitty_own", !kitty), ("только палитра", "kitty_palette", kitty && !s.kitty_pixel), ("пиксельный yami", "kitty_pixel", kitty && s.kitty_pixel)]);
+    y += 38;
+    if kitty && s.kitty_pixel {
+        opt_btn(ui, R::new(b.x, y, b.w, 26), "шрифт", &shown("font_mono", &s.font_mono), Act::SCycle("font_mono"));
+        y += 36;
+    }
+    y = title(ui, b.x, y + 8, b.w, "fastfetch");
+    modes(ui, y, [("свой конфиг", "fetch_own", !fetch), ("yami · короткий", "fetch_mini", fetch && !s.fetch_full), ("yami · с железом", "fetch_full", fetch && s.fetch_full)]);
+    if fetch {
+        y += 38;
+        if st.restyle.fetch.is_some() {
+            ui.wrap(crate::font::PX, R::new(b.x, y, b.w, 40), "свой config.jsonc активен; открыть fastfetch yami можно кнопкой ниже", ui.t.text_dim, 2);
+            y += 42;
+        }
+        ui.button(R::new(b.x, y, b.w, 28), "открыть fastfetch yami", "play", Tone::Plain, false, crate::proc::have("fastfetch"), Act::SCycle("fetch_preview"));
+    }
 }
 
 /// семейство, как его зовёт fontconfig (регистр не важен): только что поставленный шрифт тоже, мимо кэша

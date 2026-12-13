@@ -5,7 +5,7 @@
 //   yami-dev nar-hash ПАПКА            sha256-… архива NAR папки (проверка: тот же хеш, что у nix)
 //   yami-dev flake-lock [ПАПКА_МОДУЛЕЙ]  входы github:Trendorin/<модуль>/<тег> из flake.nix → flake.lock
 
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -40,17 +40,23 @@ fn node(w: &mut impl Write, p: &Path) -> std::io::Result<()> {
             node(w, &p.join(&n))?;
             put(w, b")")?;
         }
-    } else {
+    } else if m.is_file() {
         put(w, b"regular")?;
         if m.permissions().mode() & 0o100 != 0 {
             put(w, b"executable")?;
             put(w, b"")?;
         }
         put(w, b"contents")?;
-        let len = m.len();
+        let mut file = std::fs::File::open(p)?;
+        let len = file.metadata()?.len();
         w.write_all(&len.to_le_bytes())?;
-        std::io::copy(&mut std::fs::File::open(p)?, w)?;
+        let copied = std::io::copy(&mut (&mut file).take(len), w)?;
+        if copied != len || file.read(&mut [0])? != 0 {
+            return Err(std::io::Error::other(format!("{} changed while reading", p.display())));
+        }
         w.write_all(&[0u8; 8][..((8 - len % 8) % 8) as usize])?;
+    } else {
+        return Err(std::io::Error::other(format!("{} is not a file, directory or symlink", p.display())));
     }
     put(w, b")")
 }
@@ -70,16 +76,18 @@ fn b64(b: &[u8]) -> String {
 /// sha256-… (SRI) архива NAR папки: байты идут прямо в sha256sum, в памяти ничего не копится
 pub fn nar_hash(dir: &Path) -> Result<String, String> {
     let mut ch = Command::new("sha256sum").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().map_err(|e| format!("sha256sum: {e}"))?;
-    {
+    let wrote = {
         let mut w = std::io::BufWriter::with_capacity(1 << 20, ch.stdin.take().ok_or("sha256sum: no stdin")?);
-        put(&mut w, b"nix-archive-1").and_then(|_| node(&mut w, dir)).and_then(|_| w.flush()).map_err(|e| format!("{}: {e}", dir.display()))?;
-    }
-    let out = ch.wait_with_output().map_err(|e| e.to_string())?;
-    let hex = String::from_utf8_lossy(&out.stdout).split_whitespace().next().unwrap_or("").to_string();
-    let raw: Vec<u8> = (0..hex.len() / 2).filter_map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).ok()).collect();
-    if raw.len() != 32 {
+        put(&mut w, b"nix-archive-1").and_then(|_| node(&mut w, dir)).and_then(|_| w.flush())
+    };
+    let result = ch.wait_with_output();
+    wrote.map_err(|e| format!("{}: {e}", dir.display()))?;
+    let out = result.map_err(|e| e.to_string())?;
+    let hex = out.stdout.split(u8::is_ascii_whitespace).next().unwrap_or_default();
+    if !out.status.success() || hex.len() != 64 || !hex.iter().all(u8::is_ascii_hexdigit) {
         return Err("sha256sum gave no hash".into());
     }
+    let raw: Vec<u8> = hex.as_chunks::<2>().0.iter().filter_map(|b| u8::from_str_radix(std::str::from_utf8(b).ok()?, 16).ok()).collect();
     Ok(format!("sha256-{}", b64(&raw)))
 }
 
@@ -94,9 +102,9 @@ fn git(dir: &Path, a: &[&str]) -> Result<String, String> {
 /// то, что отдаст тарбол GitHub этого коммита: `git archive` во временную папку. export-subst
 /// GitHub разворачивает по-своему — такого репозитория здесь не считаем, хеш вышел бы не тот
 fn archive_hash(repo: &Path, rev: &str) -> Result<String, String> {
-    let attrs = git(repo, &["ls-tree", "-r", "--name-only", rev]).unwrap_or_default();
+    let attrs = git(repo, &["ls-tree", "-r", "--name-only", rev])?;
     for f in attrs.lines().filter(|l| l.ends_with(".gitattributes")) {
-        if git(repo, &["show", &format!("{rev}:{f}")]).unwrap_or_default().contains("export-subst") {
+        if git(repo, &["show", &format!("{rev}:{f}")])?.contains("export-subst") {
             return Err(format!("{}: {f} uses export-subst, its GitHub tarball cannot be hashed here", repo.display()));
         }
     }

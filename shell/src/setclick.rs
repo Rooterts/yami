@@ -76,22 +76,14 @@ impl App {
                 }
             }
             Act::SThemeApp(id) => {
-                let on = match s.theme_apps.iter().position(|a| a == id) {
-                    Some(i) => {
-                        s.theme_apps.remove(i);
-                        false
-                    }
-                    None => {
-                        s.theme_apps.push(id.to_string());
-                        true
-                    }
-                };
-                // kitty включили руками: наш файл и строка include (выключение её уберёт recolor)
-                if on && *id == "kitty" {
-                    crate::prefs::kitty_attach();
-                }
+                let on = !s.theme_enabled(id);
+                s.set_theme_app(id, on);
                 self.settings_changed();
-                self.theme_rerun();
+                if matches!(*id, "kitty" | "fastfetch") {
+                    self.terminal_recolor(id);
+                } else {
+                    self.theme_rerun();
+                }
                 return true;
             }
             // части yami-agents: их файл настроек, не настройки шелла
@@ -197,17 +189,6 @@ impl App {
                     "niri_screens" => s.niri_screens = !s.niri_screens,
                     "session_restore" => s.session_restore = !s.session_restore,
                     "update_check" => s.update_check = !s.update_check,
-                    "fetch_full" => {
-                        // recolor читает настройки с диска: сохранить, потом перерисовать fastfetch
-                        s.fetch_full = !s.fetch_full;
-                        self.settings_changed();
-                        self.save_now();
-                        std::thread::spawn(|| {
-                            crate::proc::recolor_run(&["--fetch".as_ref()]);
-                        });
-                        self.dirty(&SKind::Modal);
-                        return true;
-                    }
                     k if crate::login::toggle(s, k) => {}
                     k if crate::agents::toggle(s, k) => {
                         // тексты из сети включили: «не нашлось» для текущего трека — искать заново
@@ -408,6 +389,23 @@ impl App {
                     s.light = *k == "theme_light";
                     self.settings_changed();
                 }
+                "kitty_own" | "kitty_palette" | "kitty_pixel" => {
+                    s.set_theme_app("kitty", *k != "kitty_own");
+                    if *k != "kitty_own" {
+                        s.kitty_pixel = *k == "kitty_pixel";
+                    }
+                    self.settings_changed();
+                    self.terminal_recolor("kitty");
+                }
+                "fetch_own" | "fetch_mini" | "fetch_full" => {
+                    s.set_theme_app("fastfetch", *k != "fetch_own");
+                    if *k != "fetch_own" {
+                        s.fetch_full = *k == "fetch_full";
+                    }
+                    self.settings_changed();
+                    self.terminal_recolor("fastfetch");
+                }
+                "fetch_preview" => self.fastfetch_preview(),
                 "lang" => {
                     s.lang = yami_px::i18n::next(&s.lang).into();
                     self.settings_changed();
