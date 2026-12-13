@@ -29,7 +29,7 @@ pub fn send_ex(summary: &str, body: &str, icon: &str, open: Option<&str>, wait: 
         for s in signals {
             let Some(name) = s.header().member().map(|m| m.to_string()) else { continue };
             let done = match name.as_str() {
-                "ActionInvoked" => s.body().deserialize::<(u32, String)>().ok().filter(|(n, _)| *n == id).map(|_| true),
+                "ActionInvoked" => s.body().deserialize::<(u32, String)>().ok().filter(|(n, k)| *n == id && k == "default").map(|_| true),
                 "NotificationClosed" => s.body().deserialize::<(u32, u32)>().ok().filter(|(n, _)| *n == id).map(|_| false),
                 _ => None,
             };
@@ -39,7 +39,14 @@ pub fn send_ex(summary: &str, body: &str, icon: &str, open: Option<&str>, wait: 
             }
         }
     });
-    let res = rx.recv_timeout(Duration::from_secs(wait)).unwrap_or(false);
+    let res = match rx.recv_timeout(Duration::from_secs(wait)) {
+        Ok(v) => v,
+        Err(_) => {
+            // при таймауте снимаем срочное уведомление (expire=0), чтобы оно не висело бесконечно
+            let _ = p.call_method("CloseNotification", &(id,));
+            false
+        }
+    };
     // закрываем временное соединение D-Bus, чтобы фоновая нить вышла немедленно и не утекала
     let _ = zbus::block_on(conn.inner().clone().close());
     let _ = jh.join();

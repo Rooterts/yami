@@ -7,10 +7,10 @@ use std::collections::HashMap;
 use crate::app::Msg;
 use calloop::channel::Sender;
 use std::sync::{Arc, Mutex, OnceLock};
-use zbus::blocking::{Connection, Proxy};
+use zbus::blocking::Connection;
 use zbus::zvariant::{ObjectPath, OwnedObjectPath, OwnedValue, Value};
 
-pub static CONN: OnceLock<Connection> = OnceLock::new();
+static CONN: OnceLock<Connection> = OnceLock::new();
 
 /// имя бэкенда на шине (config/yami-agents.portal) и путь его объектов
 pub const NAME: &str = "org.freedesktop.impl.portal.desktop.yamiagents";
@@ -22,19 +22,23 @@ const MUTTER: &str = "org.gnome.Mutter.ScreenCast";
 const SOURCES: u32 = 1 | 2;
 const CURSORS: u32 = 1 | 2 | 4;
 
-#[derive(Clone, Default)]
 struct Sess {
+    id: Arc<()>,
+    pick_id: u64,
     types: u32,
     cursor: u32,
+    starting: bool,
     /// сеанс у niri (после Start)
     mutter: Option<OwnedObjectPath>,
 }
+
+static PICK_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 type Sessions = Arc<Mutex<HashMap<String, Sess>>>;
 
 pub struct ScreenCast {
     sessions: Sessions,
-    tx: Mutex<Sender<Msg>>,
+    tx: Arc<Mutex<Sender<Msg>>>,
 }
 
 /// владелец имени org.freedesktop.portal.Desktop на сессионной шине
@@ -61,7 +65,7 @@ pub fn serve(tx: Sender<Msg>, cast: bool, keys: bool) {
     }
     std::thread::spawn(move || {
         let built = zbus::blocking::connection::Builder::session()
-            .and_then(|b| if cast { b.serve_at(PATH, ScreenCast { sessions: Arc::new(Mutex::new(HashMap::new())), tx: Mutex::new(tx) }) } else { Ok(b) })
+            .and_then(|b| if cast { b.serve_at(PATH, ScreenCast { sessions: Arc::new(Mutex::new(HashMap::new())), tx: Arc::new(Mutex::new(tx)) }) } else { Ok(b) })
             .and_then(|b| if keys { b.serve_at(PATH, crate::shortcuts::backend()) } else { Ok(b) })
             .and_then(|b| b.name(NAME))
             .and_then(|b| b.build());
@@ -80,7 +84,9 @@ pub fn serve(tx: Sender<Msg>, cast: bool, keys: bool) {
 /// объект сеанса портала: приложение закрывает его — останавливаем поток у niri
 struct Session {
     sessions: Sessions,
+    tx: Arc<Mutex<Sender<Msg>>>,
     key: String,
+    id: Arc<()>,
     /// пока сеанс открыт, портал не перезапускается на новый бинарь
     _busy: crate::reload::Busy,
 }
@@ -91,9 +97,20 @@ impl Session {
         if !from_portal(&hdr, conn).await {
             return;
         }
-        let s = self.sessions.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.key);
-        if let Some(m) = s.and_then(|s| s.mutter) {
-            blocking::unblock(move || stop(&m)).await;
+        let s = {
+            let mut all = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            if all.get(&self.key).is_none_or(|s| !Arc::ptr_eq(&s.id, &self.id)) {
+                return;
+            }
+            all.remove(&self.key)
+        };
+        if let Some(s) = s {
+            if s.pick_id > 0 {
+                let _ = self.tx.lock().unwrap_or_else(|e| e.into_inner()).send(Msg::CancelScreen(s.pick_id));
+            }
+            if let Some(m) = s.mutter {
+                stop(conn, &m).await;
+            }
         }
         let _ = server.remove::<Session, _>(self.key.as_str()).await;
     }
@@ -104,12 +121,8 @@ impl Session {
     }
 }
 
-fn stop(m: &OwnedObjectPath) {
-    if let Some(c) = CONN.get() {
-        if let Ok(p) = Proxy::new(c, MUTTER, m.as_str(), "org.gnome.Mutter.ScreenCast.Session") {
-            let _ = p.call_method("Stop", &());
-        }
-    }
+async fn stop(conn: &zbus::Connection, m: &OwnedObjectPath) {
+    let _ = conn.call_method(Some(MUTTER), m.as_str(), Some("org.gnome.Mutter.ScreenCast.Session"), "Stop", &()).await;
 }
 
 fn opt_u32(o: &HashMap<String, OwnedValue>, k: &str) -> Option<u32> {
@@ -128,27 +141,42 @@ struct Started {
 /// Асинхронно на соединении портала: при таймауте MessageStream сбрасывается сам (убирает match rule и не течёт нить),
 /// а .sender(MUTTER) не даёт чужому процессу подделать PipeWireStreamAdded.
 async fn record(conn: &zbus::Connection, pick: &str, cursor: u32) -> Option<Started> {
-    use futures_util::StreamExt;
+    let (kind, rest) = pick.split_once(' ')?;
     let sc = zbus::Proxy::new(conn, MUTTER, "/org/gnome/Mutter/ScreenCast", MUTTER).await.ok()?;
     let sess: OwnedObjectPath = sc.call("CreateSession", &(HashMap::<&str, Value>::new(),)).await.ok()?;
-    let sp = zbus::Proxy::new(conn, MUTTER, sess.as_str(), "org.gnome.Mutter.ScreenCast.Session").await.ok()?;
+    let sp = zbus::proxy::Builder::<zbus::Proxy>::new(conn)
+        .destination(MUTTER).ok()?
+        .path(sess.as_str()).ok()?
+        .interface("org.gnome.Mutter.ScreenCast.Session").ok()?
+        .cache_properties(zbus::proxy::CacheProperties::No)
+        .build().await.ok()?;
+    let started = record_stream(conn, &sp, kind, rest, cursor).await;
+    if started.is_none() {
+        let _ = sp.call_method("Stop", &()).await;
+    }
+    let (node, pos, size) = started?;
+    Some(Started { mutter: sess, node, kind: if kind == "window" { 2 } else { 1 }, pos, size })
+}
+
+type Geometry = Option<(i32, i32)>;
+
+async fn record_stream(conn: &zbus::Connection, session: &zbus::Proxy<'_>, kind: &str, rest: &str, cursor: u32) -> Option<(u32, Geometry, Geometry)> {
+    use futures_util::StreamExt;
     // курсор портала → курсор Mutter: 1 скрыт → 0, 2 в кадре → 1, 4 метаданные → 2
     let cm: u32 = match cursor {
         1 => 0,
         4 => 2,
         _ => 1,
     };
-    let (kind, rest) = pick.split_once(' ')?;
     let try_record = |cm: u32| {
-        let sp = sp.clone();
         async move {
             let mut props: HashMap<&str, Value> = HashMap::new();
             props.insert("cursor-mode", Value::from(cm));
             if kind == "window" {
                 props.insert("window-id", Value::from(rest.parse::<u64>().ok()?));
-                sp.call::<_, _, OwnedObjectPath>("RecordWindow", &(props,)).await.ok()
+                session.call::<_, _, OwnedObjectPath>("RecordWindow", &(props,)).await.ok()
             } else {
-                sp.call::<_, _, OwnedObjectPath>("RecordMonitor", &(rest, props)).await.ok()
+                session.call::<_, _, OwnedObjectPath>("RecordMonitor", &(rest, props)).await.ok()
             }
         }
     };
@@ -157,10 +185,7 @@ async fn record(conn: &zbus::Connection, pick: &str, cursor: u32) -> Option<Star
     if stream.is_none() && cm == 2 {
         stream = try_record(1).await;
     }
-    let Some(stream) = stream else {
-        let _ = sp.call_method("Stop", &()).await;
-        return None;
-    };
+    let stream = stream?;
     // сигнал о номере узла слушаем до Start, только от владельца MUTTER, ждём не дольше 5 с
     let rule = zbus::MatchRule::builder()
         .msg_type(zbus::message::Type::Signal)
@@ -174,10 +199,7 @@ async fn record(conn: &zbus::Connection, pick: &str, cursor: u32) -> Option<Star
         .ok()?
         .build();
     let mut ms = zbus::MessageStream::for_match_rule(rule, conn, Some(4)).await.ok()?;
-    if sp.call_method("Start", &()).await.is_err() {
-        let _ = sp.call_method("Stop", &()).await;
-        return None;
-    }
+    session.call_method("Start", &()).await.ok()?;
     let wait_node = async {
         while let Some(m) = ms.next().await {
             if let Ok(m) = m {
@@ -188,21 +210,28 @@ async fn record(conn: &zbus::Connection, pick: &str, cursor: u32) -> Option<Star
         }
         None
     };
-    let timeout = blocking::unblock(|| std::thread::sleep(std::time::Duration::from_secs(5)));
+    // отменяемый таймаут: при быстром ответе поток из пула blocking освобождается мгновенно (drop cancel_tx)
+    let (cancel_tx, cancel_rx) = std::sync::mpsc::channel::<()>();
+    let timeout = blocking::unblock(move || {
+        let _ = cancel_rx.recv_timeout(std::time::Duration::from_secs(5));
+    });
     futures_util::pin_mut!(wait_node, timeout);
     let node = match futures_util::future::select(wait_node, timeout).await {
         futures_util::future::Either::Left((n, _)) => n,
         futures_util::future::Either::Right(_) => None,
     };
+    drop(cancel_tx);
     drop(ms);
-    let Some(node) = node else {
-        let _ = sp.call_method("Stop", &()).await;
-        return None;
-    };
-    let st = zbus::Proxy::new(conn, MUTTER, stream.as_str(), "org.gnome.Mutter.ScreenCast.Stream").await.ok()?;
+    let node = node?;
+    let st = zbus::proxy::Builder::<zbus::Proxy>::new(conn)
+        .destination(MUTTER).ok()?
+        .path(stream.as_str()).ok()?
+        .interface("org.gnome.Mutter.ScreenCast.Stream").ok()?
+        .cache_properties(zbus::proxy::CacheProperties::No)
+        .build().await.ok()?;
     let params: HashMap<String, OwnedValue> = st.get_property("Parameters").await.unwrap_or_default();
     let pair = |k: &str| params.get(k).and_then(|v| <(i32, i32)>::try_from(v.try_clone().ok()?).ok());
-    Some(Started { mutter: sess, node, kind: if kind == "window" { 2 } else { 1 }, pos: pair("position"), size: pair("size") })
+    Some((node, pair("position"), pair("size")))
 }
 
 const MAX_SESSIONS: usize = 32;
@@ -215,16 +244,22 @@ impl ScreenCast {
             return (2, HashMap::new());
         }
         let key = session_handle.to_string();
+        let id = Arc::new(());
+        let busy = crate::reload::Busy::take();
         {
-            let all = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            let mut all = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
             if all.len() >= MAX_SESSIONS || all.contains_key(&key) {
                 return (2, HashMap::new());
             }
+            all.insert(key.clone(), Sess { id: id.clone(), pick_id: 0, types: 1, cursor: 2, starting: false, mutter: None });
         }
-        if !matches!(server.at(key.as_str(), Session { sessions: self.sessions.clone(), key: key.clone(), _busy: crate::reload::Busy::take() }).await, Ok(true)) {
+        if !matches!(server.at(key.as_str(), Session { sessions: self.sessions.clone(), tx: self.tx.clone(), key: key.clone(), id: id.clone(), _busy: busy }).await, Ok(true)) {
+            let mut all = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            if all.get(&key).is_some_and(|s| Arc::ptr_eq(&s.id, &id)) {
+                all.remove(&key);
+            }
             return (2, HashMap::new());
         }
-        self.sessions.lock().unwrap_or_else(|e| e.into_inner()).insert(key.clone(), Sess { types: 1, cursor: 2, mutter: None });
         let mut r = HashMap::new();
         if let Ok(v) = OwnedValue::try_from(Value::from(key)) {
             r.insert("session_id".to_string(), v);
@@ -249,32 +284,46 @@ impl ScreenCast {
             return (2, HashMap::new());
         }
         let key = session_handle.to_string();
-        let Some(s) = self.sessions.lock().unwrap_or_else(|e| e.into_inner()).get(&key).cloned() else { return (2, HashMap::new()) };
-        let (ptx, prx) = std::sync::mpsc::channel();
-        if self.tx.lock().unwrap_or_else(|e| e.into_inner()).send(Msg::PickScreen(s.types, ptx)).is_err() {
-            return (2, HashMap::new());
-        }
-        let Some(pick) = blocking::unblock(move || prx.recv().ok().flatten()).await else {
-            return (1, HashMap::new());
-        };
-        let Some(started) = record(conn, &pick, s.cursor).await else {
-            return (2, HashMap::new());
-        };
-        let (attached, prev_mutter) = {
+        let pick_id = PICK_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let (id, types, cursor) = {
             let mut all = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(s) = all.get_mut(&key) {
-                (true, s.mutter.replace(started.mutter.clone()))
+            let Some(s) = all.get_mut(&key) else { return (2, HashMap::new()) };
+            if s.starting || s.mutter.is_some() {
+                return (2, HashMap::new());
+            }
+            s.starting = true;
+            s.pick_id = pick_id;
+            (s.id.clone(), s.types, s.cursor)
+        };
+        let (ptx, prx) = async_channel::bounded(1);
+        let sent = self.tx.lock().unwrap_or_else(|e| e.into_inner()).send(Msg::PickScreen(pick_id, types, ptx)).is_ok();
+        let started = async {
+            if !sent {
+                return Err(2);
+            }
+            let pick = prx.recv().await.ok().flatten().ok_or(1u32)?;
+            if self.sessions.lock().unwrap_or_else(|e| e.into_inner()).get(&key).is_none_or(|s| !Arc::ptr_eq(&s.id, &id)) {
+                return Err(1);
+            }
+            record(conn, &pick, cursor).await.ok_or(2)
+        }.await;
+        let attached = {
+            let mut all = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(s) = all.get_mut(&key).filter(|s| Arc::ptr_eq(&s.id, &id)) {
+                s.starting = false;
+                s.mutter = started.as_ref().ok().map(|s| s.mutter.clone());
+                true
             } else {
-                (false, None)
+                false
             }
         };
-        if let Some(old) = prev_mutter {
-            blocking::unblock(move || stop(&old)).await;
-        }
+        let started = match started {
+            Ok(started) => started,
+            Err(code) => return (code, HashMap::new()),
+        };
         if !attached {
             // сеанс закрыли, пока выбирали экран — останавливаем поток у niri, чтобы не висел
-            let m = started.mutter;
-            blocking::unblock(move || stop(&m)).await;
+            stop(conn, &started.mutter).await;
             return (1, HashMap::new());
         }
         let mut props: HashMap<String, OwnedValue> = HashMap::new();

@@ -32,11 +32,18 @@ mod proto {
 }
 use proto::{hyprland_global_shortcut_v1 as sc, hyprland_global_shortcuts_manager_v1 as scm};
 
-/// уникальный на экземпляр app_id ярлыков у Hyprland: чужой клиент не сможет заранее занять
-/// фиксированное имя и уронить нить протокольной ошибкой `already_taken`
+/// уникальный непредсказуемый app_id ярлыков у Hyprland: чужой клиент не сможет заранее занять
+/// имя (зная PID из /proc) и уронить нить протокольной ошибкой `already_taken`
 fn app_id() -> &'static str {
     static ID: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    ID.get_or_init(|| format!("yami-agents-{}", std::process::id()))
+    ID.get_or_init(|| {
+        let mut rnd = [0u8; 8];
+        if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
+            let _ = std::io::Read::read_exact(&mut f, &mut rnd);
+        }
+        let tok = u64::from_ne_bytes(rnd);
+        format!("yami-agents-{}-{tok:016x}", std::process::id())
+    })
 }
 
 enum Ev {
@@ -198,22 +205,33 @@ impl Combo {
 fn set_binds(old: &[(Combo, u32, String)], want: &[(Combo, u32, String)]) {
     let app = app_id();
     if lua() {
-        // все заново одним куском: снять свои прошлые (таблица живёт в Lua Hyprland до перечитывания) и поставить
-        let mut o = String::from("for _, k in pairs(yami_agents_keys or {}) do pcall(function() k:remove() end) end yami_agents_keys = {}");
+        // сначала снимаем прошлые, затем ставим порциями (ограниченный буфер .socket.sock Hyprland)
+        let send_eval = |code: &str| {
+            if let Some(r) = request(&format!("eval {code}")).filter(|r| r.trim() != "ok") {
+                eprintln!("yami-agents: shortcuts: {}", r.trim());
+            }
+        };
+        let mut batch = String::from("for _, k in pairs(yami_agents_keys or {}) do pcall(function() k:remove() end) end yami_agents_keys = {}");
         for (c, n, label) in want {
-            o += &format!(
+            let short: String = label.chars().take(64).collect();
+            let stmt = format!(
                 " pcall(function() yami_agents_keys[#yami_agents_keys + 1] = hl.bind({}, hl.dsp.global(\"{app}:{n}\"), {{ non_consuming = true, description = {} }}) end)",
                 lua_str(&c.lua()),
-                lua_str(label)
+                lua_str(&short)
             );
+            if batch.len() + stmt.len() > 3000 {
+                send_eval(&batch);
+                batch.clear();
+            }
+            batch += &stmt;
         }
-        if let Some(r) = request(&format!("eval {o}")).filter(|r| r.trim() != "ok") {
-            eprintln!("yami-agents: shortcuts: {}", r.trim());
+        if !batch.is_empty() {
+            send_eval(&batch);
         }
         return;
     }
-    // старый Hyprland снимает привязку только по клавишам (заодно и чужую на тех же: потому — лишь ушедшие)
-    for (c, ..) in old.iter().filter(|o| !want.iter().any(|w| w.0 == o.0 && w.1 == o.1)) {
+    // старый Hyprland снимает привязку только по клавишам: не снимаем комбо, ещё нужное другой привязке
+    for (c, ..) in old.iter().filter(|o| !want.iter().any(|w| w.0 == o.0)) {
         let _ = request(&format!("keyword unbind {}", c.legacy()));
     }
     for (c, n, _) in want.iter().filter(|w| !old.iter().any(|o| o.0 == w.0 && o.1 == w.1)) {
@@ -225,7 +243,7 @@ fn set_binds(old: &[(Combo, u32, String)], want: &[(Combo, u32, String)]) {
 
 fn dir() -> Option<PathBuf> {
     let sig = std::env::var("HYPRLAND_INSTANCE_SIGNATURE").ok().filter(|s| !s.is_empty() && s != "." && s != ".." && !s.contains(['/', '\0']))?;
-    Some(PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?).join("hypr").join(sig)).filter(|p| p.is_dir())
+    Some(yami_px::paths::runtime_dir()?.join("hypr").join(sig)).filter(|p| p.is_dir())
 }
 
 /// запрос по .socket.sock: Hyprland отвечает и закрывает

@@ -2,7 +2,7 @@
 // в простое нет ни одной поверхности. Нити служб (polkit, показ экрана, тома) пишут сюда в канал.
 
 use crate::automount::{Am, Vol};
-use crate::{polkit, screen};
+use crate::{polkit, screen, screencast};
 use calloop::channel::{self, Sender};
 use calloop::timer::{TimeoutAction, Timer};
 use calloop::{EventLoop, LoopHandle};
@@ -24,7 +24,6 @@ use smithay_client_toolkit::{
     },
     shm::{slot::SlotPool, Shm, ShmHandler},
 };
-use std::sync::mpsc;
 use std::time::Duration;
 use wayland_client::{
     globals::registry_queue_init,
@@ -61,8 +60,10 @@ pub type Ui<'a, 'b> = yami_px::ui::Ui<'a, 'b, Act>;
 
 pub enum Msg {
     Auth(polkit::Ev),
-    /// показ экрана спрашивает, что показать: типы источников и куда ответить
-    PickScreen(u32, mpsc::Sender<Option<String>>),
+    /// показ экрана спрашивает, что показать: номер запроса, типы источников и куда ответить
+    PickScreen(u64, u32, async_channel::Sender<Option<String>>),
+    /// клиент портала закрыл сеанс во время показа окна выбора
+    CancelScreen(u64),
     /// тома и заперт ли экран
     Volumes(Vec<Vol>, bool),
     AutoMounted(Vol, Result<Option<String>, String>),
@@ -155,8 +156,8 @@ fn focused_output() -> Option<String> {
 
 /// метка «уже запускались в этом сеансе»: папка выполнения живёт до выхода из системы
 fn first_start_in_session() -> bool {
-    let Some(d) = std::env::var_os("XDG_RUNTIME_DIR") else { return true };
-    let p = std::path::PathBuf::from(d).join("yami-agents.started");
+    let Some(d) = yami_px::paths::runtime_dir() else { return true };
+    let p = d.join("yami-agents.started");
     if p.exists() {
         return false;
     }
@@ -253,8 +254,6 @@ pub fn run(look: Look, cfg: crate::cfg::Cfg, lock: Option<std::fs::File>) -> i32
     }
 }
 
-use crate::screencast;
-
 impl App {
     pub fn dirty(&mut self) {
         for s in self.surfs.iter_mut().filter(|s| s.kind == Kind::Panel) {
@@ -265,7 +264,8 @@ impl App {
     fn on_msg(&mut self, m: Msg) {
         match m {
             Msg::Auth(e) => self.on_auth(e),
-            Msg::PickScreen(types, reply) => self.screen_ask(types, reply),
+            Msg::PickScreen(id, types, reply) => self.screen_ask(id, types, reply),
+            Msg::CancelScreen(id) => self.screen_cancel(id),
             Msg::Volumes(v, locked) => self.automount_volumes(v, locked),
             Msg::AutoMounted(v, r) => self.automount_done(v, r),
             Msg::Open(what) => self.note_open(what),
@@ -284,7 +284,8 @@ impl App {
         if self.reload_wanted && self.auth.is_empty() && self.pick.is_none() && crate::reload::BUSY.load(std::sync::atomic::Ordering::SeqCst) == 0 {
             crate::shortcuts::keep(true);
             crate::reload::exec_self();
-            // exec не вышел: работаем дальше этим процессом
+            // exec не вышел: сбрасываем флаг, чтобы не зациклиться на каждом событии
+            self.reload_wanted = false;
             crate::shortcuts::keep(false);
         }
     }
@@ -586,7 +587,23 @@ impl SeatHandler for App {
             }
         }
     }
-    fn remove_capability(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_seat::WlSeat, _: Capability) {}
+    fn remove_capability(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_seat::WlSeat, cap: Capability) {
+        if cap == Capability::Keyboard {
+            if let Some(k) = self.keyboard.take() {
+                k.release();
+            }
+        }
+        if cap == Capability::Pointer {
+            if let Some(cd) = self.cursor_dev.take() {
+                cd.destroy();
+            }
+            if let Some(p) = self.pointer.take() {
+                p.release();
+            }
+            self.ptr = None;
+            self.press = None;
+        }
+    }
     fn remove_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_seat::WlSeat) {}
 }
 

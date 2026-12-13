@@ -23,7 +23,7 @@ mod screencast;
 mod shortcuts;
 
 use std::path::PathBuf;
-use yami_px::{font, gfx, icons, look, paths};
+use yami_px::{font, gfx, icons, look};
 
 const HELP: &str = "yami-agents                       run (a second instance exits)
 yami-agents status                what is on, who does the job now
@@ -144,7 +144,6 @@ fn shot(args: &[String]) -> i32 {
         }
         println!("{}", f.display());
     }
-    let _ = paths::home();
     let missed = i18n::take_missed();
     for m in &missed {
         eprintln!("no translation: {m}");

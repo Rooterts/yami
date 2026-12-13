@@ -70,6 +70,8 @@ pub struct St {
     next: u32,
     #[serde(skip)]
     watching: bool,
+    #[serde(skip)]
+    session_ids: HashMap<String, Arc<()>>,
 }
 
 pub type Shared = Arc<Mutex<St>>;
@@ -148,7 +150,6 @@ fn key_code(k: &str) -> Option<u32> {
     ROW.iter().find(|r| r.0 == l).map(|r| r.1)
 }
 
-/// «ALT+z» → «Alt+Z»: как клавишу пишут люди
 /// клавиш печати у одного приложения, на все его сеансы: рация — одна-две, не клавиатура целиком
 const MAX_TYPING: usize = 3;
 
@@ -165,6 +166,7 @@ fn plain(s: &str, max: usize) -> String {
     if t.chars().count() > max { t.chars().take(max - 1).collect::<String>() + "…" } else { t }
 }
 
+/// «ALT+z» → «Alt+Z»: как клавишу пишут люди
 pub fn pretty(trigger: &str) -> String {
     trigger.split('+').map(str::trim).filter(|p| !p.is_empty()).map(|p| match p.to_ascii_uppercase().as_str() {
         "CTRL" | "CONTROL" => "Ctrl".to_string(),
@@ -228,18 +230,30 @@ async fn changed(conn: &zbus::Connection, st: &Shared) {
 }
 
 async fn sync_watch(conn: &zbus::Connection, st: &Shared) {
-    let want = {
-        let mut s = st.lock().unwrap_or_else(|e| e.into_inner());
-        let want = !s.binds.is_empty();
-        if want == s.watching {
-            return;
+    loop {
+        let want = {
+            let s = st.lock().unwrap_or_else(|e| e.into_inner());
+            let want = !s.binds.is_empty();
+            if want == s.watching {
+                return;
+            }
+            want
+        };
+        let m = if want { "WatchKeyboard" } else { "UnwatchKeyboard" };
+        match conn.call_method(Some(A11Y), A11Y_PATH, Some(KBMON), m, &()).await {
+            Ok(_) => {
+                let mut s = st.lock().unwrap_or_else(|e| e.into_inner());
+                s.watching = want;
+                // если за время вызова список привязок успел измениться — догоняем
+                if (!s.binds.is_empty()) == s.watching {
+                    return;
+                }
+            }
+            Err(e) => {
+                eprintln!("yami-agents: {m}: {e}");
+                return;
+            }
         }
-        s.watching = want;
-        want
-    };
-    let m = if want { "WatchKeyboard" } else { "UnwatchKeyboard" };
-    if let Err(e) = conn.call_method(Some(A11Y), A11Y_PATH, Some(KBMON), m, &()).await {
-        eprintln!("yami-agents: {m}: {e}");
     }
 }
 
@@ -299,13 +313,20 @@ async fn listen(conn: zbus::Connection, st: Shared) {
     }
 }
 
-/// Hyprland: ярлык привязки n нажат или отпущен (нить hyprland.rs)
+/// Hyprland: ярлык привязки n нажат или отпущен (нить hyprland.rs — не блокируем Wayland)
 pub fn hyprland_hit(conn: &zbus::Connection, st: &Shared, n: u32, pressed: bool) {
-    let locked = if pressed { crate::automount::session_locked() } else { false };
-    let fire = edges(st, pressed, locked, |b| b.n == n);
-    if !fire.is_empty() {
-        zbus::block_on(emit(conn, fire));
-    }
+    let bus = conn.clone();
+    let st = st.clone();
+    conn.executor()
+        .spawn(
+            async move {
+                let locked = if pressed { blocking::unblock(crate::automount::session_locked).await } else { false };
+                let fire = edges(&st, pressed, locked, |b| b.n == n);
+                emit(&bus, fire).await;
+            },
+            "hypr-hit",
+        )
+        .detach();
 }
 
 /// для Hyprland: (номер, код evdev, модификаторы, подпись «приложение: что делает»)
@@ -320,7 +341,7 @@ pub fn wanted(st: &Shared) -> Vec<(u32, u32, u32, String)> {
 // ── переезд при --reload ─────────────────────────────────────────────────────
 
 fn kept() -> Option<PathBuf> {
-    Some(PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?).join("yami-agents.keys.json"))
+    Some(yami_px::paths::runtime_dir()?.join("yami-agents.keys.json"))
 }
 
 /// перед exec нового бинаря (true): сеансы и привязки — в файл для него; exec не вышел (false) — файл убрать
@@ -364,12 +385,15 @@ async fn restore(conn: &zbus::Connection, st: &Shared) {
     let Ok(old) = serde_json::from_str::<St>(&t) else { return };
     let ok = allowed();
     let mut alive = HashMap::new();
+    let mut alive_ids = HashMap::new();
     for (sess, app) in old.apps {
         if !frontend_has(conn, &sess).await {
             continue;
         }
-        if conn.object_server().at(sess.as_str(), KSession { st: st.clone(), key: sess.clone() }).await.unwrap_or(false) {
-            alive.insert(sess, app);
+        let id = Arc::new(());
+        if conn.object_server().at(sess.as_str(), KSession { st: st.clone(), key: sess.clone(), id: id.clone() }).await.unwrap_or(false) {
+            alive.insert(sess.clone(), app);
+            alive_ids.insert(sess, id);
         }
     }
     {
@@ -380,6 +404,7 @@ async fn restore(conn: &zbus::Connection, st: &Shared) {
         let back: Vec<Bound> = old.binds.into_iter().filter(keep).collect();
         s.binds.extend(back);
         s.apps.extend(alive);
+        s.session_ids.extend(alive_ids);
     }
     changed(conn, st).await;
 }
@@ -389,6 +414,7 @@ async fn restore(conn: &zbus::Connection, st: &Shared) {
 struct KSession {
     st: Shared,
     key: String,
+    id: Arc<()>,
 }
 
 #[zbus::interface(name = "org.freedesktop.impl.portal.Session")]
@@ -399,6 +425,10 @@ impl KSession {
         }
         {
             let mut s = self.st.lock().unwrap_or_else(|e| e.into_inner());
+            if s.session_ids.get(&self.key).is_none_or(|cur| !Arc::ptr_eq(cur, &self.id)) {
+                return;
+            }
+            s.session_ids.remove(&self.key);
             s.binds.retain(|b| b.session != self.key);
             s.apps.remove(&self.key);
         }
@@ -441,17 +471,31 @@ impl Shortcuts {
             return (2, HashMap::new());
         }
         let key = session_handle.to_string();
+        let id = Arc::new(());
+        // резервируем слот под замком до .await: конкурентные create_session не обойдут MAX_SESSIONS
         {
-            let s = self.st.lock().unwrap_or_else(|e| e.into_inner());
-            if s.apps.contains_key(&key) || s.apps.len() >= MAX_SESSIONS {
+            let mut s = self.st.lock().unwrap_or_else(|e| e.into_inner());
+            if s.session_ids.contains_key(&key) || s.session_ids.len() >= MAX_SESSIONS {
                 return (2, HashMap::new());
             }
+            s.session_ids.insert(key.clone(), id.clone());
         }
         let app = app_name(conn, app_id, &key).await;
-        if !matches!(server.at(key.as_str(), KSession { st: self.st.clone(), key: key.clone() }).await, Ok(true)) {
+        {
+            let mut s = self.st.lock().unwrap_or_else(|e| e.into_inner());
+            if s.session_ids.get(&key).is_none_or(|cur| !Arc::ptr_eq(cur, &id)) {
+                return (2, HashMap::new());
+            }
+            s.apps.insert(key.clone(), app);
+        }
+        if !matches!(server.at(key.as_str(), KSession { st: self.st.clone(), key: key.clone(), id: id.clone() }).await, Ok(true)) {
+            let mut s = self.st.lock().unwrap_or_else(|e| e.into_inner());
+            if s.session_ids.get(&key).is_some_and(|cur| Arc::ptr_eq(cur, &id)) {
+                s.session_ids.remove(&key);
+                s.apps.remove(&key);
+            }
             return (2, HashMap::new());
         }
-        self.st.lock().unwrap_or_else(|e| e.into_inner()).apps.insert(key.clone(), app);
         let mut r = HashMap::new();
         if let Some(v) = ov(Value::from(key)) {
             r.insert("session_handle".to_string(), v);
@@ -533,6 +577,8 @@ impl Shortcuts {
             out
         };
         if !new.is_empty() && !unknown_app {
+            static FILE_LOCK: Mutex<()> = Mutex::new(());
+            let _g = FILE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
             // перечитываем файл перед сохранением, чтобы не затереть правки из настроек за время ожидания
             let mut ok = allowed();
             let e = ok.entry(app.clone()).or_default();

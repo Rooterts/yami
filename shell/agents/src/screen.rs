@@ -4,7 +4,6 @@
 
 use crate::app::{Act, App, Ui};
 use smithay_client_toolkit::seat::keyboard::{KeyEvent, Keysym, Modifiers};
-use std::sync::mpsc::Sender;
 use yami_px::font::PX;
 use yami_px::gfx::{BoxStyle, R};
 use yami_px::ui::{Cur, Field, Tone};
@@ -25,7 +24,8 @@ pub struct Item {
 }
 
 pub struct Pick {
-    pub reply: Sender<Option<String>>,
+    pub id: u64,
+    pub reply: async_channel::Sender<Option<String>>,
     pub items: Vec<Item>,
     pub sel: usize,
     pub scroll: usize,
@@ -48,9 +48,9 @@ fn title(ui: &mut Ui, x: i32, y: i32, w: i32, s: &str) -> i32 {
 
 /// для `shot`
 pub fn mock() -> Pick {
-    let (reply, _) = std::sync::mpsc::channel();
+    let (reply, _) = async_channel::bounded(1);
     let w = |t: &str, a: &str, id: u32| Item { reply: format!("window {id}"), monitor: false, title: t.into(), sub: a.into(), icon: a.into(), size: (0, 0) };
-    Pick { reply, items: vec![Item { reply: "monitor DP-1".into(), monitor: true, title: "DP-1".into(), sub: "1920×1080".into(), icon: String::new(), size: (1920, 1080) }, w("yami: a terminal", "kitty", 1), w("Mozilla Firefox", "firefox", 2)], sel: 0, scroll: 0 }
+    Pick { id: 0, reply, items: vec![Item { reply: "monitor DP-1".into(), monitor: true, title: "DP-1".into(), sub: "1920×1080".into(), icon: String::new(), size: (1920, 1080) }, w("yami: a terminal", "kitty", 1), w("Mozilla Firefox", "firefox", 2)], sel: 0, scroll: 0 }
 }
 
 /// правка поля пароля; Ctrl+A/U/V — и в русской раскладке (по положению клавиши)
@@ -96,7 +96,7 @@ pub fn draw(ui: &mut Ui, p: &Pick, w: i32, h: i32) {
     let mons: Vec<(usize, &Item)> = p.items.iter().enumerate().filter(|(_, i)| i.monitor).collect();
     if !mons.is_empty() {
         y = title(ui, x, y, iw, "экраны");
-        let cw = ((iw - (mons.len() as i32 - 1) * 10) / mons.len() as i32).min(170);
+        let cw = ((iw - (mons.len() as i32 - 1) * 10) / mons.len() as i32).clamp(48, 170);
         for (k, (i, it)) in mons.iter().enumerate() {
             let r = R::new(x + k as i32 * (cw + 10), y, cw, 92);
             let sel = p.sel == *i;
@@ -140,9 +140,9 @@ pub fn draw(ui: &mut Ui, p: &Pick, w: i32, h: i32) {
 
 impl App {
     /// запрос от портала: собрать мониторы и окна, показать окно выбора
-    pub fn screen_ask(&mut self, types: u32, reply: Sender<Option<String>>) {
+    pub fn screen_ask(&mut self, id: u64, types: u32, reply: async_channel::Sender<Option<String>>) {
         if let Some(old) = self.pick.take() {
-            let _ = old.reply.send(None);
+            let _ = old.reply.try_send(None);
         }
         let mut items = vec![];
         if types & 1 != 0 || types == 0 {
@@ -169,15 +169,22 @@ impl App {
         let focus = niri_json("focused-output");
         let focus = focus["name"].as_str().unwrap_or("");
         let sel = items.iter().position(|i| i.monitor && i.title == focus).unwrap_or(0);
-        self.pick = Some(Pick { reply, items, sel, scroll: 0 });
+        self.pick = Some(Pick { id, reply, items, sel, scroll: 0 });
         self.sync_panel();
         self.dirty();
+    }
+
+    /// клиент портала закрыл сеанс пока окно выбора было открыто
+    pub fn screen_cancel(&mut self, id: u64) {
+        if self.pick.as_ref().is_some_and(|p| p.id == id) {
+            self.screen_reply(false);
+        }
     }
 
     /// ответ порталу и закрыть окно (false — отмена)
     pub fn screen_reply(&mut self, ok: bool) {
         let Some(p) = self.pick.take() else { return };
-        let _ = p.reply.send(p.items.get(p.sel).filter(|_| ok).map(|i| i.reply.clone()));
+        let _ = p.reply.try_send(p.items.get(p.sel).filter(|_| ok).map(|i| i.reply.clone()));
         self.sync_panel();
     }
 

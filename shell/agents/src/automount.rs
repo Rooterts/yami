@@ -120,14 +120,36 @@ fn open() -> Option<OwnedFd> {
 /// вычерпать сокет: содержимое не нужно — событие лишь повод посмотреть тома
 fn drain(fd: &OwnedFd) {
     let mut b = [0u8; 8192];
-    // SAFETY: читаем в свой буфер его длины
-    while unsafe { libc::recv(fd.as_raw_fd(), b.as_mut_ptr() as *mut libc::c_void, b.len(), libc::MSG_DONTWAIT) } > 0 {}
+    for _ in 0..256 {
+        // SAFETY: читаем в свой буфер его длины
+        if unsafe { libc::recv(fd.as_raw_fd(), b.as_mut_ptr() as *mut libc::c_void, b.len(), libc::MSG_DONTWAIT) } <= 0 {
+            break;
+        }
+    }
+}
+
+/// путь — реальное блочное устройство в /dev без обхода каталогов
+fn valid_dev(dev: &str) -> bool {
+    use std::os::unix::fs::FileTypeExt;
+    dev.starts_with("/dev/")
+        && !dev.contains("..")
+        && !dev.chars().any(char::is_control)
+        && std::fs::metadata(dev).is_ok_and(|m| m.file_type().is_block_device())
+}
+
+/// допустимый URI активации съёмного тома (отсекает подложенные file://, smb:// и т.д.)
+fn valid_root(root: &str) -> bool {
+    !root.chars().any(char::is_control)
+        && ["mtp://", "afc://", "gphoto2://", "cdda://"].iter().any(|p| root.starts_with(p))
 }
 
 /// тип файловой системы раздела из базы udev (без lsblk): «crypto_LUKS», «vfat»…
 fn fs_type(dev: &str) -> String {
-    use std::os::unix::fs::MetadataExt;
+    use std::os::unix::fs::{FileTypeExt, MetadataExt};
     let Ok(m) = std::fs::metadata(dev) else { return String::new() };
+    if !m.file_type().is_block_device() {
+        return String::new();
+    }
     let rdev = m.rdev();
     let (maj, min) = (libc::major(rdev), libc::minor(rdev));
     let db = std::fs::read_to_string(format!("/run/udev/data/b{maj}:{min}")).unwrap_or_default();
@@ -135,7 +157,7 @@ fn fs_type(dev: &str) -> String {
 }
 
 fn locked(v: &Vol) -> bool {
-    v.kind() == Kind::Disk && v.dev.starts_with("/dev/") && matches!(fs_type(&v.dev).as_str(), "crypto_LUKS" | "BitLocker")
+    v.kind() == Kind::Disk && valid_dev(&v.dev) && matches!(fs_type(&v.dev).as_str(), "crypto_LUKS" | "BitLocker")
 }
 
 fn gio() -> Command {
@@ -211,8 +233,14 @@ fn mount(v: &Vol) -> Result<Option<String>, String> {
     let mut c = gio();
     c.arg("mount");
     if v.root.is_empty() {
+        if !valid_dev(&v.dev) {
+            return Err("invalid block device".into());
+        }
         c.args(["-d", &v.dev]);
     } else {
+        if !valid_root(&v.root) {
+            return Err("unsupported mount scheme".into());
+        }
         c.args(["--", &v.root]);
     }
     c.stdout(Stdio::null());
@@ -264,9 +292,9 @@ fn owned(c: &mut Command) -> &mut Command {
 /// заперт ли экран: шелл yami ставит метку; у остальных спрашиваем logind напрямую по D-Bus
 /// (работает и под systemd user service без XDG_SESSION_ID и без форка loginctl на каждое нажатие)
 pub(crate) fn session_locked() -> bool {
-    if let Some(d) = std::env::var_os("XDG_RUNTIME_DIR") {
+    if let Some(d) = yami_px::paths::runtime_dir() {
         // в метке — ключ сеанса, под которым заперли (сокет niri, подпись Hyprland): метка прошлого сеанса не в счёт
-        if let Ok(s) = std::fs::read_to_string(std::path::PathBuf::from(d).join("yami-locked")) {
+        if let Ok(s) = std::fs::read_to_string(d.join("yami-locked")) {
             let s = s.trim();
             let key = ["NIRI_SOCKET", "HYPRLAND_INSTANCE_SIGNATURE", "SWAYSOCK", "I3SOCK"].iter().find_map(|k| std::env::var(k).ok().filter(|v| !v.is_empty())).unwrap_or_default();
             if s.is_empty() || key.is_empty() || key == s {
@@ -278,23 +306,52 @@ pub(crate) fn session_locked() -> bool {
 }
 
 fn logind_locked() -> Option<bool> {
-    static SYS: std::sync::OnceLock<Option<zbus::blocking::Connection>> = std::sync::OnceLock::new();
-    let c = SYS.get_or_init(|| zbus::blocking::Connection::system().ok()).as_ref()?;
-    let path: zbus::zvariant::OwnedObjectPath = if let Ok(id) = std::env::var("XDG_SESSION_ID") {
-        let id = id.trim();
-        if !id.is_empty() && !id.starts_with('-') {
-            let mgr = zbus::blocking::Proxy::new(c, "org.freedesktop.login1", "/org/freedesktop/login1", "org.freedesktop.login1.Manager").ok()?;
-            mgr.call("GetSession", &(id,)).ok()?
-        } else {
-            let u = zbus::blocking::Proxy::new(c, "org.freedesktop.login1", "/org/freedesktop/login1/user/self", "org.freedesktop.login1.User").ok()?;
-            u.get_property::<(String, zbus::zvariant::OwnedObjectPath)>("Display").ok()?.1
-        }
-    } else {
-        let u = zbus::blocking::Proxy::new(c, "org.freedesktop.login1", "/org/freedesktop/login1/user/self", "org.freedesktop.login1.User").ok()?;
-        u.get_property::<(String, zbus::zvariant::OwnedObjectPath)>("Display").ok()?.1
+    use zbus::blocking::proxy::Builder;
+    use zbus::proxy::CacheProperties;
+    static SYS: std::sync::Mutex<Option<zbus::blocking::Connection>> = std::sync::Mutex::new(None);
+    let mut guard = SYS.lock().unwrap_or_else(|e| e.into_inner());
+    let query = |c: &zbus::blocking::Connection| -> Option<bool> {
+        let user_display = || -> Option<zbus::zvariant::OwnedObjectPath> {
+            let u = Builder::<zbus::blocking::Proxy>::new(c)
+                .destination("org.freedesktop.login1").ok()?
+                .path("/org/freedesktop/login1/user/self").ok()?
+                .interface("org.freedesktop.login1.User").ok()?
+                .cache_properties(CacheProperties::No)
+                .build().ok()?;
+            Some(u.get_property::<(String, zbus::zvariant::OwnedObjectPath)>("Display").ok()?.1)
+        };
+        let path: zbus::zvariant::OwnedObjectPath = match std::env::var("XDG_SESSION_ID").ok() {
+            Some(id) if !id.trim().is_empty() && !id.trim().starts_with('-') => {
+                let mgr = Builder::<zbus::blocking::Proxy>::new(c)
+                    .destination("org.freedesktop.login1").ok()?
+                    .path("/org/freedesktop/login1").ok()?
+                    .interface("org.freedesktop.login1.Manager").ok()?
+                    .cache_properties(CacheProperties::No)
+                    .build().ok()?;
+                mgr.call("GetSession", &(id.trim(),)).ok()?
+            }
+            _ => user_display()?,
+        };
+        let s = Builder::<zbus::blocking::Proxy>::new(c)
+            .destination("org.freedesktop.login1").ok()?
+            .path(path).ok()?
+            .interface("org.freedesktop.login1.Session").ok()?
+            .cache_properties(CacheProperties::No)
+            .build().ok()?;
+        s.get_property::<bool>("LockedHint").ok()
     };
-    let s = zbus::blocking::Proxy::new(c, "org.freedesktop.login1", path, "org.freedesktop.login1.Session").ok()?;
-    s.get_property::<bool>("LockedHint").ok()
+    if let Some(c) = guard.as_ref() {
+        if let Some(res) = query(c) {
+            return Some(res);
+        }
+        *guard = None;
+    }
+    let c = zbus::blocking::Connection::system().ok()?;
+    let res = query(&c);
+    if res.is_some() {
+        *guard = Some(c);
+    }
+    res
 }
 
 /// игра на весь экран: новое окно поверх неё не открываем
@@ -302,6 +359,15 @@ fn fullscreen_in_front() -> bool {
     let json = |prog: &str, args: &[&str]| Command::new(prog).args(args).stderr(Stdio::null()).output().ok().and_then(|o| serde_json::from_slice::<serde_json::Value>(&o.stdout).ok());
     if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
         return json("hyprctl", &["-j", "activewindow"]).is_some_and(|w| (w["fullscreen"].as_i64().unwrap_or(0) & 2) != 0);
+    }
+    if std::env::var_os("SWAYSOCK").is_some() || std::env::var_os("I3SOCK").is_some() {
+        fn sway_full(n: &serde_json::Value) -> bool {
+            if n["focused"].as_bool() == Some(true) && n["fullscreen_mode"].as_u64().unwrap_or(0) > 0 {
+                return true;
+            }
+            n["nodes"].as_array().into_iter().flatten().chain(n["floating_nodes"].as_array().into_iter().flatten()).any(sway_full)
+        }
+        return json("swaymsg", &["-t", "get_tree", "-r"]).is_some_and(|t| sway_full(&t));
     }
     if std::env::var_os("NIRI_SOCKET").is_none() {
         return false;
@@ -469,6 +535,7 @@ impl App {
             }
             let tx = self.tx.clone();
             std::thread::spawn(move || {
+                let _busy = crate::reload::Busy::take();
                 let res = mount(&v);
                 let _ = tx.send(Msg::AutoMounted(v, res));
             });

@@ -10,7 +10,7 @@ use smithay_client_toolkit::seat::keyboard::{KeyEvent, Keysym};
 use std::collections::HashMap;
 use yami_px::font::PX;
 use yami_px::gfx::{BoxStyle, R};
-use yami_px::ui::{Cur, Field, Tone};
+use yami_px::ui::{Field, Tone};
 use std::io::{BufRead, BufReader, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
@@ -134,6 +134,7 @@ fn session(user: &str, cookie: &str, tx: &Sender<Msg>, rx: &mpsc::Receiver<Optio
     if user.contains(['\n', '\r', '\0']) || cookie.contains(['\n', '\r', '\0']) {
         return Out::Bad;
     }
+    let mut child = None;
     let (mut w, r): (Box<dyn Write>, Box<dyn std::io::Read>) = if let Ok(s) = std::os::unix::net::UnixStream::connect(SOCKET) {
         let Ok(s2) = s.try_clone() else { return Out::Bad };
         if let Ok(s_kill) = s.try_clone() {
@@ -149,46 +150,56 @@ fn session(user: &str, cookie: &str, tx: &Sender<Msg>, rx: &mpsc::Receiver<Optio
         }
         let mut w: Box<dyn Write> = Box::new(s);
         if writeln!(w, "{user}\n{cookie}").is_err() {
+            *abort.lock().unwrap_or_else(|e| e.into_inner()) = None;
             return if cancelled.load(Ordering::SeqCst) { Out::Cancel } else { Out::Bad };
         }
         (w, Box::new(s2))
     } else {
         let Some(h) = helper() else { return Out::Bad };
         let Ok(mut ch) = std::process::Command::new(h).arg(user).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn() else { return Out::Bad };
-        let pid = ch.id() as i32;
-        let done = Arc::new(AtomicBool::new(false));
-        let done_abort = done.clone();
-        *abort.lock().unwrap_or_else(|e| e.into_inner()) = Some(Box::new(move || {
-            if !done_abort.load(Ordering::SeqCst) && pid > 0 {
-                // SAFETY: pid принадлежит дочернему helper до wait() (контролируется done_abort)
-                unsafe { libc::kill(pid, libc::SIGKILL) };
-            }
-        }));
         let (Some(mut i), Some(o)) = (ch.stdin.take(), ch.stdout.take()) else {
             let _ = ch.kill();
             let _ = ch.wait();
-            done.store(true, Ordering::SeqCst);
             return Out::Bad;
         };
-        if cancelled.load(Ordering::SeqCst) {
+        if cancelled.load(Ordering::SeqCst) || writeln!(i, "{cookie}").is_err() {
             let _ = ch.kill();
             let _ = ch.wait();
-            done.store(true, Ordering::SeqCst);
-            return Out::Cancel;
-        }
-        if writeln!(i, "{cookie}").is_err() {
-            let _ = ch.kill();
-            let _ = ch.wait();
-            done.store(true, Ordering::SeqCst);
             return if cancelled.load(Ordering::SeqCst) { Out::Cancel } else { Out::Bad };
         }
-        // помощник сам выйдет, когда закроем ему вход; ждём его в фоне, чтобы не было зомби
-        let done_wait = done.clone();
-        std::thread::spawn(move || {
+        // храним stdin за Mutex, чтобы abort мог закрыть пайп даже если setuid-helper не убивается SIGKILL (EPERM)
+        struct SharedWrite(Arc<Mutex<Option<std::process::ChildStdin>>>);
+        impl Write for SharedWrite {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                match self.0.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+                    Some(w) => w.write(buf),
+                    None => Err(std::io::Error::new(std::io::ErrorKind::BrokenPipe, "aborted")),
+                }
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                match self.0.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+                    Some(w) => w.flush(),
+                    None => Err(std::io::Error::new(std::io::ErrorKind::BrokenPipe, "aborted")),
+                }
+            }
+        }
+        let stdin_arc = Arc::new(Mutex::new(Some(i)));
+        let stdin_kill = stdin_arc.clone();
+        let pid = ch.id() as libc::pid_t;
+        *abort.lock().unwrap_or_else(|e| e.into_inner()) = Some(Box::new(move || {
+            let _ = stdin_kill.lock().unwrap_or_else(|e| e.into_inner()).take();
+            // SAFETY: wait() возможен только после удаления обработчика под тем же замком
+            unsafe { libc::kill(pid, libc::SIGKILL) };
+        }));
+        if cancelled.load(Ordering::SeqCst) {
+            if let Some(f) = abort.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                f();
+            }
             let _ = ch.wait();
-            done_wait.store(true, Ordering::SeqCst);
-        });
-        (Box::new(i), Box::new(o))
+            return Out::Cancel;
+        }
+        child = Some(ch);
+        (Box::new(SharedWrite(stdin_arc)), Box::new(o))
     };
     let send = |e: Ev| {
         let _ = tx.send(Msg::Auth(e));
@@ -239,6 +250,13 @@ fn session(user: &str, cookie: &str, tx: &Sender<Msg>, rx: &mpsc::Receiver<Optio
         }
     }
     *abort.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    drop(w);
+    if let Some(mut ch) = child {
+        // помощник сам выйдет, когда закроем ему вход; ждём его в фоне, чтобы не было зомби
+        std::thread::spawn(move || {
+            let _ = ch.wait();
+        });
+    }
     if cancelled.load(Ordering::SeqCst) {
         return Out::Cancel;
     }
@@ -278,10 +296,13 @@ impl Agent {
                     }
                 }
             }
-            if cancelled.load(Ordering::SeqCst) {
-                res = Err(PkError::Cancelled("cancelled".into()));
+            {
+                let mut pending = REPLY.lock().unwrap_or_else(|e| e.into_inner());
+                if cancelled.load(Ordering::SeqCst) {
+                    res = Err(PkError::Cancelled("cancelled".into()));
+                }
+                pending.retain(|p| p.cookie != cookie);
             }
-            REPLY.lock().unwrap_or_else(|e| e.into_inner()).retain(|p| p.cookie != cookie);
             // дочистить пароли, которые могли остаться в канале при выходе до чтения
             while let Ok(Some(mut p)) = prx.try_recv() {
                 yami_px::ui::wipe(&mut p);
@@ -309,24 +330,25 @@ async fn from_polkit(hdr: &zbus::message::Header<'_>, conn: &zbus::Connection) -
 
 /// пароль (или None — отмена) нити запроса
 pub fn reply(cookie: &str, mut pass: Option<String>) {
+    let is_cancel = pass.is_none();
     let found = REPLY
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .iter()
         .find(|p| p.cookie == cookie)
-        .map(|p| (p.tx.clone(), p.cancelled.clone(), p.abort.clone()));
-    if let Some((s, cancelled, abort)) = found {
-        let is_cancel = pass.is_none();
-        if is_cancel {
-            cancelled.store(true, Ordering::SeqCst);
-        }
-        if let Err(mpsc::SendError(Some(mut p))) = s.send(pass.take()) {
-            yami_px::ui::wipe(&mut p);
-        }
-        if is_cancel {
-            if let Some(f) = abort.lock().unwrap_or_else(|e| e.into_inner()).take() {
-                f();
+        .map(|p| {
+            if is_cancel {
+                p.cancelled.store(true, Ordering::SeqCst);
             }
+            if let Err(mpsc::SendError(Some(mut password))) = p.tx.send(pass.take()) {
+                yami_px::ui::wipe(&mut password);
+            }
+            p.abort.clone()
+        });
+    if let Some(abort) = found.filter(|_| is_cancel) {
+        let mut callback = abort.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(f) = callback.take() {
+            f();
         }
     }
     if let Some(mut p) = pass {
@@ -411,9 +433,8 @@ pub fn draw(ui: &mut Ui, auth: &[Req], w: i32, h: i32) {
     };
     ui.text_in(PX, R::new(x, 176, iw, 20), &status, sc);
     let by = fr.h - 40;
-    ui.button(R::new(fr.x + fr.w - 16 - 220, by, 104, 28), "отмена", "close", Tone::Plain, false, true, Act::AuthCancel);
+    ui.button(R::new(fr.x + fr.w - 16 - 220, by, 104, 28), "отмена", "close", Tone::Plain, false, !(r.unlock.is_some() && r.busy), Act::AuthCancel);
     ui.button(R::new(fr.x + fr.w - 16 - 104, by, 104, 28), "ок", "check", Tone::Primary, false, !r.busy, Act::AuthOk);
-    ui.zone(fl, Act::AuthField, Cur::Text);
 }
 
 impl App {
@@ -450,6 +471,10 @@ impl App {
     pub fn auth_cancel(&mut self) {
         let Some(r) = self.auth.first() else { return };
         if r.unlock.is_some() {
+            // пока udisksctl unlock работает в фоне, не роняем запрос и Busy-защиту
+            if r.busy {
+                return;
+            }
             self.auth.remove(0);
             self.sync_panel();
         } else {

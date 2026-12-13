@@ -40,7 +40,7 @@ pub fn on_idle(f: impl Fn() + Send + 'static) {
 }
 
 fn lock_path() -> Option<PathBuf> {
-    Some(PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?).join("yami-agents.lock"))
+    Some(yami_px::paths::runtime_dir()?.join("yami-agents.lock"))
 }
 
 /// замок экземпляра; None — уже запущен
