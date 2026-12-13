@@ -4,7 +4,7 @@
 %global __brp_strip %{nil}
 
 Name:           yami
-Version:        3.0.0
+Version:        3.1.0
 Release:        1%{?dist}
 Summary:        Lightweight pixel-art desktop shell for Wayland (niri, Hyprland, sway)
 License:        MIT

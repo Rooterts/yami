@@ -1,6 +1,6 @@
 [package]
 name = "yami-shell"
-version = "3.0.0"
+version = "3.1.0"
 edition = "2021"
 description = "A lightweight pixel-art desktop shell for Wayland: niri, Hyprland, sway and other wlroots compositors"
 readme = "../README.md"

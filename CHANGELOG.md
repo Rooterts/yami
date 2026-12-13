@@ -9,6 +9,8 @@ has its Russian line in CHANGELOG.ru.md: `tools/check.sh` checks that.
 
 ## Unreleased
 
+## 3.1.0
+
 - Full architecture, compositor & upgrade audit: fixed UB in password buffer wiping and lazy-loaded CJK/emoji fallback fonts in `yami-px` (avoiding ~30 MB eager RSS per binary), escaped D-Bus `.service` paths and hardened `yami-agents` (`automount` device/URI validation, polkit stdin abort, cancellable ScreenCast timeouts, lock-safe `GlobalShortcuts` sessions and Wayland seat teardown). Improved Hyprland, sway and wlroots (`Comp::Other`) parity: named workspace moves, fullscreen DND detection across all compositors, valid `swaymsg exec` quoting, monotonic wlroots toplevel IDs, Hyprland TTY auto-detection when `niri` is installed for `yami-greet`, `yami hypr write` validation with rollback, and compositor-aware settings tabs (`screens`, `keys`, `windows`) for sway and wlroots. Fixed upgrades and uninstalls from 2.x/3.0: no spurious first-run wizard on 2.x migration, legacy `portalCast` and `kitty` header migration, `--apply --restyle` installing kitty/fontconfig, preserving `monitors.lua`/`monitors.conf` on rollback, live `yami-connect` restart on update, and restoring 2.x `niri.bak-*` backups on uninstall.
 - Security and reliability: update Serde JSON and the yanked Rust dependency versions. Restrict album-art downloads to the verified address and bound their response size. Fix Polkit helper cancellation and ScreenCast session cleanup, confine installer credentials to privilege prompts and serialize uninstallation with updates.
 - Settings → terminal now has Kitty’s own config, palette-only and pixel profiles, plus compact and hardware Fastfetch layouts with a launch button and protection for a custom Fastfetch config.
