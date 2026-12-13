@@ -83,7 +83,7 @@ fn activatable(c: &zbus::blocking::Connection, name: &str) -> bool {
 }
 
 fn line(y: &Sty, mark: &str, what: &str, note: &str) {
-    let pad = 22usize.saturating_sub(what.chars().count());
+    let pad = if note.is_empty() { 0 } else { 22usize.saturating_sub(what.chars().count()).max(1) };
     println!("   {mark} {}{}{}", what, " ".repeat(pad), y.dim(note));
 }
 
