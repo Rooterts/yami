@@ -48,6 +48,7 @@ make_shims() {
   cat >"$SHIMS/curl" <<'SH'
 #!/bin/sh
 echo "curl $*" >>"$HOME/calls.log"
+[ -z "${SUDO_ASKPASS:-}" ] || echo "curl inherited SUDO_ASKPASS" >>"$HOME/calls.log"
 # the installer's own «is the network up» check; everything else is offline
 case "$*" in *yami-installs.txt* | *" https://github.com") exit 0 ;; esac
 exit 22
@@ -58,7 +59,7 @@ SH
 #!/bin/bash
 echo "sudo $*" >>"$HOME/root.log"
 args=("$@")
-[[ ${args[0]:-} == -A ]] && { args=("${args[@]:1}"); echo "askpass" >>"$HOME/root.log"; }
+[[ ${args[0]:-} == -A ]] && { [[ -n ${SUDO_ASKPASS:-} ]] || exit 1; args=("${args[@]:1}"); echo "askpass" >>"$HOME/root.log"; }
 [[ ${args[0]:-} == -k || ${args[0]:-} == -n ]] && exit 0
 if [[ ${args[0]:-} == bash && ${args[1]:-} == -c ]]; then
   while IFS= read -r p && IFS= read -r c; do
@@ -738,8 +739,9 @@ t_askpass() { # the first-run setup's way in: no terminal, the password through 
   SANDBOX_ENV=()
   check "  the root shell took the askpass" contains "$H/root.log" "sudo -A bash -c"
   check "  packages went through it" contains "$H/root.log" "root: "
-  check "  the greeter binary too, after the build" contains "$H/root.log" "sudo -A $H/.local/share/yami/modules/yami-greet/install-system.sh"
-  check "  the login step came first" sh -c "grep 'install-system.sh --system' '$H/root.log' | head -1 | grep -q root:"
+  check "  the greeter binary too, after the build" sh -c "grep '^sudo -A .*install-system.sh --system' '$H/root.log' | grep -q -- ' --bin '"
+  check "  login setup used its own sudo call before installing the binary" sh -c "grep 'install-system.sh --system' '$H/root.log' | head -1 | grep '^sudo -A ' | grep -vq -- ' --bin '"
+  nocheck "  curl inherited no askpass" contains "$H/calls.log" "curl inherited SUDO_ASKPASS"
 }
 t_standalone() { # a module taken on its own, from its repository, without the shell
   reset_world

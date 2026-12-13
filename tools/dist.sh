@@ -31,7 +31,12 @@ while (($#)); do
   esac
   shift
 done
+mkdir -p "$OUT"
+OUT="$(cd "$OUT" && pwd)"
 VER="$(cat "$ROOT/VERSION")"
+TMP_SYSROOT="" STAGE=""
+cleanup() { rm -rf -- ${TMP_SYSROOT:+"$TMP_SYSROOT"} ${STAGE:+"$STAGE"}; }
+trap cleanup EXIT
 # the time stamped on every file of the archives: SOURCE_DATE_EPOCH (tools/release.sh builds them before
 # the release commit and gives that commit the same time), else the last commit. Same tree, same bytes
 EPOCH="${SOURCE_DATE_EPOCH:-$(git -C "$ROOT" log -1 --format=%ct)}"
@@ -81,7 +86,7 @@ make_sysroot() {
   say "sysroot: Debian 12"
   local mirror=https://deb.debian.org/debian tmp idx p want f ring state=unverified
   tmp="$(mktemp -d)"
-  trap 'rm -rf "$tmp"' RETURN
+  TMP_SYSROOT="$tmp"
   curl -fsSL --proto '=https' -o "$tmp/InRelease" "$mirror/dists/bookworm/InRelease"
   curl -fsSL --proto '=https' -o "$tmp/Packages.xz" "$mirror/dists/bookworm/main/binary-amd64/Packages.xz"
   # only the text Debian signed is read: gpgv writes it out, lines put around the signed block never count
@@ -118,6 +123,8 @@ make_sysroot() {
     ln -sfn "$(realpath -m --relative-to="$(dirname "$l")" "$SYS$t")" "$l"
   done < <(find "$SYS" -type l -lname '/*' -print0)
   printf '%s\n' "$state" >"$SYS/.done"
+  rm -rf -- "$tmp"
+  TMP_SYSROOT=""
 }
 
 # ── build ───────────────────────────────────────────────────────────────────
@@ -156,7 +163,6 @@ done
 # ── the tree inside the archive: what the installer and the packages take from it ─────────
 say "archive"
 STAGE="$(mktemp -d)"
-trap 'rm -rf "$STAGE"' EXIT
 T="$STAGE/$NAME"
 mkdir -p "$T/bin" "$T/modules"
 strip_to() { install -m755 "$BUILT/$1" "$T/bin/$1"; }
@@ -222,13 +228,13 @@ make_deb() { # package, stage.sh target
 if ((DEB)); then
   say ".deb"
   base="libc6 (>= $GLIBC_MAX), libgcc-s1, libxkbcommon0"
-  make_deb yami-shell "$base, libpam0g, polkitd | policykit-1" "niri, yami-files, yami-view, yami-play, yami-shot, udisks2, gvfs-backends, gvfs-fuse, grim, wl-clipboard, cliphist, playerctl, brightnessctl, kitty"
+  make_deb yami-shell "$base, libpam0g, polkitd | policykit-1" "niri | hyprland | sway, yami-files, yami-view, yami-play, yami-shot, yami-connect, udisks2, gvfs-backends, gvfs-fuse, grim, wl-clipboard, cliphist, playerctl, brightnessctl, kitty"
   make_deb yami-files "$base" "ffmpegthumbnailer, libarchive-tools, udisks2, gvfs-backends, gvfs-fuse"
   make_deb yami-view "$base"
   make_deb yami-play "$base, libmpv2"
   make_deb yami-shot "$base, grim" "tesseract-ocr, tesseract-ocr-eng, zbar-tools"
   make_deb yami-connect "$base, libssl3 | libssl3t64" "wl-clipboard, playerctl, pulseaudio-utils, sshfs"
-  make_deb yami-greet "$base, greetd"
+  make_deb yami-greet "$base, greetd, niri"
 fi
 
 # ── checksums and the signature ─────────────────────────────────────────────

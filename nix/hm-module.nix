@@ -145,21 +145,17 @@ in
         fi
       ''}
 
-      # portals: the shell rewrites this file (settings → services), so a copy, once
-      if [[ ! -e "$yami_cfg/xdg-desktop-portal/niri-portals.conf" ]]; then
-        run ${pkgs.coreutils}/bin/install -Dm644 ${share}/niri-portals.conf "$yami_cfg/xdg-desktop-portal/niri-portals.conf"
-      fi
-
       ${lib.optionalString cfg.niriConfig ''
+        # portals: the shell rewrites this file (settings → services), so a copy, once
+        if [[ ! -e "$yami_cfg/xdg-desktop-portal/niri-portals.conf" ]]; then
+          run ${pkgs.coreutils}/bin/install -Dm644 ${share}/niri-portals.conf "$yami_cfg/xdg-desktop-portal/niri-portals.conf"
+        fi
         if [[ ! -v DRY_RUN ]]; then
           ${cfg.package}/bin/yami-shell niri connect || warnEcho "yami: niri's config.kdl was left as it is (yami niri status)"
+          # yami's part of niri (keys, window rules, its look) before the first login; the shell keeps it current
+          ${cfg.package}/bin/yami-shell niri write || true
         fi
       ''}
-
-      # yami's part of niri (keys, window rules, its look) before the first login; the shell keeps it current
-      if [[ ! -v DRY_RUN ]]; then
-        ${cfg.package}/bin/yami-shell niri write || true
-      fi
     '';
   };
 }

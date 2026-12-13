@@ -74,9 +74,13 @@ if [[ -x $BIN ]]; then
     "$BIN" shot --defaults --fit --lang "$lang" -o "$TMP/$lang" >"$TMP/fit-$lang.log" 2>&1 &
     pids+=("$!")
   done
-  # also verify Hyprland UI strings & layout fit in simulated Hyprland session
-  env -u NIRI_SOCKET -u SWAYSOCK HYPRLAND_INSTANCE_SIGNATURE=qa "$BIN" shot --defaults --fit --lang en -o "$TMP/hypr-en" >"$TMP/fit-hypr.log" 2>&1 &
+  # also verify Hyprland, sway, and wlroots (Other) UI strings & layout fit
+  env -u NIRI_SOCKET -u SWAYSOCK -u I3SOCK HYPRLAND_INSTANCE_SIGNATURE=qa "$BIN" shot --defaults --fit --lang en -o "$TMP/hypr-en" >"$TMP/fit-hypr.log" 2>&1 &
   hypr_pid=$!
+  env -u NIRI_SOCKET -u HYPRLAND_INSTANCE_SIGNATURE -u I3SOCK SWAYSOCK=/tmp/sway-qa.sock "$BIN" shot --defaults --fit --lang en -o "$TMP/sway-en" >"$TMP/fit-sway.log" 2>&1 &
+  sway_pid=$!
+  env -u NIRI_SOCKET -u HYPRLAND_INSTANCE_SIGNATURE -u SWAYSOCK -u I3SOCK WAYLAND_DISPLAY=wayland-qa XDG_CURRENT_DESKTOP=labwc:wlroots "$BIN" shot --defaults --fit --lang en -o "$TMP/wlr-en" >"$TMP/fit-wlr.log" 2>&1 &
+  wlr_pid=$!
   fit=0
   for i in "${!langs[@]}"; do
     lang="${langs[$i]}"
@@ -86,12 +90,15 @@ if [[ -x $BIN ]]; then
       fit=1
     fi
   done
-  if ! wait "$hypr_pid"; then
-    echo "[hyprland-en]"
-    grep -E "layout:|untranslated" "$TMP/fit-hypr.log" | head -10
-    fit=1
-  fi
-  ((fit)) && bad "yami-shell shot --fit (untranslated text or layout overflow)" || ok "yami-shell shot --fit: all 8 languages + Hyprland UI"
+  for comp_chk in "hyprland-en:$hypr_pid:$TMP/fit-hypr.log" "sway-en:$sway_pid:$TMP/fit-sway.log" "wlr-en:$wlr_pid:$TMP/fit-wlr.log"; do
+    IFS=: read -r c_name c_pid c_log <<<"$comp_chk"
+    if ! wait "$c_pid"; then
+      echo "[$c_name]"
+      grep -E "layout:|untranslated" "$c_log" | head -10
+      fit=1
+    fi
+  done
+  ((fit)) && bad "yami-shell shot --fit (untranslated text or layout overflow)" || ok "yami-shell shot --fit: all 8 languages + Hyprland/sway/wlroots UI"
 else
   bad "yami-shell binary missing"
 fi

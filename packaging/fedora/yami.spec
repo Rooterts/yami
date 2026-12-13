@@ -18,7 +18,7 @@ The yami desktop shell for Wayland (niri, Hyprland, sway) and its modules, each 
 %package shell
 Summary:        Bar, launcher, dock, lock screen, notifications and widgets for Wayland compositors
 Requires:       pam polkit libxkbcommon
-Requires:       (niri or hyprland or sway)
+Recommends:     (niri or hyprland or sway)
 Recommends:     yami-files yami-view yami-play yami-shot yami-connect udisks2 gvfs grim wl-clipboard cliphist playerctl brightnessctl
 %description shell
 The yami shell: a pixel-art desktop shell for niri, Hyprland, sway and other wlroots compositors.

@@ -11,13 +11,14 @@ S="${WORKDIR}/yami-${PV}-x86_64-linux"
 LICENSE="MIT OFL-1.1"
 SLOT="0"
 KEYWORDS="~amd64"
-IUSE="+files +view +play +shot connect greet hyprland"
+IUSE="+files +view +play +shot connect greet hyprland sway"
 RESTRICT="strip"
 QA_PREBUILT="usr/bin/* usr/libexec/yami/*"
 
 RDEPEND="
-	!hyprland? ( gui-wm/niri )
+	!hyprland? ( !sway? ( gui-wm/niri ) )
 	hyprland? ( gui-wm/hyprland )
+	sway? ( gui-wm/sway )
 	sys-libs/pam
 	sys-auth/polkit
 	x11-libs/libxkbcommon

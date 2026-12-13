@@ -181,7 +181,8 @@ github_release() { # ver [--draft]
   if ! dist_ok "$v" >/dev/null; then
     [[ "$(git rev-parse HEAD)" == "$(git rev-parse "v$v^{commit}")" ]] || die "$(t "в dist/ нет бинарей $v, а дерево не на v$v" "dist/ has no binaries of $v and the tree is not at v$v")"
     key_init
-    SOURCE_DATE_EPOCH="$(git log -1 --format=%ct "v$v")" "$DIST" --deb --loose --strict --sign "$PUB" >/dev/null || die "tools/dist.sh"
+    GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="url.$ROOT.insteadOf" GIT_CONFIG_VALUE_0="https://github.com/$OWNER/yami" \
+      CARGO_NET_GIT_FETCH_WITH_CLI=true SOURCE_DATE_EPOCH="$(git log -1 --format=%ct "v$v")" "$DIST" --deb --loose --strict --sign "$PUB" >/dev/null || die "tools/dist.sh"
   fi
   mapfile -t up < <(assets "$v")
   if gh release view "v$v" >/dev/null 2>&1; then
@@ -455,7 +456,8 @@ make_release() { # ver
   epoch="$(date +%s)"
   head_ "$(t "готовые бинари" "ready binaries")"
   rm -f dist/SHA256SUMS dist/SHA256SUMS.sig
-  SOURCE_DATE_EPOCH=$epoch "$DIST" --deb --loose --strict --sign "$PUB" >"$STATE_DIR/dist.log" 2>&1 || { tail -n 30 "$STATE_DIR/dist.log"; die "tools/dist.sh"; }
+  GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="url.$ROOT.insteadOf" GIT_CONFIG_VALUE_0="https://github.com/$OWNER/yami" \
+    CARGO_NET_GIT_FETCH_WITH_CLI=true SOURCE_DATE_EPOCH=$epoch "$DIST" --deb --loose --strict --sign "$PUB" >"$STATE_DIR/dist.log" 2>&1 || { tail -n 30 "$STATE_DIR/dist.log"; die "tools/dist.sh"; }
   grep -E '^  yami-[a-z]+ +[0-9]+ KiB' "$STATE_DIR/dist.log" || true
   dist_ok "$v" >/dev/null || die "tools/dist.sh"
   archive="dist/yami-$v-x86_64-linux.tar.gz"

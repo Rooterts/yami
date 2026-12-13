@@ -21,7 +21,7 @@ while (($#)); do
       ;;
     --full) FULL=1 ;;
     -h | --help)
-      sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     *) echo "usage: tools/qa.sh [--visual [DIR]] [--full]" >&2; exit 2 ;;
@@ -80,20 +80,33 @@ if ((VISUAL)); then
   BIN="$ROOT/shell/target/release/yami-shell"
   AG="$ROOT/shell/target/release/yami-agents"
   OUT="${VDIR:-${TMPDIR:-/tmp}/yami-qa-shots}"
+  case "$OUT" in "" | / | "$HOME" | "$ROOT") echo "qa: refusing unsafe --visual output dir: $OUT" >&2; exit 2 ;; esac
   rm -rf -- "$OUT"
-  mkdir -p "$OUT/niri" "$OUT/hyprland" "$OUT/agents-yami" "$OUT/agents-plain"
-  targets=(bar launcher power popup:control popup:sound popup:net settings:color settings:sound settings:net settings:keys settings:agents welcome:hello welcome:modules lock notif dock)
-  if env -u HYPRLAND_INSTANCE_SIGNATURE -u SWAYSOCK "$BIN" shot "${targets[@]}" --defaults --fit --lang en -o "$OUT/niri" >"$TMP/vis-niri.log" 2>&1; then
+  mkdir -p "$OUT/niri" "$OUT/hyprland" "$OUT/sway" "$OUT/wlr" "$OUT/agents-yami" "$OUT/agents-plain"
+  targets=(bar launcher power popup:control popup:sound popup:net settings:color settings:terminal settings:sound settings:net settings:keys settings:agents welcome:hello welcome:modules lock notif dock)
+  if env -u HYPRLAND_INSTANCE_SIGNATURE -u SWAYSOCK -u I3SOCK "$BIN" shot "${targets[@]}" --defaults --fit --lang en -o "$OUT/niri" >"$TMP/vis-niri.log" 2>&1; then
     ok "rendered niri panels (${#targets[@]} targets)"
   else
     tail -15 "$TMP/vis-niri.log"
     bad "visual niri render failed"
   fi
-  if env -u NIRI_SOCKET -u SWAYSOCK HYPRLAND_INSTANCE_SIGNATURE=qa "$BIN" shot bar settings:keys settings:agents settings:screens settings:bar-ws --defaults --fit --lang en -o "$OUT/hyprland" >"$TMP/vis-hypr.log" 2>&1; then
+  if env -u NIRI_SOCKET -u SWAYSOCK -u I3SOCK HYPRLAND_INSTANCE_SIGNATURE=qa "$BIN" shot bar settings:keys settings:windows settings:agents settings:screens settings:bar-ws --defaults --fit --lang en -o "$OUT/hyprland" >"$TMP/vis-hypr.log" 2>&1; then
     ok "rendered Hyprland panels"
   else
     tail -15 "$TMP/vis-hypr.log"
     bad "visual Hyprland render failed"
+  fi
+  if env -u NIRI_SOCKET -u HYPRLAND_INSTANCE_SIGNATURE -u I3SOCK SWAYSOCK=/tmp/sway-qa.sock "$BIN" shot bar settings:keys settings:windows settings:agents settings:screens settings:bar-ws --defaults --fit --lang en -o "$OUT/sway" >"$TMP/vis-sway.log" 2>&1; then
+    ok "rendered sway panels"
+  else
+    tail -15 "$TMP/vis-sway.log"
+    bad "visual sway render failed"
+  fi
+  if env -u NIRI_SOCKET -u HYPRLAND_INSTANCE_SIGNATURE -u SWAYSOCK -u I3SOCK WAYLAND_DISPLAY=wayland-qa XDG_CURRENT_DESKTOP=labwc:wlroots "$BIN" shot bar settings:keys settings:windows settings:agents settings:screens settings:bar-ws --defaults --fit --lang en -o "$OUT/wlr" >"$TMP/vis-wlr.log" 2>&1; then
+    ok "rendered wlroots (other compositor) panels"
+  else
+    tail -15 "$TMP/vis-wlr.log"
+    bad "visual wlroots render failed"
   fi
   printf '{"preset":"yami","palette":"ash"}\n' >"$TMP/yami.json"
   printf '{"preset":"plain"}\n' >"$TMP/plain.json"

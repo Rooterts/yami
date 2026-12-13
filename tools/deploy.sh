@@ -2,7 +2,7 @@
 # Build yami-shell and its services (yami-agents) and swap them into the running session: ~/.local/bin,
 # then restart the shell (the services move over as soon as they are idle).
 # Refuses while a game (Steam/Proton, gamescope, Roblox through Sober, a .exe) or any fullscreen window has focus (the restart flashes the bar and
-# panels); --force skips that guard.
+# panels); --force skips the game/fullscreen guard.
 #   --modules       also build and install the modules next to this repository (YAMI_MODULES_DIR)
 #   --modules-only  only the modules, the shell keeps running
 # The login screen needs root: yami-greet/install-system.sh.
@@ -26,15 +26,16 @@ done
 # a locked screen or focused game/fullscreen window: checked both before building and right before
 # swapping binaries / restarting the shell (closes the TOCTOU window during cargo build)
 check_busy() {
-  ((FORCE || ONLY_MODULES)) && return 0
-  if [[ -f ${XDG_RUNTIME_DIR:-/run/user/$UID}/yami-locked ]]; then
-    echo "deploy: the screen is locked, not restarting the shell (use --force)" >&2
+  ((ONLY_MODULES)) && return 0
+  if [[ -e ${XDG_RUNTIME_DIR:-/run/user/$UID}/yami-locked ]]; then
+    echo "deploy: the screen is locked, not restarting the shell" >&2
     exit 3
   fi
+  ((FORCE)) && return 0
   if command -v niri >/dev/null && [[ -n ${NIRI_SOCKET:-} ]]; then
     local focus out_j tw th ow oh
     focus="$(niri msg --json focused-window 2>/dev/null || true)"
-    if grep -qiE '"app_id":"(steam_app_[0-9]+|gamescope|org\.vinegarhq\.Sober|.*\.exe)"' <<<"$focus" ||
+    if grep -qiE '"app_id":"(steam_app_[0-9]+|gamescope[^"]*|org\.vinegarhq\.Sober|.*\.exe)"' <<<"$focus" ||
       grep -q '"is_fullscreen":true' <<<"$focus"; then
       echo "deploy: a game / fullscreen window has focus, not restarting the shell (use --force)" >&2
       exit 3
@@ -54,10 +55,28 @@ check_busy() {
   if [[ -n ${HYPRLAND_INSTANCE_SIGNATURE:-} ]] && command -v hyprctl >/dev/null; then
     local focus
     focus="$(hyprctl -j activewindow 2>/dev/null || true)"
-    if grep -qiE '"class": *"(steam_app_[0-9]+|gamescope|org\.vinegarhq\.Sober|[^"]*\.exe)"' <<<"$focus" ||
+    if grep -qiE '"class": *"(steam_app_[0-9]+|gamescope[^"]*|org\.vinegarhq\.Sober|[^"]*\.exe)"' <<<"$focus" ||
       grep -qE '"fullscreen": *[23]\b' <<<"$focus"; then
       echo "deploy: a game / fullscreen window has focus, not restarting the shell (use --force)" >&2
       exit 3
+    fi
+  fi
+  # the same under sway: focused window app_id/class or fullscreen_mode > 0
+  if [[ -n ${SWAYSOCK:-} ]] && command -v swaymsg >/dev/null; then
+    local focus
+    focus="$(swaymsg -t get_tree 2>/dev/null || true)"
+    if command -v jq >/dev/null 2>&1; then
+      if jq -e '.. | objects | select(.focused == true and (.pid != null or .window != null)) | ((.fullscreen_mode // 0) > 0) or ((.app_id // .window_properties.class // "") | test("^(steam_app_[0-9]+|gamescope|org\\.vinegarhq\\.Sober|.*\\.exe)$"; "i"))' <<<"$focus" >/dev/null 2>&1; then
+        echo "deploy: a game / fullscreen window has focus, not restarting the shell (use --force)" >&2
+        exit 3
+      fi
+    else
+      focus="$(grep -B35 -A35 '"focused": true' <<<"$focus" || true)"
+      if grep -qiE '"(app_id|class)": *"(steam_app_[0-9]+|gamescope[^"]*|org\.vinegarhq\.Sober|[^"]*\.exe)"' <<<"$focus" ||
+        grep -qE '"fullscreen_mode": *[12]\b' <<<"$focus"; then
+        echo "deploy: a game / fullscreen window has focus, not restarting the shell (use --force)" >&2
+        exit 3
+      fi
     fi
   fi
 }
@@ -96,7 +115,15 @@ build_mod() {
 
 # a copy next to the target, then a rename: a running program keeps its old file, a full disk
 # leaves the old binary in place instead of a cut one
-put() { install -Dm755 "$ROOT/shell/target/release/$1" "$HOME/.local/bin/.$1.new" && mv -f "$HOME/.local/bin/.$1.new" "$HOME/.local/bin/$1"; }
+put() {
+  local name=$1 stage
+  mkdir -p -- "$HOME/.local/bin"
+  stage="$(mktemp "$HOME/.local/bin/.$name.new.XXXXXXXX")" || return 1
+  if ! install -m755 -- "$ROOT/shell/target/release/$name" "$stage" || ! mv -fT -- "$stage" "$HOME/.local/bin/$name"; then
+    rm -f -- "$stage"
+    return 1
+  fi
+}
 if ((WITH_MODULES)); then
   for m in yami-files yami-view yami-play yami-shot; do
     [[ -f $MODS/$m/Cargo.toml ]] || { echo "deploy: no $MODS/$m" >&2; exit 1; }
@@ -153,11 +180,15 @@ up() {
   return 1
 }
 started=0
+check_busy
 if "$BIN" msg ping >/dev/null 2>&1; then
   # exec of the new binary in place: same process, niri's autostart loop stays
   old="$(ino)"
   "$BIN" msg restart >/dev/null 2>&1 || true
   up "$old" && started=1
+fi
+if ((!started)); then
+  check_busy
 fi
 if ((!started)) && [[ -n ${NIRI_SOCKET:-} ]]; then
   sh_bin="${BIN//\'/\'\\\'\'}"
@@ -169,7 +200,10 @@ elif ((!started)) && [[ -n ${HYPRLAND_INSTANCE_SIGNATURE:-} ]]; then
   up && started=1
 elif ((!started)) && [[ -n ${SWAYSOCK:-} ]]; then
   sh_bin="${BIN//\'/\'\\\'\'}"
-  swaymsg -q exec -- "until '$sh_bin'; do sleep 1; done"
+  sway_cmd="until '$sh_bin'; do sleep 1; done"
+  sway_cmd="${sway_cmd//\\/\\\\}"
+  sway_cmd="${sway_cmd//\"/\\\"}"
+  swaymsg -q -- "exec \"$sway_cmd\"" >/dev/null
   up && started=1
 fi
 # after the shell: the old one held the polkit agent's place until it was replaced. A running service
@@ -181,10 +215,20 @@ fi
 # these binaries did not come from the installer: the next update must not take them for its own
 rm -rf "${XDG_STATE_HOME:-$HOME/.local/state}/yami/built"
 # the shell itself: yami-shell without arguments (CLI commands like `update apply` have them)
-pid="$(pgrep -ax yami-shell | awk 'NF == 2 { print $1; exit }' || true)"
+pid=""
+for p in $(pgrep -u "$(id -u)" -x yami-shell 2>/dev/null || true); do
+  if [[ -r /proc/$p/cmdline ]] && [[ $(tr '\0' '\n' <"/proc/$p/cmdline" 2>/dev/null | wc -l) -le 1 ]]; then
+    pid=$p
+    break
+  fi
+done
 if ((started)) && [[ -n $pid ]]; then
-  mem="$(awk '/^Pss:/{printf "%.1f MB PSS", $2/1024}' "/proc/$pid/smaps_rollup" 2>/dev/null || echo "$(($(awk '/VmRSS/{print $2}' "/proc/$pid/status") / 1024)) MB RSS")"
-  echo "deploy: yami-shell $("$BIN" --version | cut -d' ' -f2) running, pid $pid, $mem"
+  mem="$(awk '/^Pss:/{printf "%.1f MB PSS", $2/1024}' "/proc/$pid/smaps_rollup" 2>/dev/null || true)"
+  if [[ -z $mem ]]; then
+    rss="$(awk '/^VmRSS:/{print $2}' "/proc/$pid/status" 2>/dev/null || true)"
+    mem="${rss:+$((rss / 1024)) MB RSS}"
+  fi
+  echo "deploy: yami-shell $("$BIN" --version | cut -d' ' -f2) running, pid $pid${mem:+, $mem}"
 else
   echo "deploy: installed to $BIN (no Wayland session, not started)"
 fi

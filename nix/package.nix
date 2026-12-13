@@ -63,6 +63,7 @@ let
         # per-user configs the Home Manager module links or seeds into ~/.config
         install -Dm644 -t $out/share/yami config/niri/config.kdl config/kitty/yami.conf \
           config/portal/niri-portals.conf config/fontconfig/50-yami-pixel.conf
+        touch $out/share/yami/package-managed
         install -Dm644 -t $out/share/fonts/truetype/yami fonts/*.ttf
         install -Dm644 -t $out/share/licenses/yami fonts/OFL-*.txt LICENSE
         install -Dm644 shell/agents/config/yami-agents.portal $out/share/xdg-desktop-portal/portals/yami-agents.portal
