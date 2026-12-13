@@ -8,24 +8,23 @@
 
 SNAP_ROOT="$STATE/snapshots"
 SNAP_KEEP=3
-SNAP_NOW=""
 
 # every file the installer may write outside its own cache, one per line
 snapshot_list() {
   local data="${XDG_DATA_HOME:-$HOME/.local/share}" b n
-  for b in yami-shell yami-setup yami-files yami-view yami-play yami-shot yami-connect yami-agents; do printf 'G %s\n' "$BIN/$b"; done
+  for b in yami-shell yami yami-setup yami-files yami-view yami-play yami-shot yami-connect yami-agents; do printf 'G %s\n' "$BIN/$b"; done
   # yami's part of niri and Hyprland; before 3.0 it lay next to config.kdl
   for n in yami.kdl base.kdl binds.kdl rules.kdl colors.kdl cursor.kdl; do printf 'G %s\n' "$CFG/yami/niri/$n"; done
-  for n in yami.lua binds.lua rules.lua colors.lua look.lua cursor.lua monitors.lua yami.conf binds.conf rules.conf colors.conf look.conf cursor.conf monitors.conf; do printf 'G %s\n' "$CFG/yami/hypr/$n"; done
+  for n in yami.lua binds.lua rules.lua colors.lua look.lua cursor.lua yami.conf binds.conf rules.conf colors.conf look.conf cursor.conf; do printf 'G %s\n' "$CFG/yami/hypr/$n"; done
   for n in yami-local.kdl yami-binds.kdl yami-fx.kdl yami-colors.kdl yami-cursor.kdl; do printf 'G %s\n' "$CFG/niri/$n"; done
   printf 'G %s\n' "$CFG/xdg-desktop-portal/niri-portals.conf" "$CFG/xdg-desktop-portal/hyprland-portals.conf" "$CFG/xdg-desktop-portal/sway-portals.conf" \
-    "$CFG/environment.d/60-yami-path.conf" "$CFG/systemd/user/niri.service.d/60-yami-path.conf" "$STATE/install.json" \
+    "$CFG/environment.d/60-yami-path.conf" "$CFG/systemd/user/niri.service.d/60-yami-path.conf" "$CFG/fontconfig/conf.d/50-yami-pixel.conf" "$STATE/install.json" \
     "$data/applications/yami-files.desktop" "$data/applications/yami-view.desktop" "$data/applications/yami-play.desktop" "$data/applications/yami-connect.desktop" \
     "$data/xdg-desktop-portal/portals/yami.portal" "$data/xdg-desktop-portal/portals/yami-agents.portal" \
     "$data/dbus-1/services/org.freedesktop.impl.portal.desktop.yami.service" \
     "$data/dbus-1/services/org.freedesktop.impl.portal.desktop.yamiagents.service" \
     "$data/dbus-1/services/org.freedesktop.FileManager1.service"
-  printf 'U %s\n' "$CFG/yami/shell.json" "$CFG/yami-shell.json" "$CFG/mimeapps.list" "$CFG/yami/niri/outputs.kdl" "$CFG/niri/yami-outputs.kdl" "$CFG/niri/user.kdl" "$CFG/hypr/hyprland.lua" "$CFG/hypr/hyprland.conf"
+  printf 'U %s\n' "$CFG/yami/shell.json" "$CFG/yami-shell.json" "$CFG/mimeapps.list" "$CFG/yami/niri/outputs.kdl" "$CFG/niri/yami-outputs.kdl" "$CFG/niri/user.kdl" "$CFG/yami/hypr/monitors.lua" "$CFG/yami/hypr/monitors.conf" "$CFG/hypr/hyprland.lua" "$CFG/hypr/hyprland.conf"
   # niri's config.kdl is the person's (only the restore right after a failed run touches it), except the
   # one yami before 3.0 wrote whole: a rollback to that version needs it back
   if grep -q '"yami-binds.kdl"' "$CFG/niri/config.kdl" 2>/dev/null; then n=G; else n=U; fi

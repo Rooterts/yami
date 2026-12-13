@@ -98,7 +98,7 @@ m_fetch() {
     # the clone goes next to it and takes its place only when it is complete
     mkdir -p "${dir%/*}"
     rm -rf -- "$dir.new"
-    GIT_TERMINAL_PROMPT=0 git clone --quiet --filter=blob:none "$YAMI_MODULES_URL/$repo.git" "$dir.new" >&2 || {
+    GIT_TERMINAL_PROMPT=0 git clone --quiet --no-checkout --filter=blob:none "$YAMI_MODULES_URL/$repo.git" "$dir.new" >&2 || {
       rm -rf -- "$dir.new"
       echo "$repo: repository not found or unreachable ($YAMI_MODULES_URL/$repo.git)" >&2
       return 1
@@ -120,7 +120,13 @@ m_fetch() {
     echo "$repo $tag: the signature does not check out" >&2
     return 1
   fi
-  # собирается ровно тот коммит, на который указывает проверенный тег
-  git -C "$dir" -c advice.detachedHead=false checkout --quiet --detach "$commit" >&2 || return 1
+  # Сборка и root-этап greetd используют только файлы проверенного коммита.
+  git -C "$dir" -c core.hooksPath=/dev/null -c advice.detachedHead=false checkout --quiet --detach "$commit" >&2 || return 1
+  local dirty
+  dirty="$(git -C "$dir" status --porcelain=v1 --ignored --untracked-files=normal)" || return 1
+  if [[ -n $dirty ]]; then
+    echo "$repo: local files differ from the signed release ($dir)" >&2
+    return 1
+  fi
   printf '%s\n' "$dir"
 }

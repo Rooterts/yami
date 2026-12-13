@@ -36,6 +36,7 @@ detect_distro() {
   esac
   SU=""
   if ((EUID == 0)); then SU=""; elif command -v sudo >/dev/null; then SU=sudo; elif command -v doas >/dev/null; then SU=doas; else SUDO=0; fi
+  [[ $SU == sudo && -n $ROOT_ASKPASS ]] && SU=sudo_askpass
   # NixOS: the system is declared (flake.nix: the NixOS and Home Manager modules), never changed here
   [[ -z $PM || $PM == nix ]] && SUDO=0
   return 0
@@ -68,10 +69,21 @@ detect_machine() {
   # the compositor yami joins: the running one; from a console Hyprland or sway when installed and niri is
   # not (YAMI_WM=niri|hyprland|sway for tests). Packages, the config line and the shell's restart follow it
   WM=niri
-  if ((RUNNING_HYPR)) || { ((!RUNNING_NIRI && !RUNNING_SWAY)) && ! command -v niri >/dev/null && { command -v Hyprland || command -v hyprland; } >/dev/null; }; then
+  if ((RUNNING_HYPR)); then
     WM=hyprland
-  elif ((RUNNING_SWAY)) || { ((!RUNNING_NIRI)) && ! command -v niri >/dev/null && command -v sway >/dev/null; }; then
+  elif ((RUNNING_SWAY)); then
     WM=sway
+  elif ((!RUNNING_NIRI)); then
+    # from a TTY: if niri is installed only for yami-greet while Hyprland is connected to yami, keep Hyprland
+    if { grep -qs 'yami/hypr/yami\.\(lua\|conf\)' "$CFG/hypr/hyprland.lua" "$CFG/hypr/hyprland.conf" 2>/dev/null; } &&
+      ! grep -qs 'yami/niri/yami\.kdl' "$CFG/niri/config.kdl" 2>/dev/null &&
+      { command -v Hyprland || command -v hyprland; } >/dev/null 2>&1; then
+      WM=hyprland
+    elif ! command -v niri >/dev/null && { command -v Hyprland || command -v hyprland; } >/dev/null 2>&1; then
+      WM=hyprland
+    elif ! command -v niri >/dev/null && command -v sway >/dev/null 2>&1; then
+      WM=sway
+    fi
   fi
   case ${YAMI_WM:-} in niri | hyprland | sway) WM=$YAMI_WM ;; esac
   # a session the shell can restart in right away

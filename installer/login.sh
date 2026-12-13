@@ -8,11 +8,14 @@
 # где скрипт root-половины: исходники модуля, при удалении — его клон
 greet_script() {
   local d
-  d="$(m_src yami-greet)" || d="${XDG_DATA_HOME:-$HOME/.local/share}/yami/modules/yami-greet"
-  printf '%s/install-system.sh\n' "$d"
+  if d="$(m_src yami-greet 2>/dev/null)" && [[ -x $d/install-system.sh ]]; then
+    printf '%s/install-system.sh\n' "$d"
+  else
+    printf '%s/install-system.sh\n' "${XDG_DATA_HOME:-$HOME/.local/share}/yami/modules/yami-greet"
+  fi
 }
 
-# the root half is the last root step (run_steps closes the root shell before the build)
+# This step uses sudo/doas after the shared root shell has closed and the module has been fetched.
 plan_login() {
   ((REPAIR)) && return 0
   on login && add "$(t "экран входа: greetd, вид и страховка" "login screen: greetd, look and safety net" "tela de login: greetd, aparência e rede de segurança")" do_greet
@@ -70,7 +73,10 @@ greet_bin() {
   ((theme == 1)) && acc+=(--light)
   rm -rf -- "$CACHE/yami-cursor"
   if "$BIN/yami-shell" recolor --cursor-to "$CACHE/yami-cursor" "${acc[@]}"; then cur=(--cursor "$CACHE/yami-cursor"); fi
-  $SU "$(greet_script)" --system "$(id -un)" --bin "$CACHE/target/release/yami-greet" "${cur[@]}" --bin-only || return 1
+  local rc=0
+  $SU "$(greet_script)" --system "$(id -un)" --bin "$CACHE/target/release/yami-greet" "${cur[@]}" --bin-only || rc=$?
+  root_forget_ticket "$SU"
+  ((rc == 0)) || return 1
   rm -rf -- "$CACHE/yami-cursor"
   greet_mark_installed
   "$BIN/yami-shell" login sync >/dev/null 2>&1 || true
@@ -125,48 +131,43 @@ uninstall_login() {
   local ours=0
   grep -qs '^# yami:' /etc/greetd/config.toml && ours=1
   ((${#files[@]} || ours)) || [[ -n $dm ]] || return 0
-  local cmd="" gsc_q
-  ((${#files[@]})) && cmd="rm -rf -- ${files[*]}"
-  # OpenRC, runit: greetd off and the managers it replaced back on (install-system.sh wrote them down)
-  if ((!SYSTEMD)); then
-    printf -v gsc_q '%q' "$(greet_script)"
-    cmd="${gsc_q} --uninit${cmd:+; $cmd}"
-  fi
+  local cmd="" gsc_q guser
   if ((ours)); then
+    guser="$(awk -F'"' '/^user/ { print $2; exit }' /etc/greetd/config.toml 2>/dev/null)"
+    [[ $guser =~ ^[a-z_][a-z0-9_-]*$ ]] || guser=greeter
     if [[ -f /etc/greetd/config.toml.yami-orig ]]; then
-      cmd="${cmd:+$cmd; }mv -f /etc/greetd/config.toml.yami-orig /etc/greetd/config.toml"
+      cmd="mv -f /etc/greetd/config.toml.yami-orig /etc/greetd/config.toml"
     else
-      local guser_f
-      guser_f="$(awk -F'"' '/^user/ { print $2; exit }' /etc/greetd/config.toml 2>/dev/null)"
-      [[ $guser_f =~ ^[a-z_][a-z0-9_-]*$ ]] || guser_f=greeter
-      cmd="${cmd:+$cmd; }printf '%s\n' '[terminal]' 'vt = 1' '' '[default_session]' 'command = \"agreety --cmd /bin/sh\"' 'user = \"${guser_f}\"' >/etc/greetd/config.toml"
+      cmd="umask 022 && temp=\$(mktemp /etc/greetd/.yami-uninstall.XXXXXX) &&
+        printf '%s\n' '[terminal]' 'vt = 1' '' '[default_session]' 'command = \"agreety --cmd /bin/sh\"' 'user = \"$guser\"' >\"\$temp\" &&
+        chmod 644 \"\$temp\" && mv -f \"\$temp\" /etc/greetd/config.toml"
     fi
   fi
-  [[ -n $dm ]] && cmd="${cmd:+$cmd; }systemctl enable -f $dm.service"
-  if ((EUID != 0)) && { ((!SUDO)) || [[ -z $SU ]] || ! root_start; }; then
+  # OpenRC, runit: greetd off and the managers it replaced back on (install-system.sh wrote them down)
+  if ((!SYSTEMD)) && [[ -e /var/lib/yami-greet ]]; then
+    local gsc
+    gsc="$(greet_script)"
+    if [[ -x $gsc ]]; then
+      printf -v gsc_q '%q' "$gsc"
+      cmd="${cmd:+$cmd && }$gsc_q --uninit"
+    fi
+  fi
+  ((${#files[@]})) && cmd="${cmd:+$cmd && }rm -rf -- ${files[*]}"
+  if ((!SUDO)) || { ((EUID != 0)) && { [[ -z $SU ]] || ! root_start; }; }; then
     local cmd_q
+    [[ -n $dm ]] && ((SYSTEMD)) && cmd="${cmd:+$cmd && }systemctl enable -f -- $dm.service"
     printf -v cmd_q '%q' "$cmd"
-    warn "$(t "экран входа не убран, нужен root:" "the login screen is not removed, root is needed:" "a tela de login não foi removida; root é necessário:") sudo sh -c $cmd_q"
+    warn "$(t "экран входа не убран, нужен root:" "the login screen is not removed, root is needed:" "a tela de login não foi removida; root é necessário:") sudo bash -c $cmd_q"
     return 0
   fi
-  if ((!SYSTEMD)) && [[ -e /var/lib/yami-greet ]]; then
-    $SU "$(greet_script)" --uninit || warn "$(t "greetd не выключен: включи прежний менеджер входа сам" "greetd is not turned off: enable your old login manager yourself" "o greetd não foi desativado: ative você mesmo o gerenciador de login anterior")"
-  fi
-  ((${#files[@]})) && $SU rm -rf -- "${files[@]}"
-  if ((ours)); then
-    # greetd без нашего конфига: его собственный, если был, иначе текстовое приветствие
-    if [[ -f /etc/greetd/config.toml.yami-orig ]]; then
-      $SU mv -f /etc/greetd/config.toml.yami-orig /etc/greetd/config.toml
-    else
-      local guser
-      guser="$(awk -F'"' '/^user/ { print $2; exit }' /etc/greetd/config.toml)"
-      printf '%s\n' "[terminal]" "vt = 1" "" "[default_session]" 'command = "agreety --cmd /bin/sh"' "user = \"${guser:-greeter}\"" | $SU tee /etc/greetd/config.toml.new >/dev/null &&
-        $SU mv -f /etc/greetd/config.toml.new /etc/greetd/config.toml
-    fi
+  if [[ -n $cmd ]] && ! $SU bash -c "$cmd"; then
+    root_end
+    warn "$(t "не удалось удалить экран входа" "could not remove the login screen" "não foi possível remover a tela de login")"
+    return 1
   fi
   say "$(t "экран входа yami убран" "the yami login screen is removed" "a tela de login do yami foi removida")"
   if [[ -n $dm ]] && ((SYSTEMD)); then
-    if $SU systemctl enable -f "$dm.service"; then
+    if $SU systemctl enable -f -- "$dm.service"; then
       say "$(t "менеджер входа: снова {} со следующей загрузки" "login manager: {} again from the next boot" "gerenciador de login: {} novamente a partir da próxima inicialização" "$dm")"
       rm -f "$STATE/login-dm"
     else

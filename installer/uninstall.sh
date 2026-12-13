@@ -22,6 +22,21 @@ _edit_safe() { # file awk_or_sed_args...
   fi
 }
 
+_has_header() { # file exact_header [old_header...]
+  local file=$1 first marker
+  shift
+  [[ -f $file && ! -L $file ]] || return 1
+  IFS= read -r first <"$file" || [[ -n $first ]] || return 1
+  for marker do
+    [[ ${first%$'\r'} == "$marker" ]] && return 0
+  done
+  return 1
+}
+
+_drop_owned() {
+  if _has_header "$@"; then rm -f -- "$1"; fi
+}
+
 uninstall() {
   printf '\e[H\e[J'
   banner 1
@@ -58,7 +73,10 @@ uninstall() {
     yami_bin="$(command -v yami-shell 2>/dev/null || true)"
   fi
   # первым: скрипт экрана входа лежит в том, что удаляется ниже
-  uninstall_login
+  uninstall_login || return 1
+  # запомнить до disconnect, принадлежал ли niri/config.kdl yami (иначе disconnect удалит его до проверки ниже)
+  local niri_was_yami=0
+  grep -qE '"yami-binds.kdl"|^// niri.s config: yours. yami adds itself' "$CFG/niri/config.kdl" 2>/dev/null && niri_was_yami=1
   # строки yami из конфига niri и Hyprland, пока бинарь ещё есть
   if [[ -n $yami_bin ]]; then
     "$yami_bin" niri disconnect
@@ -100,8 +118,14 @@ uninstall() {
     head -1 "$pf" 2>/dev/null | grep -q '^# yami:' && rm -f -- "$pf"
   done
   rm -f -- "$BIN/yami-files" "$BIN/yami-view" "$BIN/yami-play" "$data/applications/yami-files.desktop" "$data/applications/yami-view.desktop" "$data/applications/yami-play.desktop" \
-    "$data/xdg-desktop-portal/portals/yami.portal" "$data/dbus-1/services/org.freedesktop.impl.portal.desktop.yami.service" "$data/dbus-1/services/org.freedesktop.FileManager1.service" \
-    "$CFG/btop/themes/yami.theme" "$CFG/foot/yami-colors.ini" "$CFG/fastfetch/yami-logo.txt" "$CFG/fastfetch/yami.jsonc" "$CFG/kitty/yami-colors.conf" "$CFG/kitty/yami-font.conf"
+    "$data/xdg-desktop-portal/portals/yami.portal" "$data/dbus-1/services/org.freedesktop.impl.portal.desktop.yami.service" "$data/dbus-1/services/org.freedesktop.FileManager1.service"
+  _drop_owned "$CFG/btop/themes/yami.theme" '# YAMI: пишет yami recolor по палитре шелла' '# YAMI: пишет tools/theme.py по палитре шелла'
+  _drop_owned "$CFG/fastfetch/yami.jsonc" '// YAMI: пишет yami recolor по палитре шелла' '// YAMI: пишет tools/theme.py по палитре шелла'
+  _drop_owned "$CFG/fastfetch/config.jsonc" '// YAMI: пишет yami recolor по палитре шелла' '// YAMI: пишет tools/theme.py по палитре шелла'
+  rm -f -- "$CFG/fastfetch/yami-logo.txt" "$CFG/qt6ct/qss/yami.qss" "$CFG/qt6ct/colors/yami.conf" "$data/color-schemes/Yami.colors"
+  rm -rf -- "$CFG/qt6ct/qss/yami"
+  _drop_owned "$CFG/kitty/yami-colors.conf" '# YAMI: пишет yami recolor по палитре шелла' '# YAMI: пишет tools/theme.py по палитре шелла'
+  _drop_owned "$CFG/kitty/yami-font.conf" '# YAMI: written by yami recolor (settings → fonts)'
   # the apps' own icons recolor drew in the palette
   rm -f -- "$data/icons/hicolor/scalable/apps/yami-files.svg" "$data/icons/hicolor/scalable/apps/yami-view.svg" "$data/icons/hicolor/scalable/apps/yami-play.svg" "$data/icons/hicolor/scalable/apps/yami-connect.svg"
   # pixel cursors: yami-<accent>, and yami-<accent>-l for the light theme (POSIX-portable, works on BusyBox)
@@ -112,11 +136,10 @@ uninstall() {
   if grep -qs 'Inherits=yami-' "$data/icons/default/index.theme" 2>/dev/null; then
     rm -f -- "$data/icons/default/index.theme"
   fi
-  rm -f -- "$data/color-schemes/Yami.colors"
   # the MangoHud config recolor wrote (one without its mark is the user's own)
   head -1 "$CFG/MangoHud/MangoHud.conf" 2>/dev/null | grep -qE '^# yami: written by (tools/theme.py|yami recolor)' && rm -f -- "$CFG/MangoHud/MangoHud.conf"
   # keep user backups ($data/yami/backups) and paired phone keys ($data/yami/connect); remove only fonts and empty dir
-  rm -rf -- "$data/fonts/yami" "$CFG/qt6ct/qss/yami"
+  rm -rf -- "$data/fonts/yami"
   rmdir "$data/yami" 2>/dev/null || true
   # the one file 2.7 could put outside the home folder for NVIDIA (only if it exists and sudo is allowed)
   if ((SUDO)) && [[ -e /etc/nvidia/nvidia-application-profiles-rc.d/50-niri-vram.json ]] && { [[ -n $SU ]] || ((EUID == 0)); }; then
@@ -139,28 +162,30 @@ uninstall() {
   elif [[ -d $src ]]; then
     note "$(t "в {} твоя работа над патчами — оставил" "your patch work is in {}: kept" "seus patches estão em {}: preservados" "$src")"
   fi
-  rm -f -- "$CFG/qt6ct/qss/yami.qss" "$CFG/qt6ct/colors/yami.conf"
-  # GTK: our yami.css and its import line; a gtk.css yami wrote whole before 3.0 goes too
+  # GTK: remove the import only where it points to our style.
   local g
   for g in "$CFG/gtk-3.0" "$CFG/gtk-4.0"; do
-    rm -f -- "$g/yami.css"
-    [[ -f $g/gtk.css ]] || continue
-    if head -1 "$g/gtk.css" | grep -q '^/\* YAMI'; then
-      rm -f -- "$g/gtk.css"
-    else
+    if _has_header "$g/yami.css" '/* YAMI: пишет yami recolor по палитре шелла. */' '/* YAMI: пишет tools/theme.py по палитре шелла. */'; then
+      rm -f -- "$g/yami.css"
       _edit_safe "$g/gtk.css" sed '/^@import url("yami.css");$/d; /^\/\* yami: its colours live in yami.css/d'
     fi
+    _drop_owned "$g/gtk.css" '/* YAMI: пишет tools/theme.py по палитре шелла. */'
   done
   fc-cache -f >/dev/null 2>&1
   command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database -q "$data/applications" 2>/dev/null || true
   command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -q -t -f "$data/icons/hicolor" 2>/dev/null || true
-  if [[ -f "$CFG/kitty/kitty.conf" ]]; then
-    _edit_safe "$CFG/kitty/kitty.conf" sed '/^# YAMI/d; /^include yami.conf$/d'
+  if _has_header "$CFG/kitty/yami.conf" '# YAMI // kitty'; then
+    _edit_safe "$CFG/kitty/kitty.conf" awk '
+      $0 == "# YAMI: settings → color → apps → kitty off takes this line out" { mark = $0; next }
+      mark != "" { if ($0 == "include yami.conf") { mark = ""; next }; print mark; mark = "" }
+      { print }
+      END { if (mark != "") print mark }
+    '
     rm -f -- "$CFG/kitty/yami.conf"
   fi
-  if [[ -f "$CFG/foot/foot.ini" ]]; then
-    _edit_safe "$CFG/foot/foot.ini" sed '/^# YAMI: settings → color → apps → foot off/{N;/^.*\[main\]/{N;/yami-colors\.ini/d;};}'
-    _edit_safe "$CFG/foot/foot.ini" sed '/^include=.*foot\/yami-colors\.ini$/d; /^# YAMI: settings → color → apps → foot off/d'
+  if _has_header "$CFG/foot/yami-colors.ini" '# YAMI: пишет yami recolor по палитре шелла (include в foot.ini)' '# YAMI: пишет tools/theme.py по палитре шелла (include в foot.ini)'; then
+    _edit_safe "$CFG/foot/foot.ini" sed '/^# YAMI: settings → color → apps → foot off takes these lines out$/{N;/\n\[main\]$/{N;/\ninclude=.*\/foot\/yami-colors\.ini$/d;};}'
+    rm -f -- "$CFG/foot/yami-colors.ini"
   fi
   # reload D-Bus session config on both systemd and non-systemd distros
   busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus ReloadConfig >/dev/null 2>&1 || true
@@ -173,31 +198,24 @@ uninstall() {
   # yami before 3.0 replaced the whole niri folder and kept the old one next to it
   local b orig
   b="$(ls -d "$CFG"/niri.bak-* 2>/dev/null | sort | tail -n1)"
-  # (only while config.kdl is still yami's, the old one or its starting one: not a config you made since)
-  if [[ -n $b ]] && grep -qE '"yami-binds.kdl"|^// niri.s config: yours. yami adds itself' "$CFG/niri/config.kdl" 2>/dev/null; then
+  # (only while config.kdl was still yami's or disconnect removed an empty starter config: not a config you made since)
+  if [[ -n $b ]] && { ((niri_was_yami)) || [[ ! -e $CFG/niri/config.kdl ]]; }; then
     mv "$CFG/niri" "$CFG/niri.yami-$STAMP" && mv "$b" "$CFG/niri"
     say "$(t "niri: вернул" "niri: restored" "niri: restaurado") $b"
   fi
-  # restore *.bak-yami safely: never overwrite user-edited gtk.css or fastfetch/config.jsonc
-  while IFS= read -r b; do
-    [[ -f $b || -L $b ]] || continue
-    orig="${b%.bak-yami}"
-    case "$orig" in
-      */gtk-3.0/gtk.css | */gtk-4.0/gtk.css | */fastfetch/config.jsonc)
-        if [[ -e $orig ]]; then
-          rm -f -- "$b"
-          continue
-        fi ;;
-    esac
-    mv -f -- "$b" "$orig"
-  done < <(find "$CFG" -maxdepth 3 -name '*.bak-yami' 2>/dev/null)
+  # Restore missing files from the old installer. Keep backups of existing files for manual recovery.
+  for orig in "$CFG/kdeglobals" "$CFG/qt6ct/qt6ct.conf" "$CFG/fastfetch/config.jsonc" \
+    "$CFG"/gtk-{3.0,4.0}/{gtk.css,settings.ini}; do
+    b="$orig.bak-yami"
+    [[ ! -e $orig && ! -L $orig && ( -f $b || -L $b ) ]] && mv -n -- "$b" "$orig"
+  done
   # inform the user if upstream niri was compiled into /usr/local by the installer
   if [[ -x /usr/local/bin/niri || -f /etc/systemd/user/niri.service ]]; then
     note "$(t "в /usr/local/bin/niri остался собранный из исходников niri — при необходимости удали его вручную (root)" "a source-built niri remains in /usr/local/bin/niri: remove it manually with root if no longer needed" "um niri compilado permanece em /usr/local/bin/niri: remova manualmente com root se não precisar mais")"
   fi
-  # release lock and drop cache log/lock so uninstall leaves no trailing junk
+  rm -f -- "$LOG" "$MISSING_F"
+  # Keep the lock file: unlinking it would let a later update lock a different inode.
   [[ -n $lock_fd ]] && exec {lock_fd}>&-
-  rm -f -- "$CACHE/update.lock" "$LOG" "$MISSING_F"
   rmdir "$CACHE" 2>/dev/null || true
   say "$(t "готово. настройки шелла остались в" "done. shell settings are kept in" "concluído. as configurações do shell ficam em") $CFG/yami"
   exit 0

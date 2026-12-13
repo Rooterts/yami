@@ -286,7 +286,7 @@ pkg_avail() {
 }
 do_need_pkgs() {
   local f="$STATE/packages-needed" want=() need=() p
-  if [[ $WM == niri || $WM == hyprland ]] && wants core; then
+  if [[ $WM == niri || $WM == hyprland || $WM == sway ]] && wants core; then
     for p in "${P_niri[@]}"; do
       [[ $p == niri ]] && niri_ok && continue
       [[ $p == xwayland-satellite ]] && command -v xwayland-satellite >/dev/null 2>&1 && continue

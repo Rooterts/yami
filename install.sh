@@ -34,6 +34,10 @@ shopt -u patsub_replacement 2>/dev/null || true
 # before running, so an update of these files mid-run (git pull, an editor) cannot shift lines
 {
 
+# Pass the setup wizard's askpass only to sudo, not to child programs such as git and cargo.
+declare +x ROOT_ASKPASS="${SUDO_ASKPASS:-}"
+unset SUDO_ASKPASS
+
 # ── bootstrap: started outside the repo (curl | bash) — fetch it and run from there ──
 YAMI_REPO="${YAMI_REPO:-https://github.com/Trendorin/yami.git}"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd)"
@@ -159,6 +163,7 @@ unset m
 
 detect_distro
 if ((PRINT_PKGS)); then
+  detect_machine
   packages_for_family
   print_packages
   exit 0
@@ -174,14 +179,15 @@ fi
 if ((!UNINSTALL && !DRY && !FORCE && !UPDATE)); then
   _sys_sh="$(command -v yami-shell 2>/dev/null || true)"
   if [[ -n $_sys_sh && $_sys_sh != "$BIN/yami-shell" ]]; then
+    _sys_real="$(readlink -f "$_sys_sh" 2>/dev/null || printf '%s' "$_sys_sh")"
     _sys_pfx="${_sys_sh%/bin/yami-shell}"
-    if [[ -e "$_sys_pfx/share/yami/package-managed" || $_sys_sh == /nix/store/* ]]; then
+    if [[ -e "$_sys_pfx/share/yami/package-managed" || $_sys_sh == /nix/store/* || $_sys_real == /nix/store/* ]]; then
       echo "yami: package-managed installation detected at $_sys_sh" >&2
       echo "      manage updates through your package manager (or pass --force to install into ~/.local/bin anyway)" >&2
       exit 1
     fi
   fi
-  unset _sys_sh _sys_pfx
+  unset _sys_sh _sys_real _sys_pfx
 fi
 if ((!UNINSTALL)); then
   mkdir -p "$CACHE"
@@ -200,9 +206,6 @@ fi
 if [[ -z $L ]]; then
   L="$(lang_code "${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}")"
   L="${L:-en}"
-  LANG_ASK=1
-else
-  LANG_ASK=0
 fi
 lang_load
 # ${#s} must count characters, not bytes
@@ -266,11 +269,11 @@ banner $((YES))
 root_begin      # root.sh: the password once
 plan_snapshot   # backup.sh: only over an installed yami
 
-# root steps first: the root shell closes before any build or source compilation (run_steps, root.sh)
+# Keep the shared root shell through packages and services only (run_steps, root.sh).
 plan_packages   # packages.sh (git and ssh-keygen too: the next step needs them)
-plan_fetch      # modules.sh: the source of each chosen module
 plan_services   # desktop.sh
-plan_login      # login.sh: greetd (the last root step before root_end)
+plan_fetch      # modules.sh: the source of each chosen module
+plan_login      # login.sh: greetd, with its own sudo/doas call
 [[ $WM == niri ]] && plan_niri  # niri.sh: upstream niri compiled unprivileged after root_end
 plan_build
 plan_apps

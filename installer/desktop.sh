@@ -24,6 +24,7 @@ plan_desktop() {
 }
 # the first-run setup chose what to restyle: do_refresh writes it into the settings and repaints
 plan_apply_look() {
+  add "$(t "шрифты" "fonts" "fontes")" do_fonts
   add "$(t "палитра: всё, что из неё выводится" "palette: everything derived from it" "paleta: tudo deriva dela")" do_refresh
   on look && add "$(t "тема программ: Qt, KDE, GTK" "app theme: Qt, KDE, GTK" "tema dos aplicativos: Qt, KDE e GTK")" do_look
   return 0
@@ -54,7 +55,7 @@ do_fonts() {
     echo "Monocraft skipped (--no-monocraft): the terminal uses Terminess; --monocraft brings it back"
   elif [[ ! -s $mono ]]; then
     curl -fsSL --proto '=https' --proto-redir '=https' --retry 2 -o "$CACHE/monocraft.ttc" "$MONOCRAFT_URL" &&
-      echo "$MONOCRAFT_SHA256  $CACHE/monocraft.ttc" | sha256sum -c --quiet - &&
+      echo "$MONOCRAFT_SHA256  $CACHE/monocraft.ttc" | sha256sum -c - >/dev/null 2>&1 &&
       install -m644 "$CACHE/monocraft.ttc" "$mono" ||
       echo "Monocraft download failed or did not match its checksum, kitty falls back to Terminess"
     rm -f "$CACHE/monocraft.ttc"
@@ -118,13 +119,6 @@ do_dotfiles() {
     ${th:+light="$([[ $th == light ]] && echo true || echo false)"} ${lk:+look="$lk"} || return 1
   # what to restyle (themeApps, the cursor): recolor below and every later run keep to it
   restyle_json || return 1
-  # kitty: our file next to kitty.conf and one include line at its end; the rest of kitty.conf is yours
-  if t_on kitty; then
-    install -Dm644 "$ROOT/config/kitty/yami.conf" "$CFG/kitty/yami.conf"
-    touch "$CFG/kitty/kitty.conf"
-    grep -qx 'include yami.conf' "$CFG/kitty/kitty.conf" ||
-      printf '\n# YAMI: settings → color → apps → kitty off takes this line out\ninclude yami.conf\n' >>"$CFG/kitty/kitty.conf"
-  fi
   # capture original Qt/GTK configs and gsettings BEFORE the first recolor touches them
   local _keep
   for _keep in "$CFG/kdeglobals" "$CFG/qt6ct/qt6ct.conf" "$CFG/gtk-3.0/settings.ini" "$CFG/gtk-4.0/settings.ini"; do
@@ -135,6 +129,8 @@ do_dotfiles() {
   local lt=()
   ((theme == 1)) && lt=(--light)
   "$BIN/yami-shell" recolor --accent "#${PAL_HEX[$pal]}" "${lt[@]}"
+  # Use the same ownership check and include handling as the settings page.
+  t_on kitty && "$BIN/yami-shell" recolor --kitty
   # a weak or virtual machine (old laptop, VM, no GPU acceleration) starts in lite mode: no blur,
   # no animations; settings → look turns it off. A file that already says `lite` is left alone
   "$BIN/yami-shell" config lite-auto
@@ -154,6 +150,7 @@ do_refresh() {
   # an older settings file (appThemes) gets themeApps; a --restyle flag lands here too
   restyle_json || return 1
   "$BIN/yami-shell" recolor || return 1
+  t_on kitty && "$BIN/yami-shell" recolor --kitty
   if [[ $WM == hyprland ]]; then
     "$BIN/yami-shell" hypr write || return 1
   elif [[ $WM == niri ]]; then
@@ -217,16 +214,21 @@ game_focused() {
   local f out_j tw th ow oh
   if ((RUNNING_HYPR)); then
     f="$(hyprctl -j activewindow 2>/dev/null)" || return 1
-    grep -qiE '"class": *"(steam_app_[0-9]+|gamescope|org\.vinegarhq\.Sober|[^"]*\.exe)"' <<<"$f" || grep -qE '"fullscreen": *[23]\b' <<<"$f"
+    grep -qiE '"class": *"(steam_app_[0-9]+|gamescope[^"]*|org\.vinegarhq\.Sober|[^"]*\.exe)"' <<<"$f" || grep -qE '"fullscreen": *[23]\b' <<<"$f"
     return
   fi
   if ((RUNNING_SWAY)); then
-    f="$(swaymsg -t get_tree 2>/dev/null | grep -B30 '"focused": true' || true)"
-    grep -qiE '"app_id": *"(steam_app_[0-9]+|gamescope|org\.vinegarhq\.Sober|[^"]*\.exe)"' <<<"$f"
+    f="$(swaymsg -t get_tree 2>/dev/null)" || return 1
+    if command -v jq >/dev/null 2>&1; then
+      jq -e '.. | objects | select(.focused == true and (.pid != null or .window != null)) | ((.fullscreen_mode // 0) > 0) or ((.app_id // .window_properties.class // "") | test("^(steam_app_[0-9]+|gamescope|org\\.vinegarhq\\.Sober|.*\\.exe)$"; "i"))' <<<"$f" >/dev/null 2>&1
+    else
+      f="$(grep -B35 -A35 '"focused": true' <<<"$f" || true)"
+      grep -qiE '"(app_id|class)": *"(steam_app_[0-9]+|gamescope[^"]*|org\.vinegarhq\.Sober|[^"]*\.exe)"' <<<"$f" || grep -qE '"fullscreen_mode": *[12]\b' <<<"$f"
+    fi
     return
   fi
   f="$(niri msg --json focused-window 2>/dev/null)" || return 1
-  if grep -qiE '"app_id":"(steam_app_[0-9]+|gamescope|org\.vinegarhq\.Sober|[^"]*\.exe)"' <<<"$f" || grep -q '"is_fullscreen":true' <<<"$f"; then
+  if grep -qiE '"app_id":"(steam_app_[0-9]+|gamescope[^"]*|org\.vinegarhq\.Sober|[^"]*\.exe)"' <<<"$f" || grep -q '"is_fullscreen":true' <<<"$f"; then
     return 0
   fi
   if [[ $f == *'"tile_size":['* ]]; then
@@ -247,7 +249,9 @@ wm_spawn() {
     return
   fi
   if ((RUNNING_SWAY)); then
-    swaymsg -q exec -- "$1" >/dev/null
+    local q="${1//\\/\\\\}"
+    q="${q//\"/\\\"}"
+    swaymsg -q -- "exec \"$q\"" >/dev/null
     return
   fi
   niri msg action spawn-sh -- "$1" >/dev/null

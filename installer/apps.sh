@@ -32,8 +32,11 @@ app_desktop() {
   src="$(m_src "$1")" || return 1
   install -Dm644 "$src/config/$1.desktop" "$data/applications/$1.desktop" || return 1
   command -v xdg-mime >/dev/null || return 0
-  # shellcheck disable=SC2046 # one argument per MIME type
-  xdg-mime default "$1.desktop" $(sed -n 's/^MimeType=//p' "$src/config/$1.desktop" | tr ';' ' ')
+  local mimes=()
+  IFS=';' read -ra mimes <<<"$(sed -n 's/^MimeType=//p' "$src/config/$1.desktop" | tr '\n' ';')"
+  local clean=() m
+  for m in "${mimes[@]}"; do [[ -n $m ]] && clean+=("$m"); done
+  ((${#clean[@]})) && xdg-mime default "$1.desktop" "${clean[@]}"
 }
 # pictures open in yami-view, video and music in yami-play
 do_view() { app_desktop yami-view; }
@@ -42,7 +45,15 @@ do_play() { app_desktop yami-play; }
 # yami-connect ставит свои файлы сам (.desktop внутри бинаря); шелл запускает службу при входе
 do_connect() {
   [[ -x $BIN/yami-connect ]] || return 99
-  "$BIN/yami-connect" install --yes
+  local was=0 i
+  if ((RUNNING_WM)) && pgrep -u "$(id -u)" -x yami-connect >/dev/null 2>&1; then
+    "$BIN/yami-connect" quit >/dev/null 2>&1 && was=1
+    for i in 1 2 3 4 5 6 7 8 9 10; do pgrep -u "$(id -u)" -x yami-connect >/dev/null 2>&1 || break; sleep 0.2; done
+  fi
+  "$BIN/yami-connect" install --yes || return 1
+  if ((was)); then
+    setsid -f "$BIN/yami-connect" </dev/null >/dev/null 2>&1 || true
+  fi
 }
 drop_connect() {
   [[ -x $BIN/yami-connect ]] && "$BIN/yami-connect" quit >/dev/null 2>&1
@@ -96,13 +107,17 @@ portal_sync() {
   return 0
 }
 
-# substitute @BIN@ safely without sed or bash 5.2+ patsub_replacement (&) hazards
+# substitute @BIN@ safely without sed or bash 5.2+ patsub_replacement (&) hazards; quote for D-Bus Exec= if needed
 put_service() { # src dst bin_path
-  local content
+  local content bin=$3
   shopt -u patsub_replacement 2>/dev/null || true
+  if [[ $bin == *[' 	"\\']* ]]; then
+    bin="${bin//\\/\\\\}"
+    bin="\"${bin//\"/\\\"}\""
+  fi
   content="$(<"$1")"
   mkdir -p "${2%/*}"
-  printf '%s\n' "${content//@BIN@/$3}" >"$2.new" && mv -f -- "$2.new" "$2"
+  printf '%s\n' "${content//@BIN@/$bin}" >"$2.new" && mv -f -- "$2.new" "$2"
 }
 
 # ── services: the screen-share portal backend and the agent process ─────────
@@ -140,7 +155,7 @@ do_files() {
   # xdg-desktop-portal takes ScreenCast's source types from the live backend, without it OBS and
   # browsers see nothing to capture. Only in a live session or over a running backend: installed
   # from another desktop, it would take «show in folder» (FileManager1) there until logout
-  if ((RUNNING_WM)) || pgrep -f '^[^ ]*yami-files --portal$' >/dev/null; then
+  if ((RUNNING_WM)) || pgrep -u "$(id -u)" -f 'yami-files --portal$' >/dev/null; then
     "$BIN/yami-files" --portal-reload </dev/null >/dev/null 2>&1
   fi
   portal_sync
@@ -148,7 +163,7 @@ do_files() {
 # yami-files unchecked: the backend stops, the portal and D-Bus files go (dialogs fall back to GTK)
 drop_files() {
   local data="${XDG_DATA_HOME:-$HOME/.local/share}"
-  pkill -u "$(id -u)" -f "^$BIN/yami-files --portal" 2>/dev/null
+  pkill -u "$(id -u)" -f 'yami-files --portal$' 2>/dev/null
   drop_app yami-files
   rm -f -- "$data/xdg-desktop-portal/portals/yami.portal" "$data/dbus-1/services/org.freedesktop.impl.portal.desktop.yami.service" \
     "$data/dbus-1/services/org.freedesktop.FileManager1.service"

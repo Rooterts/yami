@@ -250,7 +250,7 @@ step_weight() {
   esac
 }
 add() { local title=$1; shift; STEPS_T+=("$title"); STEPS_F+=("$(printf '%q ' "$@")"); STEPS_W+=("$(step_weight "$1")"); }
-FAILED=() SKIPPED=() BUILD_FAILED=0 FATAL_REASON=""
+FAILED=() BUILD_FAILED=0
 SPIN=(⣾ ⣽ ⣻ ⢿ ⡿ ⣟ ⣯ ⣷)
 W_TOTAL=1 W_DONE=0
 cols() { local c; c="$(tput cols 2>/dev/null)"; echo "${c:-100}"; }
@@ -332,6 +332,13 @@ step_pipe() { # index crates
     fi
   done
 }
+# steps that may invoke $SU directly when the shared root shell is closed or unavailable
+step_uses_root() {
+  case ${1%% *} in
+    pkgs_refresh | pkgs | do_services | do_greet | do_niri_source | do_xwls_source) return 0 ;;
+    *) return 1 ;;
+  esac
+}
 step() { # index
   local i=$1 title=${STEPS_T[$1]} t0=$SECONDS rc f=0
   printf '\n### %s\n' "$title" >>"$LOG"
@@ -344,13 +351,8 @@ step() { # index
   local crates
   # shellcheck disable=SC2086 # the function and its arguments
   crates="$(crates_of ${STEPS_F[$i]})"
-  # non-root build/fetch steps never see SUDO_ASKPASS (crate build.rs / rustup must not invoke askpass)
-  local cmd0=${STEPS_F[$i]%% *}
   local run_cmd="${STEPS_F[$i]}"
-  case $cmd0 in
-    do_build_* | do_prebuilt_bins | do_fetch_modules) run_cmd="unset SUDO_ASKPASS; $run_cmd" ;;
-  esac
-  if [[ ! -t 1 || $SU == sudo || $SU == doas || $SU == "sudo -A" ]]; then
+  if [[ ! -t 1 ]] || { step_uses_root "$run_cmd" && [[ $SU == sudo || $SU == doas || $SU == sudo_askpass ]]; }; then
     # no terminal, or root without the shared root shell (its prompts must be seen): run in the
     # foreground; [percent/100]: the first-run setup and the shell's updates tab draw their progress from it
     step_line "$(percent 0 "$i")" "$title"
@@ -409,7 +411,6 @@ step() { # index
     printf '\r\e[K  %s✓%s %s%s%s %s%s%s\n\e[K' "$OK" "$R" "$T" "$title" "$R" "$F" "$dt" "$R"
   elif ((rc == 99)); then
     printf '\r\e[K  %s–%s %s%s%s %s%s%s\n\e[K' "$F" "$R" "$D" "$title" "$R" "$F" "$(t "не нужно" "not needed" "desnecessário")" "$R"
-    SKIPPED+=("$title")
   else
     printf '\r\e[K  %s✗%s %s%s%s %s— %s%s\n\e[K' "$BAD" "$R" "$T" "$title" "$R" "$F" "$(t "хвост лога:" "log tail:" "final do registro:")" "$R"
     tail -n 6 "$LOG" | sed "s/^/      $F/; s/\$/$R/"
@@ -433,12 +434,14 @@ run_steps() {
   for ((i = 0; i < ${#STEPS_T[@]}; i++)); do
     nf=${#FAILED[@]}
     cmd=${STEPS_F[$i]%% *}
-    # every root step comes before any build: close the shared root shell before compiling anything
-    # (crate build scripts and rustup must never run while ROOTSH pipes are open)
+    # Close the shared root shell before fetching sources or running build scripts.
     case $cmd in
-      do_build_* | do_prebuilt_bins | do_niri_source | do_xwls_source) root_end ;;
+      do_fetch_modules | do_greet | do_build_* | do_prebuilt_bins | do_niri_source | do_xwls_source) root_end ;;
     esac
     step "$i"
+    if ((SUDO && !DRY)); then
+      case $cmd in do_greet | do_niri_source | do_xwls_source) root_forget_ticket "$SU" ;; esac
+    fi
     W_DONE=$((W_DONE + ${STEPS_W[$i]}))
     ((${#FAILED[@]} > nf)) || continue
     # first the steps that change what the session starts from: with a rollback point the run puts it

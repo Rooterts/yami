@@ -16,6 +16,7 @@ plan_niri() {
 # distribution. Only where its libraries are installed (packages.sh P_nirisrc): elsewhere the summary says so
 do_xwls_source() {
   command -v xwayland-satellite >/dev/null && return 99
+  ((SUDO)) || return 99
   pkg-config --exists xcb-cursor 2>/dev/null || { echo "xwayland-satellite: the xcb-cursor library to build it is missing"; return 99; }
   [[ -n $SU || $EUID == 0 ]] || return 1
   local src="$CACHE/xwayland-satellite-$XWLS_TAG"
@@ -80,6 +81,7 @@ niri_will_do() {
 }
 do_niri_source() {
   niri_ok && return 99
+  ((SUDO)) || return 99
   [[ -n $SU || $EUID == 0 ]] || return 1
   local src="$CACHE/niri-$NIRI_TAG"
   # compilation runs without SUDO_ASKPASS or an open root shell
@@ -89,14 +91,22 @@ do_niri_source() {
     [[ -d $src/.git ]] || git clone --depth 1 --branch "$NIRI_TAG" https://github.com/YaLTeR/niri.git "$src" || exit 1
     cargo build --release --locked --manifest-path "$src/Cargo.toml" --target-dir "$CACHE/target-niri"
   ) || return 1
-  $SU install -Dm755 "$CACHE/target-niri/release/niri" /usr/local/bin/niri || return 1
-  $SU install -Dm755 "$src/resources/niri-session" /usr/local/bin/niri-session
-  $SU install -Dm644 "$src/resources/niri.desktop" /usr/share/wayland-sessions/niri.desktop
-  $SU install -Dm644 "$src/resources/niri-portals.conf" /usr/local/share/xdg-desktop-portal/niri-portals.conf
+  local svc=""
   if ((SYSTEMD)); then
-    sed 's|/usr/bin/niri|/usr/local/bin/niri|g' "$src/resources/niri.service" | $SU tee /etc/systemd/user/niri.service >/dev/null
-    $SU install -Dm644 "$src/resources/niri-shutdown.target" /etc/systemd/user/niri-shutdown.target
+    svc="$CACHE/niri.service"
+    sed 's|/usr/bin/niri|/usr/local/bin/niri|g' "$src/resources/niri.service" >"$svc" || return 1
   fi
+  $SU sh -euc '
+    install -Dm755 "$1" /usr/local/bin/niri
+    install -Dm755 "$2/resources/niri-session" /usr/local/bin/niri-session
+    install -Dm644 "$2/resources/niri.desktop" /usr/share/wayland-sessions/niri.desktop
+    install -Dm644 "$2/resources/niri-portals.conf" /usr/local/share/xdg-desktop-portal/niri-portals.conf
+    if [ -n "$3" ]; then
+      install -Dm644 "$3" /etc/systemd/user/niri.service
+      install -Dm644 "$2/resources/niri-shutdown.target" /etc/systemd/user/niri-shutdown.target
+    fi
+  ' _ "$CACHE/target-niri/release/niri" "$src" "$svc" || { rm -f -- "$svc"; return 1; }
+  rm -f -- "$svc"
   # the build is 2 GB in the cache and no use once niri is in place: a newer niri is a build of its own
   [[ -x /usr/local/bin/niri ]] && rm -rf -- "$CACHE/target-niri" "$src"
 }
@@ -117,17 +127,18 @@ fork_stale() {
 # the trees hold only what yami-niri.sh makes (no other folder by mistake via YAMI_NIRI_SRC) and no
 # work: no edits, no commits outside the patch series (those are made by yami@localhost, `git am`)
 niri_src_plain() {
-  local src=$1 e d
-  [[ -d $src ]] || return 1
-  for e in "$src"/* "$src"/.[!.]*; do
-    [[ -e $e ]] || continue
-    case ${e##*/} in yami-niri | yami-smithay) ;; *) return 1 ;; esac
+  local src=$1 d status commits found=0
+  [[ -d $src && ! -L $src ]] || return 1
+  for d in "$src"/* "$src"/.[!.]* "$src"/..?*; do
+    [[ -e $d || -L $d ]] || continue
+    case ${d##*/} in yami-niri | yami-smithay) ;; *) return 1 ;; esac
+    [[ ! -L $d && -d $d/.git && ! -L $d/.git ]] || return 1
+    status="$(git -C "$d" status --porcelain 2>/dev/null)" && [[ -z $status ]] || return 1
+    commits="$(git -C "$d" log --format=%ce HEAD --not --remotes 2>/dev/null)" || return 1
+    [[ -z $commits ]] || ! grep -qvx 'yami@localhost' <<<"$commits" || return 1
+    found=1
   done
-  for d in "$src/yami-niri" "$src/yami-smithay"; do
-    [[ -d $d/.git ]] || continue
-    [[ -z $(git -C "$d" status --porcelain 2>/dev/null) ]] || return 1
-    ! git -C "$d" log --format=%ce HEAD --not --remotes 2>/dev/null | grep -qvx 'yami@localhost' || return 1
-  done
+  ((found))
 }
 fork_tidy() {
   ((KEEP_BUILD)) || [[ -n ${YAMI_KEEP_BUILD:-} ]] && return 0

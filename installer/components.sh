@@ -9,7 +9,7 @@ C_ID=(core files view play shot connect login games fork look)
 # groups of packages that used to be components: their packages now come with core (apps, the night
 # light) or with what uses them (drives with files and the shell, text and QR with shot); agents: the
 # services (yami-agents) are part of the shell since 3.0, built and installed with it
-C_RETIRED=" apps drives tools agents "
+C_RETIRED=" apps drives tools agents nvidia "
 # components this installer offered last time: one that came later starts at its default on an
 # update instead of «off because it was not in the list»
 KNOWN_F="$STATE/components-known"
