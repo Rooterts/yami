@@ -26,8 +26,10 @@ pub fn local_tm(t: i64) -> Tm {
         fn tzset();
     }
     TZ.call_once(|| unsafe { tzset() });
+    // Без явного `libc::time_t`: в libc 0.2 на musl (Alpine) псевдоним помечен deprecated,
+    // а тип выводится из аргумента `localtime_r` и на 32-, и на 64-битных системах.
     #[allow(clippy::useless_conversion)]
-    let tt: libc::time_t = match libc::time_t::try_from(t) {
+    let tt = match t.try_into() {
         Ok(v) => v,
         Err(_) => return Tm { year: 1970, mon: 1, day: 1, hour: 0, min: 0, sec: 0, wday: 4 },
     };
