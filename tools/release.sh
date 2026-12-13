@@ -197,7 +197,7 @@ github_release() { # ver [--draft]
 
 # ── publishing a release made here ──────────────────────────────────────────
 # the repository's description on GitHub: the README's first sentence, links as plain words
-about() { awk 'NR > 3 && NF { p = p (p ? " " : "") $0; next } p { exit } END { print p }' "$1" | sed -E 's/\[([^]]*)\]\([^)]*\)/\1/g; s/([.!?]) .*/\1/' | cut -c1-300; }
+about() { awk 'NR > 1 && NF && $0 !~ /^(#|\[!\[|<|English ·|\[English\])/ { p = p (p ? " " : "") $0; next } p { exit } END { print p }' "$1" | sed -E 's/\[([^]]*)\]\([^)]*\)/\1/g; s/([.!?]) .*/\1/' | cut -c1-300; }
 remote_has() { # dir ref object: the ref is on origin and is that object
   local got
   # no origin yet (a module before its first --push): not there; a failing git must not end the script here
@@ -227,6 +227,9 @@ push_release() { # ver
       say "$(t "уже на GitHub" "already on GitHub")"
     else
       git -C "$d" push -q origin "refs/tags/$tag^{commit}:refs/heads/main" "refs/tags/$tag"
+      local mdesc
+      mdesc="$(about "$d/README.md")"
+      [[ -n $mdesc ]] && gh repo edit "$OWNER/$repo" --description "$mdesc" >/dev/null 2>&1 || true
       say "$(t "отправлен" "pushed")"
     fi
   done < <(modules)
@@ -239,7 +242,10 @@ push_release() { # ver
     git push -q origin "refs/tags/v$v^{commit}:refs/heads/main" "refs/tags/$px"
   fi
   # 3. the release as a draft with its binaries, 4. the tag (clients see the version from here on),
-  # 5. the draft goes public
+  # 5. the draft goes public; keep GitHub's About description in step with README.md
+  local desc
+  desc="$(about "$ROOT/README.md")"
+  [[ -n $desc ]] && gh repo edit "$OWNER/yami" --description "$desc" >/dev/null 2>&1 || true
   head_ "yami $v"
   github_release "$v" --draft
   git push -q origin "refs/tags/v$v"

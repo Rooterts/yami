@@ -4,7 +4,7 @@ version = "3.0.0"
 edition = "2021"
 description = "A lightweight pixel-art desktop shell for Wayland: niri, Hyprland, sway and other wlroots compositors"
 readme = "../README.md"
-keywords = ["wayland", "niri", "shell", "layer-shell", "desktop"]
+keywords = ["wayland", "niri", "hyprland", "sway", "desktop"]
 categories = ["gui"]
 license = "MIT"
 
