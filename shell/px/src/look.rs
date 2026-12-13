@@ -145,7 +145,7 @@ impl Look {
             lang: s("lang"),
             // лёгкий режим шелла (слабая или виртуальная машина) выключает анимации и здесь
             animations: b("animations", true) && !lite,
-            anim_speed: f("animSpeed", 1.0),
+            anim_speed: f("animSpeed", 1.0).clamp(0.1, 10.0),
             icon_theme: s("iconTheme"),
             blur: b("blur", b("blurShell", !plain)) && !lite,
             icon_pixel: b("iconPixel", !plain),
@@ -183,7 +183,7 @@ impl Look {
     /// длительность анимации с учётом скорости из настроек; 0 — анимации выключены
     pub fn dur(&self, ms: f32) -> f32 {
         if self.animations {
-            ms * self.anim_speed.max(0.1)
+            ms * self.anim_speed.clamp(0.1, 10.0)
         } else {
             0.0
         }
@@ -199,7 +199,13 @@ impl Look {
 /// (шелл замечает новый файл настроек сам и готовит картинку, wall.rs). Нет шелла — своя команда
 /// из style.json («swww img {}»); путь уходит отдельным аргументом, через оболочку не идёт
 pub fn set_wallpaper(p: &std::path::Path, cmd: &str) -> bool {
-    let abs = std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let abs = std::fs::canonicalize(p).unwrap_or_else(|_| {
+        if p.is_absolute() {
+            p.to_path_buf()
+        } else {
+            std::env::current_dir().map(|d| d.join(p)).unwrap_or_else(|_| p.to_path_buf())
+        }
+    });
     let path = crate::paths::shell_settings();
     if let Some(mut v) = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) {
         let Some(o) = v.as_object_mut() else { return false };
@@ -209,7 +215,7 @@ pub fn set_wallpaper(p: &std::path::Path, cmd: &str) -> bool {
     let mut args = cmd.split_whitespace();
     let Some(prog) = args.next() else { return false };
     let a: Vec<std::ffi::OsString> = args.map(|x| if x == "{}" { abs.clone().into_os_string() } else { x.into() }).collect();
-    let Ok(mut ch) = std::process::Command::new(prog).args(a).spawn() else { return false };
+    let Ok(mut ch) = std::process::Command::new(prog).args(a).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn() else { return false };
     std::thread::spawn(move || {
         let _ = ch.wait();
     });

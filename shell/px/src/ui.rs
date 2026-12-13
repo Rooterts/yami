@@ -518,16 +518,14 @@ pub fn wipe_bytes(b: &mut [u8]) {
 
 /// затереть строку нулями (включая хвост в capacity после Backspace/clear) и очистить
 pub fn wipe(s: &mut String) {
-    let cap = s.capacity();
-    s.clear();
-    if cap > 0 {
-        let ptr = s.as_mut_ptr();
-        for i in 0..cap {
-            // SAFETY: 0..cap принадлежит выделенному буферу String, len == 0 так что инвариант UTF-8 не нарушен
-            unsafe { std::ptr::write_volatile(ptr.add(i), 0) };
-        }
-        std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
+    // SAFETY: длина Vec обнуляется до записи нулей, инвариант UTF-8 не нарушается
+    let v = unsafe { s.as_mut_vec() };
+    v.clear();
+    for b in v.spare_capacity_mut() {
+        // SAFETY: b указывает на выделенный буфер Vec в пределах capacity
+        unsafe { std::ptr::write_volatile(b.as_mut_ptr(), 0) };
     }
+    std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
 }
 
 /// текст из буфера обмена для поля ввода: не дольше секунды и не больше 64 КБ — зависшая
@@ -540,12 +538,22 @@ pub fn paste() -> Option<String> {
     std::thread::spawn(move || {
         let mut b = Vec::new();
         let _ = (&mut out).take(64 * 1024).read_to_end(&mut b);
-        let _ = tx.send(b);
+        if tx.send(b).is_err() {
+            // приёмник уже ушёл по таймауту: буфер освобождается здесь
+        }
     });
     let r = rx.recv_timeout(std::time::Duration::from_secs(1)).ok();
     let _ = ch.kill();
     let _ = ch.wait();
-    r.map(|b| String::from_utf8_lossy(&b).replace(['\n', '\r'], " "))
+    r.map(|mut b| {
+        let mut cow = String::from_utf8_lossy(&b);
+        let out = cow.replace(['\n', '\r'], " ");
+        if let std::borrow::Cow::Owned(ref mut owned) = cow {
+            wipe(owned);
+        }
+        wipe_bytes(&mut b);
+        out
+    })
 }
 
 #[cfg(test)]
@@ -602,8 +610,9 @@ mod tests {
         s.truncate(5);
         super::wipe(&mut s);
         assert!(s.is_empty());
-        // SAFETY: проверка, что все байты в 0..cap действительно занулены
-        let raw = unsafe { std::slice::from_raw_parts(s.as_ptr(), cap) };
-        assert!(raw.iter().all(|&b| b == 0));
+        // SAFETY: проверка через Vec::spare_capacity_mut (корректный provenance на 0..cap)
+        let v = unsafe { s.as_mut_vec() };
+        assert_eq!(v.spare_capacity_mut().len(), cap);
+        assert!(v.spare_capacity_mut().iter().all(|b| unsafe { b.assume_init() } == 0));
     }
 }

@@ -42,6 +42,11 @@ pub fn passwd_name(uid: u32) -> Option<String> {
     passwd_entry(uid).map(|(n, _)| n).filter(|n| !n.is_empty())
 }
 
+/// XDG_RUNTIME_DIR, если задан и абсолютен (пустой или относительный — игнорируем)
+pub fn runtime_dir() -> Option<PathBuf> {
+    xdg("XDG_RUNTIME_DIR")
+}
+
 pub fn home() -> PathBuf {
     if let Some(h) = std::env::var_os("HOME").filter(|v| !v.is_empty()) {
         return PathBuf::from(h);
@@ -272,11 +277,7 @@ pub fn read_capped_nofollow(p: &Path, max: u64) -> Option<Vec<u8>> {
 fn read_capped_with(p: &Path, max: u64, flags: i32) -> Option<Vec<u8>> {
     use std::io::Read;
     use std::os::unix::fs::OpenOptionsExt;
-    let m = if flags & libc::O_NOFOLLOW != 0 { std::fs::symlink_metadata(p) } else { std::fs::metadata(p) };
-    if !m.ok()?.is_file() {
-        return None;
-    }
-    // O_NONBLOCK: если файл подменили на fifo между проверкой и открытием, open не повиснет
+    // O_NONBLOCK: FIFO/устройство не вешают поток; проверка типа и размера — по fstat открытого fd
     let f = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK | flags).open(p).ok()?;
     let m = f.metadata().ok()?;
     if !m.is_file() || m.len() > max {
@@ -294,7 +295,7 @@ pub fn tidy(dir: &Path, days: u64, max_bytes: u64) {
     use std::time::{Duration, SystemTime};
     let now = SystemTime::now();
     let stamp = dir.join(".tidy");
-    let fresh = std::fs::metadata(&stamp).and_then(|m| m.modified()).map(|t| now.duration_since(t).unwrap_or_default() < Duration::from_secs(86_400)).unwrap_or(false);
+    let fresh = std::fs::symlink_metadata(&stamp).and_then(|m| m.modified()).map(|t| now.duration_since(t).unwrap_or_default() < Duration::from_secs(86_400)).unwrap_or(false);
     let Ok(rd) = std::fs::read_dir(dir) else { return };
     if fresh {
         return;
@@ -302,7 +303,7 @@ pub fn tidy(dir: &Path, days: u64, max_bytes: u64) {
     // O_NOFOLLOW: метка .tidy не переходит по подложенной ссылке
     {
         use std::os::unix::fs::OpenOptionsExt;
-        let _ = std::fs::OpenOptions::new().write(true).create(true).truncate(true).custom_flags(libc::O_NOFOLLOW).open(&stamp);
+        let _ = std::fs::OpenOptions::new().write(true).create(true).truncate(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(&stamp);
     }
     let old = now.checked_sub(Duration::from_secs(days.saturating_mul(86_400))).unwrap_or(SystemTime::UNIX_EPOCH);
     let mut kept: Vec<(SystemTime, u64, PathBuf)> = vec![];

@@ -271,6 +271,7 @@ fn hash(x: i32, y: i32) -> u32 {
 
 impl<'a> Canvas<'a> {
     pub fn new(buf: &'a mut [u32], w: i32, h: i32) -> Canvas<'a> {
+        let (w, h) = if w > 0 && h > 0 && (w as usize).checked_mul(h as usize).is_some_and(|n| n <= buf.len()) { (w, h) } else { (0, 0) };
         Canvas { buf, w, h, ox: 0, oy: 0, clip: R::new(0, 0, w, h), clips: vec![], opacity: 1.0, blur: vec![], reach: 0, shade: C(SHADE.load(std::sync::atomic::Ordering::Relaxed)), text_shade: None, style: crate::style::current() }
     }
 
@@ -755,6 +756,9 @@ impl<'a> Canvas<'a> {
         }
     }
     fn icon_smooth(&mut self, name: &str, x: i32, y: i32, cell: i32, c: C) {
+        if cell <= 0 || cell > 64 {
+            return;
+        }
         let src = self.eff(c);
         let size = 7 * cell;
         ICONS.with(|m| {

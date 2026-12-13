@@ -190,7 +190,7 @@ impl Face {
     /// index — как у fontconfig: номер в коллекции и, в старших 16 битах, именованный вариант
     fn new(data: &'static [u8], index: u32) -> Option<Face> {
         let len = c_long::try_from(data.len()).ok()?;
-        let idx = index as c_long;
+        let idx = (u64::from(index) <= c_long::MAX as u64).then_some(index as c_long)?;
         let l = lib()?;
         let _g = LOCK.lock().ok()?;
         let mut f: *mut FaceRec = std::ptr::null_mut();
@@ -288,7 +288,7 @@ impl Face {
 unsafe fn copy_bitmap(buf: *const u8, w: usize, h: usize, pitch: i32) -> Option<Vec<u8>> {
     const MAX_DIM: usize = 4096;
     let stride = pitch.unsigned_abs() as usize;
-    if buf.is_null() || w == 0 || h == 0 || w > MAX_DIM || h > MAX_DIM || stride < w {
+    if buf.is_null() || w == 0 || h == 0 || w > MAX_DIM || h > MAX_DIM || stride < w || stride > MAX_DIM * 4 {
         return None;
     }
     let span = h.checked_mul(stride)?;

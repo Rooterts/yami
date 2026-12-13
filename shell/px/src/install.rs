@@ -277,6 +277,7 @@ fn install(spec: &Spec, o: &Opts) -> i32 {
         return 1;
     }
     let bin_exec = desktop_exec(&bin_text);
+    let dbus_exec = dbus_exec(&bin_text);
     // сперва бинарь, затем файлы: если запись файла сорвалась — откатываем созданные файлы
     if let Err(e) = put_self(&bin) {
         eprintln!("{}: {e}", spec.name);
@@ -287,7 +288,13 @@ fn install(spec: &Spec, o: &Opts) -> i32 {
     for a in &assets {
         let dst = data.join(a.path);
         let existed = dst.symlink_metadata().is_ok();
-        let sub = if a.path.ends_with(".desktop") { &bin_exec } else { &bin_text };
+        let sub = if a.path.ends_with(".desktop") {
+            &bin_exec
+        } else if a.path.ends_with(".service") {
+            &dbus_exec
+        } else {
+            &bin_text
+        };
         if let Err(e) = paths::write_atomic(&dst, &a.body.replace("@BIN@", sub)) {
             err = Some(e);
             break;
@@ -335,16 +342,14 @@ fn install(spec: &Spec, o: &Opts) -> i32 {
     0
 }
 
-/// экранировать путь к бинарю для поля Exec= в .desktop (Desktop Entry Specification)
-fn desktop_exec(bin: &str) -> String {
-    let needs_quote = bin.chars().any(|c| " \t\n\"'\\><~|&;$*?#()`".contains(c));
-    let escaped_pct = bin.replace('%', "%%");
-    if !needs_quote {
-        return escaped_pct;
+/// экранировать путь к бинарю для Exec= в D-Bus .service (g_shell_parse_argv)
+fn dbus_exec(bin: &str) -> String {
+    if !bin.chars().any(|c| " \t\n\"'\\><~|&;$*?#()`".contains(c)) {
+        return bin.to_string();
     }
-    let mut out = String::with_capacity(escaped_pct.len() + 4);
+    let mut out = String::with_capacity(bin.len() + 4);
     out.push('"');
-    for c in escaped_pct.chars() {
+    for c in bin.chars() {
         if matches!(c, '"' | '`' | '$' | '\\') {
             out.push('\\');
         }
@@ -352,6 +357,27 @@ fn desktop_exec(bin: &str) -> String {
     }
     out.push('"');
     out
+}
+
+/// экранировать путь к бинарю для поля Exec= в .desktop (Desktop Entry Specification:
+/// сперва строковый анэскейп `\\`, затем токенизация Exec в кавычках)
+fn desktop_exec(bin: &str) -> String {
+    let needs_quote = bin.chars().any(|c| " \t\n\"'\\><~|&;$*?#()`".contains(c));
+    let escaped_pct = bin.replace('%', "%%");
+    if !needs_quote {
+        return escaped_pct;
+    }
+    let mut quoted = String::with_capacity(escaped_pct.len() + 4);
+    quoted.push('"');
+    for c in escaped_pct.chars() {
+        if matches!(c, '"' | '`' | '$' | '\\') {
+            quoted.push('\\');
+        }
+        quoted.push(c);
+    }
+    quoted.push('"');
+    // второй уровень: Desktop Entry parser снимает один уровень '\' со строкового значения до разбора Exec
+    quoted.replace('\\', "\\\\")
 }
 
 /// тихо обновить кэши D-Bus и .desktop после установки или удаления
@@ -421,15 +447,17 @@ fn drop_portal_backend(backend: &str) {
         let mut changed = false;
         let mut out = String::new();
         for l in text.lines() {
-            if let Some((k, v)) = l.split_once('=') {
-                let items: Vec<&str> = v.split(';').filter(|x| !x.is_empty()).collect();
-                if items.contains(&backend) {
-                    changed = true;
-                    let rest: Vec<&str> = items.into_iter().filter(|x| *x != backend).collect();
-                    if !rest.is_empty() {
-                        out.push_str(&format!("{k}={}\n", rest.join(";")));
+            if !l.trim_start().starts_with('#') {
+                if let Some((k, v)) = l.split_once('=') {
+                    let items: Vec<&str> = v.split(';').filter(|x| !x.is_empty()).collect();
+                    if items.contains(&backend) {
+                        changed = true;
+                        let rest: Vec<&str> = items.into_iter().filter(|x| *x != backend).collect();
+                        if !rest.is_empty() {
+                            out.push_str(&format!("{k}={}\n", rest.join(";")));
+                        }
+                        continue;
                     }
-                    continue;
                 }
             }
             out.push_str(l);

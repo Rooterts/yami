@@ -341,9 +341,9 @@ pub fn pixelate(src: &Img, size: i32, ramp: &[u32; 5], tint: bool) -> Img {
     // 1. усреднение по площади (предумноженные каналы)
     let mut cells = vec![[0u32; 4]; gu * gu];
     for ty in 0..g {
-        let (y0, y1) = (ty * h / g, ((ty + 1) * h / g).max(ty * h / g + 1).min(h));
+        let (y0, y1) = (((ty as i64 * h as i64) / g as i64) as i32, ((((ty + 1) as i64 * h as i64) / g as i64) as i32).max(((ty as i64 * h as i64) / g as i64) as i32 + 1).min(h));
         for tx in 0..g {
-            let (x0, x1) = (tx * w / g, ((tx + 1) * w / g).max(tx * w / g + 1).min(w));
+            let (x0, x1) = (((tx as i64 * w as i64) / g as i64) as i32, ((((tx + 1) as i64 * w as i64) / g as i64) as i32).max(((tx as i64 * w as i64) / g as i64) as i32 + 1).min(w));
             let mut s = [0u32; 4];
             let mut n = 0u32;
             for y in y0..y1 {
@@ -551,6 +551,8 @@ pub fn thumb(path: &Path, mtime: i64, size: i32) -> Option<image::RgbaImage> {
     f.seek(SeekFrom::Start(0)).ok()?;
     let mut rd = image::ImageReader::new(BufReader::new(f)).with_guessed_format().ok()?;
     let mut lim = image::Limits::default();
+    lim.max_image_width = Some(16384);
+    lim.max_image_height = Some(16384);
     lim.max_alloc = Some(256 << 20);
     rd.limits(lim);
     let t = rd.decode().ok()?.thumbnail(size as u32, size as u32).to_rgba8();
@@ -619,9 +621,12 @@ pub fn svg(data: &[u8], size: i32) -> Option<Img> {
         return None;
     }
     let k = size as f32 / side;
-    let mut pm = tiny_skia::Pixmap::new(size as u32, size as u32)?;
     let dx = (size as f32 - s.width() * k) / 2.0;
     let dy = (size as f32 - s.height() * k) / 2.0;
+    if !k.is_finite() || k <= 0.0 || !dx.is_finite() || !dy.is_finite() {
+        return None;
+    }
+    let mut pm = tiny_skia::Pixmap::new(size as u32, size as u32)?;
     resvg::render(&tree, tiny_skia::Transform::from_row(k, 0.0, 0.0, k, dx, dy), &mut pm.as_mut());
     let px = pm.data().as_chunks::<4>().0.iter().map(|c| (c[3] as u32) << 24 | (c[0] as u32) << 16 | (c[1] as u32) << 8 | c[2] as u32).collect();
     Some(Img { w: size, h: size, px })
@@ -632,7 +637,6 @@ pub fn svg(_data: &[u8], _size: i32) -> Option<Img> {
     None
 }
 
-/// вписать в квадрат size без сглаживания (пиксели остаются пикселями)
 /// вписать в mw×mh с сохранением пропорций, без полей (превью скриншота)
 pub fn fit_in(img: image::RgbaImage, mw: i32, mh: i32) -> Img {
     let (w, h) = (img.width().max(1) as f32, img.height().max(1) as f32);
@@ -651,9 +655,10 @@ pub fn fit_in(img: image::RgbaImage, mw: i32, mh: i32) -> Img {
     Img { w: nw as i32, h: nh as i32, px }
 }
 
+/// вписать в квадрат size без сглаживания (пиксели остаются пикселями)
 pub fn fit(img: image::RgbaImage, size: i32) -> Img {
     let (w, h) = (img.width() as i32, img.height() as i32);
-    if size <= 0 || w <= 0 || h <= 0 {
+    if size <= 0 || size > 4096 || w <= 0 || h <= 0 {
         return Img { w: 0, h: 0, px: vec![] };
     }
     let k = size as f32 / w.max(h) as f32;
@@ -772,7 +777,10 @@ pub fn load_apps() -> Vec<App> {
                 terminal: yes("Terminal"),
                 wm_class: m.get("StartupWMClass").cloned().unwrap_or_default(),
                 mime: m.get("MimeType").map(|v| v.split(';').filter(|x| !x.is_empty()).map(|x| x.to_string()).collect()).unwrap_or_default(),
-                takes_files: m.get("Exec").map(|e| ["%f", "%F", "%u", "%U"].iter().any(|c| e.contains(c))).unwrap_or(false),
+                takes_files: m.get("Exec").map(|e| {
+                    let clean = e.replace("%%", "");
+                    ["%f", "%F", "%u", "%U"].iter().any(|c| clean.contains(c))
+                }).unwrap_or(false),
             });
         }
     }
