@@ -175,6 +175,7 @@ impl App {
         self.dirty(&SKind::Bar);
         match kind {
             "net" => net::refresh_wifi(self.tx.clone()),
+            "vpn" => crate::vpn::run(None, self.tx.clone()),
             "bt" => net::refresh_bt(self.tx.clone()),
             "profile" => crate::profile::refresh(None, self.tx.clone()),
             "cal" => self.st.cal_month = 0,

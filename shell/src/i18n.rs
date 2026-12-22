@@ -379,6 +379,10 @@ const PAIRS: &[(&str, &str)] = &[
     ("выключить", "shut down"),
     // ── блокировка ──
     ("пароль", "password"),
+    ("не подключён", "disconnected"),
+    ("подключён", "connected"),
+    ("загрузка…", "loading…"),
+    ("нет профилей VPN", "no VPN profiles"),
     ("enter — войти", "enter — unlock"),
     ("проверяю…", "checking…"),
     // ── меню окна ──

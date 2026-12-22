@@ -11,7 +11,7 @@ use crate::widgets;
 use smithay_client_toolkit::seat::keyboard::{KeyEvent, Keysym};
 
 /// виды всплывашек: `popup KIND`, `yami open KIND`, shot
-pub const KINDS: &[&str] = &["cal", "sound", "media", "net", "bt", "sys", "profile", "tray", "weather", "privacy", "control", "phone", "bright"];
+pub const KINDS: &[&str] = &["cal", "sound", "media", "net", "bt", "sys", "profile", "tray", "weather", "privacy", "control", "phone", "bright", "vpn"];
 
 impl State {
     /// открыта всплывашка этого вида
@@ -78,6 +78,7 @@ pub fn size(kind: &str, st: &State) -> (i32, i32) {
             let wifi = if st.net.wifi_present { 40 + msg + if st.net.wifi_on { st.net.nets.len().min(8) as i32 * 28 + if st.wifi_target.is_empty() { 0 } else { 44 } } else { 0 } } else { 0 };
             (420, 44 + 24 + st.net.active.len().max(1) as i32 * 22 + 130 + wifi + 50)
         }
+        "vpn" => (340, 44 + 36 + crate::vpn::list().len().max(1) as i32 * 34 + 24),
         "privacy" => (380, crate::privacy::popup_h(st)),
         "control" => crate::control::size(st),
         "bright" => crate::control::bright_size(st),
@@ -108,6 +109,7 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32) {
         "sound" => sound(ui, st, body),
         "media" => media(ui, st, body),
         "net" => net(ui, st, body),
+        "vpn" => vpn(ui, st, body),
         "bt" => bt(ui, st, body),
         "privacy" => crate::privacy::popup(ui, st, body),
         "control" => crate::control::draw(ui, st, body),
@@ -522,6 +524,26 @@ fn net(ui: &mut Ui, st: &State, b: R) {
         }
     }
     ui.button(R::new(b.x, b.bottom() - 28, b.w, 28), "все подключения", "gear", Tone::Plain, false, true, Act::OpenTab("net"));
+}
+
+// ── vpn ─────────────────────────────────────────────────────────────────────
+fn vpn(ui: &mut Ui, _st: &State, b: R) {
+    let t = ui.t;
+    let list = crate::vpn::list();
+    let busy = crate::vpn::busy();
+    let sub = if busy { "подождите…".to_string() } else { list.iter().find(|v| v.1).map_or("не подключён".to_string(), |v| v.0.clone()) };
+    let mut y = head(ui, b, "lock", "VPN", &sub);
+    if list.is_empty() {
+        ui.text_in(PX, R::new(b.x, y, b.w, 20), if busy { "загрузка…" } else { "нет профилей VPN" }, t.text_faint);
+    }
+    for (name, on) in &list {
+        let r = R::new(b.x, y, b.w, 30);
+        ui.button(r, "", "", Tone::Ghost, *on, !busy, Act::Vpn(name.clone()));
+        ui.cv.icon("lock", r.x + 8, r.cy() - 7, 2, if *on { t.ember } else { t.text_dim });
+        ui.text_in(PX, R::new(r.x + 30, r.y, r.w - 130, r.h), name, if *on { t.text_hi } else { t.text });
+        ui.text_right(PX, R::new(r.x, r.y, r.w - 6, r.h), if *on { "подключён" } else { "" }, t.text_faint);
+        y += 34;
+    }
 }
 
 // ── bluetooth ───────────────────────────────────────────────────────────────

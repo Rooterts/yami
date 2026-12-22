@@ -67,7 +67,12 @@ impl App {
             Act::WallsFile => self.walls_ask(false),
             // ── бар ─────────────────────────────────────────────────────────
             Act::Launcher => self.toggle_modal(Modal::Launcher, button == RMB),
+            Act::Plug(cmd) if cmd == "popup:vpn" => self.open_popup("vpn", &out, (ax, ay - zone.h / 2)),
             Act::Plug(cmd) => App::sh(&cmd),
+            Act::Vpn(name) => {
+                crate::vpn::run(Some(name), self.tx.clone());
+                self.dirty(&SKind::Popup);
+            }
             Act::NightToggle => self.night_toggle(),
             Act::ReplySend => self.reply_send(),
             Act::Power => self.toggle_modal(Modal::Power, false),

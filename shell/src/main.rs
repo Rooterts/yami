@@ -102,6 +102,7 @@ mod ui;
 mod update;
 mod updtab;
 mod upinstall;
+mod vpn;
 mod wall;
 mod walls;
 mod workspaces;

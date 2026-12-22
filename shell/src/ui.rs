@@ -149,6 +149,7 @@ pub enum Act {
     MediaPlayer,
     Wifi(bool),
     WifiNet(String),
+    Vpn(String),
     WifiRescan,
     /// сохранённый профиль сети: подключить/отключить, автоподключение, забыть (nettab.rs)
     NetConn(String, bool),
