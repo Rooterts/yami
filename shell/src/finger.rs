@@ -71,7 +71,8 @@ pub fn start<F: Fn(u64, bool) + Send + 'static>(notify: F) {
             } else {
                 // sensor busy or an error (e.g. after resume): try again
                 errors += 1;
-                std::thread::sleep(Duration::from_secs(2));
+                // some sensors fail the first capture: be ready again at once, back off if it goes on
+                std::thread::sleep(Duration::from_millis(if errors <= 5 { 300 } else { 2000 }));
             }
         }
         if current(g) {
