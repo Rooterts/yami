@@ -52,6 +52,10 @@ pub fn draw(ui: &mut Ui, st: &State, w: i32, h: i32, main: bool) {
     };
     let sc = if st.lock_fails > 0 && st.lock_status.is_empty() { t.ember } else { t.text_faint };
     ui.text_center(PX, R::new(fx, fy + 48, fw, 20), &status, sc);
+    if crate::finger::active() {
+        let hint = crate::tf!("или приложите палец", "or touch the fingerprint sensor", "ou toque no leitor de digital");
+        ui.text_center(PX, R::new(fx, fy + 70, fw, 20), &hint, t.text_faint);
+    }
     ui.zone(R::new(0, 0, w, h), Act::Block, Cur::Default);
     ui.zone(fr, Act::LockField, Cur::Text);
 }
@@ -152,6 +156,10 @@ impl App {
             Ok(l) => {
                 self.lock = Some(l);
                 self.sync_lock_surfs();
+                let tx = self.tx.clone();
+                crate::finger::start(move |g, matched| {
+                    let _ = tx.send(crate::app::Msg::Finger(g, matched));
+                });
             }
             Err(_) => {
                 self.st.locked = false;
@@ -178,6 +186,7 @@ impl App {
         }
     }
     pub fn unlock(&mut self) {
+        crate::finger::stop();
         if let Some(l) = self.lock.take() {
             l.unlock();
         }

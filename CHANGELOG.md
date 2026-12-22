@@ -9,6 +9,8 @@ has its Russian line in CHANGELOG.ru.md: `tools/check.sh` checks that.
 
 ## Unreleased
 
+- The lock screen also unlocks by fingerprint when one is enrolled in fprintd; the password keeps working.
+
 ## 3.1.0
 
 - Full architecture, compositor & upgrade audit: fixed UB in password buffer wiping and lazy-loaded CJK/emoji fallback fonts in `yami-px` (avoiding ~30 MB eager RSS per binary), escaped D-Bus `.service` paths and hardened `yami-agents` (`automount` device/URI validation, polkit stdin abort, cancellable ScreenCast timeouts, lock-safe `GlobalShortcuts` sessions and Wayland seat teardown). Improved Hyprland, sway and wlroots (`Comp::Other`) parity: named workspace moves, fullscreen DND detection across all compositors, valid `swaymsg exec` quoting, monotonic wlroots toplevel IDs, Hyprland TTY auto-detection when `niri` is installed for `yami-greet`, `yami hypr write` validation with rollback, and compositor-aware settings tabs (`screens`, `keys`, `windows`) for sway and wlroots. Fixed upgrades and uninstalls from 2.x/3.0: no spurious first-run wizard on 2.x migration, legacy `portalCast` and `kitty` header migration, `--apply --restyle` installing kitty/fontconfig, preserving `monitors.lua`/`monitors.conf` on rollback, live `yami-connect` restart on update, and restoring 2.x `niri.bak-*` backups on uninstall.

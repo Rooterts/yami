@@ -66,6 +66,7 @@ mod notif;
 mod need;
 mod night;
 mod pam;
+mod finger;
 mod phone;
 mod phonetab;
 mod panels;

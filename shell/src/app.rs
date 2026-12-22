@@ -166,6 +166,8 @@ pub enum Msg {
     /// прицел niri: app-id выбранного окна (пусто — отменили)
     CastPicked(String),
     Pam(bool),
+    /// fingerprint on the lock screen: lock number, matched
+    Finger(u64, bool),
     Prof(crate::profile::Prof),
     Clip(Vec<String>),
     /// миниатюра картинки из буфера (launcher.rs thumbs_start)

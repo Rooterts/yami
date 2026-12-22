@@ -169,6 +169,17 @@ impl App {
             }
             Msg::PrepareSleep => self.prepare_sleep(),
             Msg::Pam(ok) => self.on_pam(ok),
+            Msg::Finger(g, matched) => {
+                if crate::finger::current(g) && self.st.locked {
+                    if matched {
+                        self.on_pam(true);
+                    } else {
+                        for l in self.lock_surfs.iter_mut() {
+                            l.dirty = true;
+                        }
+                    }
+                }
+            }
             Msg::Prof(p) => self.on_prof(p),
             Msg::Clip(lines) => {
                 self.st.launcher.clip_lines = lines;

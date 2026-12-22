@@ -117,6 +117,7 @@ impl SessionLockHandler for App {
     }
     fn finished(&mut self, _: &Connection, _: &QueueHandle<Self>, _: SessionLock) {
         self.sleep_locked();
+        crate::finger::stop();
         self.lock = None;
         self.drop_lock_surfs();
         self.st.locked = false;
